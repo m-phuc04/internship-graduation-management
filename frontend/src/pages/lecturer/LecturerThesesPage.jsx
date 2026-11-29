@@ -104,6 +104,15 @@ const LecturerThesesPage = () => {
   const [systemFields, setSystemFields] = useState([]);
   const [selectedTopicFields, setSelectedTopicFields] = useState([]);
 
+  // Đếm số lượng đề tài hợp lệ đã nhập theo từng dòng
+  const validTopicCount = useMemo(() => {
+    if (!batchTitleInput) return 0;
+    return batchTitleInput
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((line) => line.length > 0).length;
+  }, [batchTitleInput]);
+
   useEffect(() => {
     const fetchSystemFields = async () => {
       try {
@@ -593,9 +602,16 @@ const LecturerThesesPage = () => {
 
   const handleBatchCreateTopics = async (e) => {
     if (e) e.preventDefault();
-    const formattedInput = formatRawTopicInput(batchTitleInput);
-    if (!formattedInput.trim()) {
-      showToast('Vui lòng nhập ít nhất một tên đề tài', 'error');
+
+    // Tách danh sách đề tài bằng ký tự xuống dòng (\n)
+    // Loại bỏ khoảng trắng thừa ở đầu và cuối mỗi dòng, bỏ qua các dòng trống
+    const topicTitles = (batchTitleInput || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((line) => line.length > 0);
+
+    if (topicTitles.length === 0) {
+      showToast('Vui lòng nhập ít nhất một tên đề tài hợp lệ', 'error');
       return;
     }
 
@@ -608,7 +624,8 @@ const LecturerThesesPage = () => {
     setCreateTopicLoading(true);
     try {
       const res = await thesisApi.batchCreateTopics({
-        topicListRaw: formattedInput.trim(),
+        topics: topicTitles,
+        topicListRaw: topicTitles.join('\n'),
         defaultDescription: batchDescription.trim() || '',
         academicTermId: targetTermId,
         fields: selectedTopicFields,
@@ -2461,6 +2478,8 @@ const LecturerThesesPage = () => {
                   onClick={() => {
                     setSelectedTermForCreation(currentTerm?._id || (terms && terms[0]?._id) || '');
                     setSelectedTopicFields([]);
+                    setBatchTitleInput('');
+                    setBatchDescription('');
                     setCreateTopicModalOpen(true);
                   }}
                   className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl text-xs font-bold transition bg-[#123891] hover:bg-[#102d7d] text-white shadow-xs hover:shadow cursor-pointer shrink-0 inline-flex items-center"
@@ -5649,33 +5668,25 @@ const LecturerThesesPage = () => {
 
             <form onSubmit={handleBatchCreateTopics} className="space-y-4">
               <div>
-                <div className="mb-1.5">
+                <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
                     Danh sách tên đề tài <span className="text-rose-500">*</span>
                   </label>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    (Mỗi đề tài 1 dòng hoặc cách nhau bằng dấu phẩy)
-                  </p>
+                  {validTopicCount > 0 && (
+                    <span className="text-[11px] font-semibold text-[#123891] bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-full">
+                      Đã nhập {validTopicCount} đề tài
+                    </span>
+                  )}
                 </div>
+                <p className="text-[11px] text-slate-500 mb-2">
+                  Nhập mỗi đề tài trên một dòng riêng (nhấn Enter để thêm đề tài mới).
+                </p>
                 <textarea
-                  rows={1}
                   value={batchTitleInput}
                   onChange={(e) => setBatchTitleInput(e.target.value)}
-                  onBlur={() => setBatchTitleInput((prev) => formatRawTopicInput(prev))}
-                  onPaste={(e) => {
-                    e.preventDefault();
-                    const text = e.clipboardData.getData('text');
-                    const formatted = formatRawTopicInput(text);
-                    const target = e.target;
-                    const start = target.selectionStart;
-                    const end = target.selectionEnd;
-                    const cur = batchTitleInput || '';
-                    const newVal = cur.slice(0, start) + formatted + cur.slice(end);
-                    setBatchTitleInput(newVal);
-                  }}
-                  placeholder="Nhập tên đề tài"
+                  placeholder={`Nhập tên đề tài thứ nhất...\nVí dụ:\nXây dựng hệ thống quản lý thực tập doanh nghiệp\nỨng dụng trí tuệ nhân tạo trong phân tích dữ liệu\nXây dựng website quản lý khóa luận tốt nghiệp\nPhát triển ứng dụng quản lý công việc trên nền tảng di động`}
                   required
-                  className="w-full min-h-[42px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition resize-y"
+                  className="w-full h-[165px] min-h-[150px] max-h-[220px] p-3 sm:p-3.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#123891] rounded-2xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 transition resize-y overflow-y-auto leading-relaxed"
                 />
               </div>
 

@@ -3665,12 +3665,13 @@ const batchCreateTopicsByLecturer = async ({
 
   const topicDocs = [];
 
-  // 1. Process array of topic objects if provided
+  // 1. Process array of topic objects/strings if provided
   if (Array.isArray(topics) && topics.length > 0) {
     for (const item of topics) {
       const rawTitle = (typeof item === "string" ? item : item.title || "").trim();
-      const title = formatTopicTitle(rawTitle);
-      if (!title) continue;
+      const cleanedTitle = rawTitle.replace(/^[-*•\d.)\s]+/, "").trim();
+      const title = formatTopicTitle(cleanedTitle);
+      if (!title || title.length < 3) continue;
 
       const desc = (typeof item === "object" ? item.description : "") || defaultDescription || null;
 
@@ -3681,17 +3682,13 @@ const batchCreateTopicsByLecturer = async ({
         maxGroups: 1,
         currentGroups: 0,
         description: desc,
-        fields: (typeof item === "object" && Array.isArray(item.fields)) ? item.fields : (Array.isArray(fields) ? fields : []), status: "PENDING",
+        fields: (typeof item === "object" && Array.isArray(item.fields)) ? item.fields : (Array.isArray(fields) ? fields : []),
+        status: "PENDING",
       });
     }
-  }
-
-  // 2. Process raw string input (split by newlines or commas)
-  if (topicListRaw && typeof topicListRaw === "string" && topicListRaw.trim()) {
-    // If text contains newlines, split by line; otherwise split by comma
-    const rawLines = topicListRaw.includes("\n")
-      ? topicListRaw.split(/\r?\n/)
-      : topicListRaw.split(/[,;\n]/);
+  } else if (topicListRaw && typeof topicListRaw === "string" && topicListRaw.trim()) {
+    // 2. Process raw string input (mỗi dòng là một đề tài riêng biệt - tách theo ký tự xuống dòng \n)
+    const rawLines = topicListRaw.split(/\r?\n/);
 
     for (const line of rawLines) {
       const cleanedLine = line.trim().replace(/^[-*•\d.)\s]+/, "").trim();
