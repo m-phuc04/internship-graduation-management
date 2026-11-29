@@ -30,6 +30,7 @@ import {
   RefreshCw,
   Award,
   Lock,
+  Unlock,
   PlusCircle,
   ArrowUpDown,
 } from 'lucide-react';
@@ -528,7 +529,15 @@ const StudentReportPage = () => {
 
                 const displayStartDate = report?.weekStartDate || week.defaultStartDate;
                 const displayEndDate = report?.weekEndDate || week.defaultEndDate;
-                const isLocked = isWeekEnded(displayEndDate);
+                const isEnded = isWeekEnded(displayEndDate);
+
+                // Kiểm tra xem tuần này có được GVHD mở khóa không
+                const unlockedEntry = (internship?.unlockedWeeks || []).find(
+                  (uw) => uw.weekNumber === week.weekNumber && (uw.status === 'UNLOCKED' || (!uw.relockedAt && uw.status !== 'RELOCKED'))
+                );
+                const isUnlocked = Boolean(unlockedEntry);
+                const isLocked = isEnded && !isUnlocked;
+                const isLateSubmitted = report?.status === 'LATE_SUBMITTED' || report?.isLateSubmission || unlockedEntry?.status === 'LATE_SUBMITTED';
 
                 const fileName = report?.file?.originalName || report?.file?.fileName;
                 const fileUrl = report?.file?.fileUrl ? getFileUrl(report.file.fileUrl) : '';
@@ -545,6 +554,8 @@ const StudentReportPage = () => {
                         ? 'border-amber-300 ring-2 ring-amber-100'
                         : isNeedsRevision
                         ? 'border-rose-300 ring-2 ring-rose-100'
+                        : isUnlocked
+                        ? 'border-amber-400 ring-2 ring-amber-100 bg-amber-50/20'
                         : isApproved
                         ? 'border-emerald-200 hover:border-emerald-300'
                         : report
@@ -581,6 +592,18 @@ const StudentReportPage = () => {
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         {/* Tag 1: Trạng thái nộp / kết quả chấm */}
+                        {isUnlocked ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">
+                            <Unlock className="w-3 h-3 text-amber-600" />
+                            <span>GVHD đã mở khóa</span>
+                          </span>
+                        ) : isLateSubmitted ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-[#123891] border border-blue-300">
+                            <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                            <span>Đã nộp bổ sung</span>
+                          </span>
+                        ) : null}
+
                         {report?.lecturerScore !== null && report?.lecturerScore !== undefined ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <Award className="w-3 h-3 text-emerald-600" />
@@ -781,9 +804,9 @@ const StudentReportPage = () => {
                       </div>
 
                       <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
-                        {/* Khi CHƯA nộp: Hiển thị "Tải lên tệp" & "Viết nhật ký" nếu còn hạn và thuộc chu kỳ */}
+                        {/* Khi CHƯA nộp: Hiển thị "Tải lên tệp" & "Viết nhật ký" nếu còn hạn (hoặc được mở khóa) và thuộc chu kỳ */}
                         {!report && isApprovedByTBM && (
-                          !isLocked && week.isCycleWeek ? (
+                          (!isLocked || isUnlocked) && week.isCycleWeek ? (
                             <>
                               <button
                                 type="button"
@@ -799,22 +822,22 @@ const StudentReportPage = () => {
                                 className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold rounded-xl shadow-xs transition cursor-pointer text-xs"
                               >
                                 <PlusCircle className="w-3.5 h-3.5" />
-                                <span>Viết nhật ký</span>
+                                <span>{isUnlocked ? 'Nộp bổ sung' : 'Viết nhật ký'}</span>
                               </button>
                             </>
                           ) : null
                         )}
 
-                        {/* Khi ĐÃ có nhật ký: Chỉnh sửa nếu cho phép & chưa khóa */}
-                        {report && (report.status === 'DRAFT' || report.status === 'NEEDS_REVISION' || report.status === 'REJECTED') && (
-                          !isLocked ? (
+                        {/* Khi ĐÃ có nhật ký: Chỉnh sửa nếu cho phép & (chưa khóa hoặc được GVHD mở khóa) */}
+                        {report && (
+                          (!isLocked || isUnlocked) && (report.status === 'DRAFT' || report.status === 'NEEDS_REVISION' || report.status === 'REJECTED' || isUnlocked) ? (
                             <button
                               type="button"
                               onClick={() => handleOpenCreateForWeek(week, report)}
                               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold rounded-xl shadow-xs transition cursor-pointer text-xs"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
-                              <span>{report.status === 'REJECTED' ? 'Viết lại' : 'Chỉnh sửa'}</span>
+                              <span>{report.status === 'REJECTED' ? 'Viết lại' : isUnlocked ? 'Chỉnh sửa / Nộp lại' : 'Chỉnh sửa'}</span>
                             </button>
                           ) : null
                         )}

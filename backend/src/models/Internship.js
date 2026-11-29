@@ -305,6 +305,48 @@ const internshipSchema = new mongoose.Schema(
         },
       },
     ],
+
+    // Danh sách các tuần nhật ký được Giảng viên hướng dẫn (GVHD) mở khóa ngoại lệ
+    unlockedWeeks: [
+      {
+        weekNumber: {
+          type: Number,
+          required: true,
+        },
+        unlockedAt: {
+          type: Date,
+          default: Date.now,
+        },
+        unlockedBy: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          default: null,
+        },
+        reason: {
+          type: String,
+          trim: true,
+          default: null,
+        },
+        relockedAt: {
+          type: Date,
+          default: null,
+        },
+        relockedBy: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          default: null,
+        },
+        status: {
+          type: String,
+          enum: ["UNLOCKED", "LATE_SUBMITTED", "RELOCKED"],
+          default: "UNLOCKED",
+        },
+        submittedAt: {
+          type: Date,
+          default: null,
+        },
+      },
+    ],
   },
   {
     timestamps: true,

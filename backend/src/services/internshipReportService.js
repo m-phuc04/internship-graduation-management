@@ -6,6 +6,7 @@ import Lecturer from "../models/Lecturer.js";
 import User from "../models/User.js";
 import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
+import { logActivity } from "./logService.js";
 import AppError from "../utils/AppError.js";
 import {
   getWeekEndDate,
@@ -99,6 +100,7 @@ const createReport = async ({
   // Kiểm tra tính hợp lệ theo loại báo cáo
   let validWeek = null;
   let validMonth = null;
+  let isUnlockedByLecturer = false;
 
   if (reportType === "WEEKLY") {
     if (!weekNumber || Number(weekNumber) < 1 || Number(weekNumber) > 52) {
@@ -133,9 +135,15 @@ const createReport = async ({
       );
     }
 
-    // 3. Khóa nhật ký khi tuần thực tập đã kết thúc
+    // 3. Khóa nhật ký khi tuần thực tập đã kết thúc (trừ khi tuần này được GVHD mở khóa)
+    isUnlockedByLecturer = Boolean(
+      (internship.unlockedWeeks || []).some(
+        (uw) => uw.weekNumber === validWeek && (uw.status === "UNLOCKED" || !uw.relockedAt)
+      )
+    );
+
     const weekEnd = getWeekEndDate(internship.startDate, validWeek, weekEndDate);
-    if (isWeekEnded(weekEnd)) {
+    if (isWeekEnded(weekEnd) && !isUnlockedByLecturer) {
       throw new AppError(
         `Tuần thực tập số ${validWeek} đã kết thúc. Nhật ký của tuần này đã bị khóa, không thể tạo mới hoặc nộp bổ sung.`,
         400,
@@ -172,7 +180,7 @@ const createReport = async ({
     throw new AppError(`Báo cáo ${typeLabel} đã tồn tại cho đợt thực tập này`, 409);
   }
 
-  const initialStatus = status === "DRAFT" ? "DRAFT" : "SUBMITTED";
+  const initialStatus = status === "DRAFT" ? "DRAFT" : isUnlockedByLecturer ? "LATE_SUBMITTED" : "SUBMITTED";
 
   const report = await InternshipReport.create({
     internshipId,
@@ -188,9 +196,33 @@ const createReport = async ({
     file: file || null,
     fileCategory: file?.category || fileCategory || (reportType === "WEEKLY" ? "Báo cáo tuần" : null),
     status: initialStatus,
+    isLateSubmission: Boolean(isUnlockedByLecturer),
     student2Status: "NOT_APPLICABLE",
-    submittedAt: initialStatus === "SUBMITTED" ? new Date() : null,
+    submittedAt: initialStatus !== "DRAFT" ? new Date() : null,
   });
+
+  // Nếu là nộp bổ sung sau khi mở khóa, cập nhật trạng thái trong internship.unlockedWeeks và ghi log
+  if (isUnlockedByLecturer && initialStatus === "LATE_SUBMITTED") {
+    const unlockedEntry = (internship.unlockedWeeks || []).find(
+      (uw) => uw.weekNumber === validWeek && (uw.status === "UNLOCKED" || !uw.relockedAt)
+    );
+    if (unlockedEntry) {
+      unlockedEntry.status = "LATE_SUBMITTED";
+      unlockedEntry.submittedAt = new Date();
+      await internship.save();
+    }
+
+    await logActivity(null, {
+      userId: student.userId?._id || student.userId,
+      role: "STUDENT",
+      action: "INTERNSHIP_DIARY_LATE_SUBMITTED",
+      module: "INTERNSHIP_REPORT",
+      description: `Sinh viên ${student.userId?.fullName || student.studentCode} đã nộp bổ sung nhật ký Tuần ${validWeek} sau khi được GVHD mở khóa.`,
+      targetId: report._id,
+      targetModel: "InternshipReport",
+      status: "SUCCESS",
+    });
+  }
 
   // Xử lý gửi thông báo
   if (initialStatus === "SUBMITTED" && internship.lecturerId?.userId?._id) {
@@ -303,10 +335,18 @@ const updateReport = async ({
     );
   }
 
-  // Khóa nhật ký khi tuần thực tập đã kết thúc
+  // Khóa nhật ký khi tuần thực tập đã kết thúc (trừ khi tuần này được GVHD mở khóa)
+  const isUnlockedByLecturer = Boolean(
+    report.reportType === "WEEKLY" &&
+    report.weekNumber &&
+    (internship.unlockedWeeks || []).some(
+      (uw) => uw.weekNumber === report.weekNumber && (uw.status === "UNLOCKED" || !uw.relockedAt)
+    )
+  );
+
   if (report.reportType === "WEEKLY" && report.weekNumber) {
     const weekEnd = getWeekEndDate(internship.startDate, report.weekNumber, report.weekEndDate);
-    if (isWeekEnded(weekEnd)) {
+    if (isWeekEnded(weekEnd) && !isUnlockedByLecturer) {
       throw new AppError(
         `Tuần thực tập số ${report.weekNumber} đã kết thúc. Nhật ký của tuần này đã bị khóa, không thể chỉnh sửa hoặc nộp lại.`,
         400,
@@ -314,7 +354,8 @@ const updateReport = async ({
     }
   }
 
-  if (!["DRAFT", "NEEDS_REVISION", "REJECTED"].includes(report.status)) {
+  // Nếu tuần được mở khóa, cho phép sinh viên chỉnh sửa/nộp bổ sung ngay cả khi trước đó đã nộp hoặc bị từ chối
+  if (!["DRAFT", "NEEDS_REVISION", "REJECTED"].includes(report.status) && !isUnlockedByLecturer) {
     throw new AppError(
       `Không thể chỉnh sửa báo cáo khi đang ở trạng thái "${report.status}"`,
       400,
@@ -336,17 +377,41 @@ const updateReport = async ({
     report.status = "DRAFT";
     report.student2Status = "NOT_APPLICABLE";
   } else {
-    report.status = "SUBMITTED";
+    report.status = isUnlockedByLecturer ? "LATE_SUBMITTED" : "SUBMITTED";
+    report.isLateSubmission = Boolean(isUnlockedByLecturer);
     report.student2Status = "NOT_APPLICABLE";
     report.submittedAt = new Date();
+
+    // Nếu là nộp bổ sung sau khi GVHD mở khóa
+    if (isUnlockedByLecturer) {
+      const unlockedEntry = (internship.unlockedWeeks || []).find(
+        (uw) => uw.weekNumber === report.weekNumber && (uw.status === "UNLOCKED" || !uw.relockedAt)
+      );
+      if (unlockedEntry) {
+        unlockedEntry.status = "LATE_SUBMITTED";
+        unlockedEntry.submittedAt = new Date();
+        await internship.save();
+      }
+
+      await logActivity(null, {
+        userId: student.userId?._id || student.userId,
+        role: "STUDENT",
+        action: "INTERNSHIP_DIARY_LATE_SUBMITTED",
+        module: "INTERNSHIP_REPORT",
+        description: `Sinh viên ${student.userId?.fullName || student.studentCode} đã nộp bổ sung nhật ký Tuần ${report.weekNumber} sau khi được GVHD mở khóa.`,
+        targetId: report._id,
+        targetModel: "InternshipReport",
+        status: "SUCCESS",
+      });
+    }
 
     // Gửi thông báo cho giảng viên giám sát
     if (internship.lecturerId?.userId?._id) {
       await notificationService.createNotification({
         recipientId: internship.lecturerId.userId._id,
         type: "INTERNSHIP_REPORT",
-        title: "Nhật ký thực tập mới từ sinh viên",
-        message: `Sinh viên ${student.userId?.fullName || student.studentCode} đã cập nhật và nộp nhật ký: "${report.title}".`,
+        title: isUnlockedByLecturer ? "Nhật ký thực tập nộp bổ sung từ sinh viên" : "Nhật ký thực tập mới từ sinh viên",
+        message: `Sinh viên ${student.userId?.fullName || student.studentCode} đã ${isUnlockedByLecturer ? "nộp bổ sung" : "cập nhật và nộp"} nhật ký: "${report.title}".`,
         referenceId: report._id,
         referenceModel: "InternshipReport",
         link: "/lecturer/reports",
@@ -984,6 +1049,7 @@ const getReportsByInternshipId = async (internshipId, requestingUser) => {
     query.status = {
       $in: [
         "SUBMITTED",
+        "LATE_SUBMITTED",
         "REVIEWING",
         "APPROVED",
         "REJECTED",
@@ -1011,6 +1077,165 @@ const getReportsByInternshipId = async (internshipId, requestingUser) => {
   };
 };
 
+// ====================
+// 10. Giảng viên hướng dẫn (GVHD) mở khóa tuần nhật ký thực tập đã khóa
+// ====================
+const unlockDiaryWeek = async ({ internshipId, weekNumber, requestingUser, reason }) => {
+  const weekNum = Number(weekNumber);
+  if (!weekNum || isNaN(weekNum) || weekNum < 1) {
+    throw new AppError("Số tuần thực tập không hợp lệ", 400);
+  }
+
+  const internship = await Internship.findById(internshipId)
+    .populate({ path: "studentId", populate: { path: "userId", select: "fullName email studentCode code" } })
+    .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName email studentCode code" } })
+    .populate({ path: "lecturerId", populate: { path: "userId", select: "fullName email code" } });
+
+  if (!internship) {
+    throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
+  }
+
+  // 1. Phân quyền: Chỉ GVHD được phân công giám sát sinh viên này mới được phép mở khóa
+  if (requestingUser.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
+    if (!lecturer || !internship.lecturerId || internship.lecturerId._id.toString() !== lecturer._id.toString()) {
+      throw new AppError("Bạn không có quyền mở khóa nhật ký của sinh viên không do bạn hướng dẫn", 403);
+    }
+  } else if (!["TBM", "ADMIN"].includes(requestingUser.role)) {
+    throw new AppError("Chỉ Giảng viên hướng dẫn mới có quyền mở khóa tuần nhật ký", 403);
+  }
+
+  // 2. Kiểm tra tính hợp lệ của tuần
+  const totalWeeks = getInternshipTotalWeeks(internship);
+  if (weekNum > totalWeeks) {
+    throw new AppError(`Số tuần (${weekNum}) vượt quá tổng thời lượng thực tập (${totalWeeks} tuần)`, 400);
+  }
+
+  // 3. Cập nhật mảng unlockedWeeks trong Internship
+  if (!internship.unlockedWeeks) {
+    internship.unlockedWeeks = [];
+  }
+
+  const existingEntryIndex = internship.unlockedWeeks.findIndex(
+    (uw) => uw.weekNumber === weekNum && (!uw.relockedAt || uw.status === "UNLOCKED")
+  );
+
+  const now = new Date();
+  if (existingEntryIndex >= 0) {
+    internship.unlockedWeeks[existingEntryIndex].unlockedAt = now;
+    internship.unlockedWeeks[existingEntryIndex].unlockedBy = requestingUser.userId;
+    internship.unlockedWeeks[existingEntryIndex].status = "UNLOCKED";
+    internship.unlockedWeeks[existingEntryIndex].relockedAt = null;
+    internship.unlockedWeeks[existingEntryIndex].relockedBy = null;
+    if (reason) internship.unlockedWeeks[existingEntryIndex].reason = reason;
+  } else {
+    internship.unlockedWeeks.push({
+      weekNumber: weekNum,
+      unlockedAt: now,
+      unlockedBy: requestingUser.userId,
+      reason: reason || "GVHD mở khóa cho phép sinh viên nộp bổ sung",
+      status: "UNLOCKED",
+    });
+  }
+
+  await internship.save();
+
+  // 4. Ghi Audit Log hoạt động
+  const studentUser = internship.studentId?.userId;
+  await logActivity(null, {
+    userId: requestingUser.userId,
+    role: requestingUser.role,
+    action: "INTERNSHIP_DIARY_UNLOCKED",
+    module: "INTERNSHIP",
+    description: `GVHD đã mở khóa tuần ${weekNum} cho sinh viên ${studentUser?.fullName || internship.studentId?.studentCode} (MSSV: ${internship.studentId?.studentCode}). Lý do: ${reason || "Nộp bổ sung do trễ hạn"}.`,
+    targetId: internship._id,
+    targetModel: "Internship",
+    status: "SUCCESS",
+  });
+
+  // 5. Gửi thông báo đến sinh viên
+  if (studentUser?._id) {
+    await notificationService.createNotification({
+      recipientId: studentUser._id,
+      type: "INTERNSHIP_REPORT",
+      title: `Nhật ký Tuần ${weekNum} đã được GVHD mở khóa`,
+      message: `Giảng viên hướng dẫn đã mở khóa tuần ${weekNum}. Bạn có thể tiến hành viết và nộp bổ sung nhật ký thực tập ngay bây giờ.`,
+      referenceId: internship._id,
+      referenceModel: "Internship",
+      link: "/student/reports",
+    });
+  }
+
+  return {
+    success: true,
+    message: `Đã mở khóa tuần ${weekNum} thành công cho sinh viên`,
+    weekNumber: weekNum,
+    unlockedWeeks: internship.unlockedWeeks,
+  };
+};
+
+// ====================
+// 11. Giảng viên hướng dẫn (GVHD) khóa lại tuần nhật ký
+// ====================
+const relockDiaryWeek = async ({ internshipId, weekNumber, requestingUser, reason }) => {
+  const weekNum = Number(weekNumber);
+  if (!weekNum || isNaN(weekNum) || weekNum < 1) {
+    throw new AppError("Số tuần thực tập không hợp lệ", 400);
+  }
+
+  const internship = await Internship.findById(internshipId)
+    .populate({ path: "studentId", populate: { path: "userId", select: "fullName email studentCode code" } })
+    .populate({ path: "lecturerId", populate: { path: "userId", select: "fullName email code" } });
+
+  if (!internship) {
+    throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
+  }
+
+  if (requestingUser.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
+    if (!lecturer || !internship.lecturerId || internship.lecturerId._id.toString() !== lecturer._id.toString()) {
+      throw new AppError("Bạn không có quyền khóa nhật ký của sinh viên không do bạn hướng dẫn", 403);
+    }
+  } else if (!["TBM", "ADMIN"].includes(requestingUser.role)) {
+    throw new AppError("Chỉ Giảng viên hướng dẫn mới có quyền khóa tuần nhật ký", 403);
+  }
+
+  const now = new Date();
+  let updated = false;
+  if (internship.unlockedWeeks && internship.unlockedWeeks.length > 0) {
+    internship.unlockedWeeks.forEach((uw) => {
+      if (uw.weekNumber === weekNum && (!uw.relockedAt || uw.status === "UNLOCKED")) {
+        uw.relockedAt = now;
+        uw.relockedBy = requestingUser.userId;
+        uw.status = "RELOCKED";
+        updated = true;
+      }
+    });
+  }
+
+  if (updated) {
+    await internship.save();
+
+    await logActivity(null, {
+      userId: requestingUser.userId,
+      role: requestingUser.role,
+      action: "INTERNSHIP_DIARY_RELOCKED",
+      module: "INTERNSHIP",
+      description: `GVHD đã khóa lại tuần ${weekNum} đối với sinh viên ${internship.studentId?.userId?.fullName || internship.studentId?.studentCode}.`,
+      targetId: internship._id,
+      targetModel: "Internship",
+      status: "SUCCESS",
+    });
+  }
+
+  return {
+    success: true,
+    message: `Đã khóa lại tuần ${weekNum} thành công`,
+    weekNumber: weekNum,
+    unlockedWeeks: internship.unlockedWeeks,
+  };
+};
+
 export default {
   createReport,
   updateReport,
@@ -1021,5 +1246,7 @@ export default {
   getReportById,
   reviewReport,
   getReportsByInternshipId,
+  unlockDiaryWeek,
+  relockDiaryWeek,
 };
 
