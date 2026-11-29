@@ -21,6 +21,9 @@ import {
   Sparkles,
   ExternalLink,
   CheckCircle2,
+  Mail,
+  UserPlus,
+  LogIn,
 } from 'lucide-react';
 
 const HomePage = () => {
@@ -35,12 +38,18 @@ const HomePage = () => {
   const [detailModalOpen, setDetailModalOpen] = useState(false);
 
   // Trạng thái Form
+  const [activeFormMode, setActiveFormMode] = useState('LOGIN'); // 'LOGIN' | 'REGISTER'
   const [accountCode, setAccountCode] = useState('');
   const [password, setPassword] = useState('');
   const [captchaInput, setCaptchaInput] = useState('');
   const [captchaData, setCaptchaData] = useState(null);
   const [captchaLoading, setCaptchaLoading] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
+
+  // Trạng thái form đăng ký tài khoản sinh viên
+  const [regStudentCode, setRegStudentCode] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regLoading, setRegLoading] = useState(false);
 
   // Tải mã xác thực CAPTCHA
   const loadCaptcha = async () => {
@@ -150,12 +159,97 @@ const HomePage = () => {
 
       if (loggedUser.role === 'ADMIN') navigate('/admin/permissions');
       else if (loggedUser.role === 'TBM' || loggedUser.role === 'LECTURER') navigate('/lecturer/dashboard');
-      else if (loggedUser.role === 'STUDENT') navigate('/student/dashboard');
+      else if (loggedUser.role === 'STUDENT') {
+        if (loggedUser.isProfileCompleted === false) {
+          showToast(`Đăng nhập thành công! Vui lòng hoàn thiện hồ sơ cá nhân để tiếp tục.`, 'info');
+          navigate('/student/profile');
+        } else {
+          navigate('/student/dashboard');
+        }
+      }
     } catch (err) {
       showToast(err.message || 'Mã tài khoản, mật khẩu hoặc mã CAPTCHA không chính xác', 'error');
       loadCaptcha();
     } finally {
       setSubmitLoading(false);
+    }
+  };
+
+  // Xác thực và gửi yêu cầu đăng ký tài khoản sinh viên
+  const handleRegister = async (e) => {
+    if (e) e.preventDefault();
+
+    const mssv = regStudentCode.trim();
+    const email = regEmail.trim().toLowerCase();
+
+    // 1. Kiểm tra MSSV
+    if (!mssv) {
+      showToast('Mã số sinh viên (MSSV) không được để trống', 'error');
+      return;
+    }
+    if (!/^\d{8}$/.test(mssv)) {
+      showToast('Mã số sinh viên (MSSV) phải gồm đúng 8 chữ số', 'error');
+      return;
+    }
+
+    // 2. Kiểm tra Email sinh viên IUH
+    if (!email) {
+      showToast('Email sinh viên không được để trống', 'error');
+      return;
+    }
+
+    const domain = '@student.iuh.edu.vn';
+    if (!email.endsWith(domain)) {
+      showToast('Vui lòng sử dụng email sinh viên do IUH cấp (@student.iuh.edu.vn).', 'error');
+      return;
+    }
+
+    const localPart = email.slice(0, -domain.length);
+    if (!localPart.includes('.')) {
+      if (localPart === mssv) {
+        showToast('Email sinh viên không đúng định dạng. Vui lòng sử dụng email IUH theo mẫu MSSV.ten@student.iuh.edu.vn.', 'error');
+      } else {
+        showToast('MSSV trong email không trùng khớp với MSSV đăng ký. Vui lòng kiểm tra lại.', 'error');
+      }
+      return;
+    }
+
+    const dotIndex = localPart.indexOf('.');
+    const emailMssv = localPart.slice(0, dotIndex);
+    const emailName = localPart.slice(dotIndex + 1);
+
+    if (emailMssv !== mssv) {
+      showToast('MSSV trong email không trùng khớp với MSSV đăng ký. Vui lòng kiểm tra lại.', 'error');
+      return;
+    }
+
+    if (!emailName || !emailName.trim() || !/^[a-zA-Z0-9._-]+$/.test(emailName)) {
+      showToast('Email sinh viên không đúng định dạng. Vui lòng sử dụng email IUH theo mẫu MSSV.ten@student.iuh.edu.vn.', 'error');
+      return;
+    }
+
+    setRegLoading(true);
+    try {
+      const res = await authApi.register({
+        studentCode: mssv,
+        email,
+      });
+
+      if (res?.success) {
+        showToast(
+          res.message || 'Đăng ký tài khoản Sinh viên thành công! Tên đăng nhập và mật khẩu khởi tạo đã được gửi đến email của bạn.',
+          'success',
+          7000
+        );
+        setAccountCode(mssv);
+        setPassword('');
+        setActiveFormMode('LOGIN');
+        loadCaptcha();
+      }
+    } catch (err) {
+      showToast(err.message || 'Đăng ký không thành công. Vui lòng kiểm tra lại.', 'error');
+    } finally {
+      setRegLoading(false);
     }
   };
 
@@ -426,7 +520,7 @@ const HomePage = () => {
                     <span>Đăng xuất tài khoản</span>
                   </button>
                 </div>
-              ) : (
+              ) : activeFormMode === 'LOGIN' ? (
                 /* ================= FORM ĐĂNG NHẬP TRỰC TIẾP ================= */
                 <form onSubmit={handleLogin} className="mt-5 space-y-3.5">
                   {/* Mã đăng nhập */}
@@ -526,11 +620,91 @@ const HomePage = () => {
                     </button>
                   </div>
 
-                  {/* Hướng dẫn khi chưa có tài khoản */}
+                  {/* Nút chuyển sang form đăng ký */}
                   <div className="pt-2 text-center border-t border-slate-100">
-                    <p className="text-xs text-slate-500 font-medium">
-                      Nếu chưa có tài khoản, vui lòng liên hệ Quản trị viên để được cấp tài khoản.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveFormMode('REGISTER')}
+                      className="text-xs text-[#123891] hover:text-[#ECA124] font-semibold transition cursor-pointer"
+                    >
+                      Chưa có tài khoản sinh viên? <span className="underline font-bold">Đăng ký ngay</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                /* ================= FORM ĐĂNG KÝ TRỰC TIẾP ================= */
+                <form onSubmit={handleRegister} className="mt-5 space-y-3.5">
+                  <div className="text-center pb-1">
+                    <h4 className="text-sm font-bold text-slate-800">Đăng ký tài khoản Sinh viên</h4>
+                    <p className="text-[11px] text-slate-500">Sử dụng MSSV và Email sinh viên IUH</p>
+                  </div>
+
+                  {/* Mã số sinh viên (MSSV) */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      MÃ SỐ SINH VIÊN (MSSV) <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={regStudentCode}
+                        onChange={(e) => setRegStudentCode(e.target.value)}
+                        placeholder="Ví dụ: 22635201 (8 chữ số)"
+                        maxLength={8}
+                        required
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#123891] focus:ring-2 focus:ring-blue-200/50 transition"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Email sinh viên IUH */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      EMAIL SINH VIÊN IUH <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+                      <input
+                        type="email"
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        placeholder="MSSV.ten@student.iuh.edu.vn"
+                        required
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#123891] focus:ring-2 focus:ring-blue-200/50 transition"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Thông báo mật khẩu tự tạo */}
+                  <div className="p-2.5 bg-blue-50 border border-blue-100 rounded-xl text-[11px] text-blue-900 leading-relaxed">
+                    Mật khẩu ban đầu sẽ được hệ thống tạo ngẫu nhiên và gửi tới hộp thư sinh viên đã đăng ký.
+                  </div>
+
+                  {/* Nút gửi đăng ký */}
+                  <div className="pt-1">
+                    <button
+                      type="submit"
+                      disabled={regLoading}
+                      className="w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-black uppercase tracking-wide text-white bg-[#123891] hover:bg-[#1B4DA1] hover:text-[#ECA124] active:scale-[0.99] shadow-md shadow-blue-900/20 transition duration-150 cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                    >
+                      {regLoading ? (
+                        <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      ) : (
+                        <span>ĐĂNG KÝ TÀI KHOẢN SINH VIÊN</span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Quay lại form đăng nhập */}
+                  <div className="pt-2 text-center border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setActiveFormMode('LOGIN')}
+                      className="text-xs text-[#123891] hover:text-[#ECA124] font-semibold transition cursor-pointer"
+                    >
+                      Đã có tài khoản? <span className="underline font-bold">Đăng nhập ngay</span>
+                    </button>
                   </div>
                 </form>
               )}

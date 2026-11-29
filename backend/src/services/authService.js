@@ -5,6 +5,7 @@ import Lecturer from "../models/Lecturer.js";
 import Permission from "../models/Permission.js";
 import Thesis from "../models/Thesis.js";
 import captchaService from "./captchaService.js";
+import emailService from "./emailService.js";
 
 import {
   generateAccessToken,
@@ -12,14 +13,315 @@ import {
   verifyRefreshToken,
 } from "../utils/token.js";
 
+// Khóa chống đăng ký đồng thời trong bộ nhớ cho cùng MSSV
+const inFlightRegistrations = new Set();
+
+/**
+ * Sinh mật khẩu ngẫu nhiên ban đầu gồm 8 ký tự
+ * Bao gồm chữ hoa, chữ thường, số và ký tự đặc biệt
+ */
+const generateRandomPassword = (length = 8) => {
+  const uppercase = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lowercase = "abcdefghijkmnpqrstuvwxyz";
+  const numbers = "23456789";
+  const special = "@#$%&*!";
+
+  const passwordArr = [
+    uppercase[Math.floor(Math.random() * uppercase.length)],
+    lowercase[Math.floor(Math.random() * lowercase.length)],
+    numbers[Math.floor(Math.random() * numbers.length)],
+    special[Math.floor(Math.random() * special.length)],
+  ];
+
+  const allChars = uppercase + lowercase + numbers + special;
+  for (let i = passwordArr.length; i < length; i++) {
+    passwordArr.push(allChars[Math.floor(Math.random() * allChars.length)]);
+  }
+
+  // Xáo trộn ngẫu nhiên các ký tự
+  return passwordArr.sort(() => Math.random() - 0.5).join("");
+};
+
+/**
+ * Xác thực MSSV và Email sinh viên IUH theo quy định
+ */
+const validateStudentRegistrationData = (studentCode, email) => {
+  const normalizedCode = (studentCode || "").trim();
+  const normalizedEmail = (email || "").trim().toLowerCase();
+
+  // 1. Kiểm tra MSSV
+  if (!normalizedCode) {
+    const error = new Error("Mã số sinh viên (MSSV) không được để trống");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (!/^\d{8}$/.test(normalizedCode)) {
+    const error = new Error("Mã số sinh viên (MSSV) phải gồm đúng 8 chữ số");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  // 2. Kiểm tra Email sinh viên IUH
+  if (!normalizedEmail) {
+    const error = new Error("Email sinh viên không được để trống");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const domain = "@student.iuh.edu.vn";
+  if (!normalizedEmail.endsWith(domain)) {
+    const error = new Error("Vui lòng sử dụng email sinh viên do IUH cấp (@student.iuh.edu.vn).");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const localPart = normalizedEmail.slice(0, -domain.length);
+  if (!localPart.includes(".")) {
+    if (localPart === normalizedCode) {
+      const error = new Error(
+        "Email sinh viên không đúng định dạng. Vui lòng sử dụng email IUH theo mẫu MSSV.ten@student.iuh.edu.vn."
+      );
+      error.statusCode = 400;
+      throw error;
+    } else {
+      const error = new Error("MSSV trong email không trùng khớp với MSSV đăng ký. Vui lòng kiểm tra lại.");
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  const dotIndex = localPart.indexOf(".");
+  const emailMssv = localPart.slice(0, dotIndex);
+  const emailName = localPart.slice(dotIndex + 1);
+
+  if (emailMssv !== normalizedCode) {
+    const error = new Error("MSSV trong email không trùng khớp với MSSV đăng ký. Vui lòng kiểm tra lại.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (!emailName || !emailName.trim() || !/^[a-zA-Z0-9._-]+$/.test(emailName)) {
+    const error = new Error(
+      "Email sinh viên không đúng định dạng. Vui lòng sử dụng email IUH theo mẫu MSSV.ten@student.iuh.edu.vn."
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+
+  return { normalizedCode, normalizedEmail };
+};
+
 // ====================
-// Đăng ký tài khoản (Đã vô hiệu hóa - Chỉ Quản trị viên mới được tạo tài khoản)
+// Đăng ký tài khoản Sinh viên
 // ====================
 
-const register = async () => {
-  const error = new Error("Chức năng tự đăng ký tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ Quản trị viên để được cấp tài khoản.");
-  error.statusCode = 403;
-  throw error;
+const register = async ({ studentCode, code, mssv, email }) => {
+  const rawCode = String(studentCode || code || mssv || "");
+  const rawEmail = String(email || "");
+
+  // 1. Xác thực dữ liệu MSSV & Email IUH
+  const { normalizedCode, normalizedEmail } = validateStudentRegistrationData(rawCode, rawEmail);
+
+  // 2. Chống đăng ký đồng thời (Concurrency Lock)
+  if (inFlightRegistrations.has(normalizedCode)) {
+    const error = new Error("Yêu cầu đăng ký tài khoản cho MSSV này đang được xử lý. Vui lòng thử lại sau giây lát.");
+    error.statusCode = 429;
+    throw error;
+  }
+
+  inFlightRegistrations.add(normalizedCode);
+
+  try {
+    // 3. Kiểm tra trùng lặp tài khoản
+    const existingStudent = await Student.findOne({ studentCode: normalizedCode });
+    const existingUserCode = await User.findOne({ code: normalizedCode });
+
+    if (existingStudent || existingUserCode) {
+      // Trường hợp khôi phục: tài khoản đã tạo nhưng gửi email thất bại trước đó và chưa hoàn thiện hồ sơ
+      if (
+        existingStudent &&
+        existingStudent.registrationEmailSent === false &&
+        existingStudent.isProfileCompleted === false
+      ) {
+        const linkedUser = await User.findById(existingStudent.userId);
+        if (linkedUser) {
+          const newRandomPassword = generateRandomPassword(8);
+          const newHashedPassword = await bcrypt.hash(newRandomPassword, 12);
+          linkedUser.password = newHashedPassword;
+          await linkedUser.save();
+
+          const emailRes = await emailService.sendStudentRegistrationEmail({
+            to: normalizedEmail,
+            studentCode: normalizedCode,
+            password: newRandomPassword,
+          });
+
+          if (!emailRes.success && !emailRes.simulated && !emailRes.disabled) {
+            const error = new Error(
+              "Tài khoản đã tồn tại nhưng gửi email thất bại. Vui lòng kiểm tra lại dịch vụ gửi thư hoặc liên hệ Quản trị viên."
+            );
+            error.statusCode = 500;
+            throw error;
+          }
+
+          existingStudent.registrationEmailSent = true;
+          await existingStudent.save();
+
+          return {
+            studentCode: normalizedCode,
+            email: normalizedEmail,
+            message: "Thông tin đăng nhập đã được gửi lại vào email sinh viên của bạn. Vui lòng kiểm tra hộp thư.",
+          };
+        }
+      }
+
+      const error = new Error(
+        "MSSV này đã được đăng ký tài khoản. Vui lòng kiểm tra lại hoặc liên hệ quản trị viên nếu cần hỗ trợ."
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const existingEmail = await User.findOne({ email: normalizedEmail });
+    if (existingEmail) {
+      const error = new Error("Địa chỉ email này đã được sử dụng bởi tài khoản khác.");
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // 4. Sinh mật khẩu ngẫu nhiên ban đầu 8 ký tự
+    const randomPassword = generateRandomPassword(8);
+    const hashedPassword = await bcrypt.hash(randomPassword, 12);
+
+    // 5. Tạo người dùng User (chỉ dành cho vai trò STUDENT)
+    const user = await User.create({
+      fullName: `Sinh viên ${normalizedCode}`,
+      email: normalizedEmail,
+      code: normalizedCode,
+      password: hashedPassword,
+      role: "STUDENT",
+      isActive: true,
+      mustChangePassword: false,
+    });
+
+    let student = null;
+    try {
+      // 6. Tạo hồ sơ Sinh viên liên kết với User
+      student = await Student.create({
+        userId: user._id,
+        studentCode: normalizedCode,
+        className: "Chưa cập nhật",
+        gpa: 0,
+        accumulatedCredits: 0,
+        prerequisiteCompleted: true,
+        internshipRegistered: false,
+        thesisRegistered: false,
+        isProfileCompleted: false,
+        registrationEmailSent: false,
+        isActive: true,
+      });
+    } catch (createStudentError) {
+      await User.findByIdAndDelete(user._id);
+      throw createStudentError;
+    }
+
+    // 7. Gửi email thông tin tài khoản đến email sinh viên
+    const emailResult = await emailService.sendStudentRegistrationEmail({
+      to: normalizedEmail,
+      studentCode: normalizedCode,
+      password: randomPassword,
+    });
+
+    if (!emailResult.success && !emailResult.simulated && !emailResult.disabled) {
+      // Đánh dấu gửi email thất bại để sinh viên có thể nhận lại thông tin đăng nhập mà không tạo tài khoản trùng
+      student.registrationEmailSent = false;
+      await student.save();
+
+      const error = new Error(
+        "Tài khoản đã được tạo nhưng hệ thống không thể gửi email thông tin đăng nhập do sự cố kết nối máy chủ gửi thư. Vui lòng thử gửi lại thông tin hoặc liên hệ Quản trị viên."
+      );
+      error.statusCode = 500;
+      throw error;
+    }
+
+    student.registrationEmailSent = true;
+    await student.save();
+
+    return {
+      userId: user._id,
+      studentId: student._id,
+      studentCode: normalizedCode,
+      email: normalizedEmail,
+      message:
+        emailResult.disabled
+          ? "Đăng ký tài khoản thành công! (Lưu ý: Hệ thống email hiện đang tạm tắt bởi Quản trị viên)."
+          : "Đăng ký tài khoản thành công! Tên đăng nhập và mật khẩu khởi tạo đã được gửi đến email sinh viên của bạn.",
+    };
+  } finally {
+    inFlightRegistrations.delete(normalizedCode);
+  }
+};
+
+// ====================
+// Gửi lại thông tin đăng nhập cho Sinh viên
+// ====================
+
+const resendRegistrationEmail = async ({ studentCode, email }) => {
+  const { normalizedCode, normalizedEmail } = validateStudentRegistrationData(studentCode, email);
+
+  const student = await Student.findOne({ studentCode: normalizedCode });
+  if (!student) {
+    const error = new Error("Không tìm thấy thông tin sinh viên với MSSV này");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const user = await User.findById(student.userId);
+  if (!user || user.role !== "STUDENT") {
+    const error = new Error("Tài khoản không hợp lệ");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (user.email !== normalizedEmail) {
+    const error = new Error("Email không trùng khớp với email sinh viên đã đăng ký");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (student.isProfileCompleted) {
+    const error = new Error("Tài khoản này đã hoàn thiện hồ sơ cá nhân. Vui lòng đăng nhập hoặc liên hệ Quản trị viên.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  // Sinh mật khẩu mới ngẫu nhiên và gửi qua email
+  const newRandomPassword = generateRandomPassword(8);
+  const hashedPassword = await bcrypt.hash(newRandomPassword, 12);
+  user.password = hashedPassword;
+  await user.save();
+
+  const emailRes = await emailService.sendStudentRegistrationEmail({
+    to: normalizedEmail,
+    studentCode: normalizedCode,
+    password: newRandomPassword,
+  });
+
+  if (!emailRes.success && !emailRes.simulated && !emailRes.disabled) {
+    const error = new Error("Gửi email thất bại do lỗi hệ thống gửi thư. Vui lòng thử lại sau.");
+    error.statusCode = 500;
+    throw error;
+  }
+
+  student.registrationEmailSent = true;
+  await student.save();
+
+  return {
+    studentCode: normalizedCode,
+    email: normalizedEmail,
+    message: "Thông tin đăng nhập mới đã được gửi thành công đến email của bạn.",
+  };
 };
 
 // ====================
@@ -61,6 +363,7 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
         studentId: student._id,
         studentCode: student.studentCode,
         className: student.className,
+        isProfileCompleted: student.isProfileCompleted !== false,
       };
     }
   }
@@ -102,6 +405,7 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
             studentId: studentDoc._id,
             studentCode: studentDoc.studentCode,
             className: studentDoc.className,
+            isProfileCompleted: studentDoc.isProfileCompleted !== false,
           };
         }
       }
@@ -264,6 +568,7 @@ const getProfile = async (userId) => {
     const student = await Student.findOne({ userId }).lean();
     if (student) {
       roleDetails.student = student;
+      user.isProfileCompleted = student.isProfileCompleted !== false;
     }
   } else if (user.role === "LECTURER" || user.role === "TBM") {
     const lecturer = await Lecturer.findOne({ userId }).lean();
@@ -322,6 +627,39 @@ const updateProfile = async (userId, updateData = {}) => {
     throw error;
   }
 
+  // 0. Bảo vệ dữ liệu và phân quyền đối với Sinh viên
+  let student = null;
+  if (user.role === "STUDENT") {
+    student = await Student.findOne({ userId });
+    if (!student) {
+      const error = new Error("Không tìm thấy hồ sơ sinh viên tương ứng");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    // 0.1. Bảo vệ tuyệt đối MSSV: từ chối mọi yêu cầu thay đổi MSSV từ Frontend / API / DevTools
+    if (
+      (updateData.studentCode !== undefined && String(updateData.studentCode).trim() !== student.studentCode) ||
+      (updateData.code !== undefined && String(updateData.code).trim() !== user.code) ||
+      (updateData.mssv !== undefined && String(updateData.mssv).trim() !== student.studentCode)
+    ) {
+      const error = new Error("Không được phép thay đổi Mã số sinh viên (MSSV)");
+      error.statusCode = 400;
+      throw error;
+    }
+
+    // 0.2. Cho phép cập nhật Họ và tên
+    if (updateData.fullName !== undefined) {
+      const fullNameVal = String(updateData.fullName).trim();
+      if (!fullNameVal) {
+        const error = new Error("Họ và tên sinh viên không được để trống");
+        error.statusCode = 400;
+        throw error;
+      }
+      user.fullName = fullNameVal;
+    }
+  }
+
   // 1. Xử lý email (Kiểm tra định dạng và trùng lặp nếu có cập nhật)
   if (updateData.email !== undefined) {
     const emailVal = updateData.email ? updateData.email.trim().toLowerCase() : "";
@@ -377,50 +715,63 @@ const updateProfile = async (userId, updateData = {}) => {
   await user.save();
 
   // 3. Xử lý hồ sơ sinh viên (Cho phép sinh viên chỉnh sửa: Lớp danh nghĩa, GPA, Tín chỉ tích lũy)
-  if (user.role === "STUDENT") {
-    const student = await Student.findOne({ userId });
-    if (student) {
-      // 3.1. Lớp danh nghĩa (className)
-      if (updateData.className !== undefined) {
-        const classNameVal = updateData.className ? updateData.className.trim() : "";
-        if (!classNameVal) {
-          const error = new Error("Lớp danh nghĩa không được để trống");
-          error.statusCode = 400;
-          throw error;
-        }
-        student.className = classNameVal;
+  if (user.role === "STUDENT" && student) {
+    // 3.1. Lớp danh nghĩa (className)
+    if (updateData.className !== undefined) {
+      const classNameVal = updateData.className ? String(updateData.className).trim() : "";
+      if (!classNameVal) {
+        const error = new Error("Lớp danh nghĩa không được để trống");
+        error.statusCode = 400;
+        throw error;
       }
-
-      // 3.2. Điểm trung bình (GPA: 0.0 đến 4.0)
-      if (updateData.gpa !== undefined && updateData.gpa !== null && updateData.gpa !== "") {
-        const gpaNum = Number(updateData.gpa);
-        if (isNaN(gpaNum) || gpaNum < 0 || gpaNum > 4) {
-          const error = new Error("Điểm trung bình (GPA) phải từ 0 đến 4.0");
-          error.statusCode = 400;
-          throw error;
-        }
-        student.gpa = Math.round(gpaNum * 100) / 100;
-      }
-
-      // 3.3. Tín chỉ tích lũy (accumulatedCredits: số nguyên không âm)
-      if (
-        updateData.accumulatedCredits !== undefined &&
-        updateData.accumulatedCredits !== null &&
-        updateData.accumulatedCredits !== ""
-      ) {
-        const credNum = Number(updateData.accumulatedCredits);
-        if (isNaN(credNum) || !Number.isInteger(credNum) || credNum < 0) {
-          const error = new Error("Số tín chỉ tích lũy phải là số nguyên không âm");
-          error.statusCode = 400;
-          throw error;
-        }
-        student.accumulatedCredits = credNum;
-      }
-
-      // Bảo toàn các trường quản trị và chỉ đọc:
-      // studentCode, prerequisiteCompleted, internshipRegistered, thesisRegistered, isActive
-      await student.save();
+      student.className = classNameVal;
     }
+
+    // 3.2. Điểm trung bình (GPA: 0.0 đến 4.0)
+    if (updateData.gpa !== undefined && updateData.gpa !== null && updateData.gpa !== "") {
+      const gpaNum = Number(updateData.gpa);
+      if (isNaN(gpaNum) || gpaNum < 0 || gpaNum > 4) {
+        const error = new Error("Điểm trung bình (GPA) phải từ 0 đến 4.0");
+        error.statusCode = 400;
+        throw error;
+      }
+      student.gpa = Math.round(gpaNum * 100) / 100;
+    }
+
+    // 3.3. Tín chỉ tích lũy (accumulatedCredits: số nguyên không âm)
+    if (
+      updateData.accumulatedCredits !== undefined &&
+      updateData.accumulatedCredits !== null &&
+      updateData.accumulatedCredits !== ""
+    ) {
+      const credNum = Number(updateData.accumulatedCredits);
+      if (isNaN(credNum) || !Number.isInteger(credNum) || credNum < 0) {
+        const error = new Error("Số tín chỉ tích lũy phải là số nguyên không âm");
+        error.statusCode = 400;
+        throw error;
+      }
+      student.accumulatedCredits = credNum;
+    }
+
+    // 3.4. Kiểm tra và cập nhật trạng thái hoàn thiện hồ sơ sinh viên
+    const isNameCompleted = Boolean(user.fullName && user.fullName.trim());
+    const isEmailCompleted = Boolean(user.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email));
+    const isPhoneCompleted = Boolean(user.phone && /^[0-9+\-\s()]{8,20}$/.test(user.phone.trim()));
+    const isClassCompleted = Boolean(student.className && student.className.trim() && student.className !== "Chưa cập nhật");
+    const isGpaCompleted = student.gpa !== undefined && student.gpa !== null && !isNaN(student.gpa) && student.gpa >= 0 && student.gpa <= 4;
+    const isCreditsCompleted =
+      student.accumulatedCredits !== undefined &&
+      student.accumulatedCredits !== null &&
+      Number.isInteger(student.accumulatedCredits) &&
+      student.accumulatedCredits >= 0;
+
+    if (isNameCompleted && isEmailCompleted && isPhoneCompleted && isClassCompleted && isGpaCompleted && isCreditsCompleted) {
+      student.isProfileCompleted = true;
+    }
+
+    // Bảo toàn các trường quản trị và chỉ đọc:
+    // studentCode, prerequisiteCompleted, internshipRegistered, thesisRegistered, isActive
+    await student.save();
   }
 
   // 4. Cập nhật giới hạn số lượng sinh viên hướng dẫn của giảng viên
@@ -610,6 +961,7 @@ const getPublicUserProfile = async (targetId) => {
 
 export default {
   register,
+  resendRegistrationEmail,
   login,
   refreshAccessToken,
   logout,

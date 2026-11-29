@@ -68,6 +68,16 @@ const studentSchema = new mongoose.Schema(
       default: false,
     },
 
+    isProfileCompleted: {
+      type: Boolean,
+      default: true,
+    },
+
+    registrationEmailSent: {
+      type: Boolean,
+      default: true,
+    },
+
     isActive: {
       type: Boolean,
       default: true,

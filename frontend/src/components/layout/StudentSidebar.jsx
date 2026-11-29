@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import {
   GraduationCap,
   FileText,
@@ -11,12 +12,24 @@ import {
   Award,
   ChevronDown,
   X,
+  Lock,
 } from 'lucide-react';
 import IUHLogo from '../common/IUHLogo';
 
 const StudentSidebar = ({ onCloseMobile, onToggleCollapse }) => {
   const { user } = useAuth();
+  const { showToast } = useToast();
   const location = useLocation();
+
+  const isProfileIncomplete = user?.role === 'STUDENT' && user?.isProfileCompleted === false;
+
+  const handleLinkClick = (e, to) => {
+    if (onCloseMobile) onCloseMobile();
+    if (isProfileIncomplete && to !== '/student/profile') {
+      e.preventDefault();
+      showToast('Vui lòng hoàn thiện hồ sơ cá nhân trước khi sử dụng các chức năng này.', 'warning');
+    }
+  };
 
   // Trạng thái Accordion: mở mặc định nếu trùng khớp tuyến đường hiện tại
   const isInternshipRoute =
@@ -155,7 +168,7 @@ const StudentSidebar = ({ onCloseMobile, onToggleCollapse }) => {
         <div>
           <Link
             to="/student/dashboard"
-            onClick={onCloseMobile}
+            onClick={(e) => handleLinkClick(e, '/student/dashboard')}
             className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs transition-all cursor-pointer ${
               location.pathname === '/student/dashboard'
                 ? 'bg-[#ECA124] text-slate-950 font-bold shadow-md'
@@ -164,6 +177,7 @@ const StudentSidebar = ({ onCloseMobile, onToggleCollapse }) => {
           >
             <LayoutDashboard className="w-4 h-4" />
             <span>Tổng quan</span>
+            {isProfileIncomplete && <Lock className="w-3 h-3 ml-auto text-amber-300" />}
           </Link>
         </div>
 
@@ -193,11 +207,12 @@ const StudentSidebar = ({ onCloseMobile, onToggleCollapse }) => {
                   <Link
                     key={sub.to}
                     to={sub.to}
-                    onClick={onCloseMobile}
+                    onClick={(e) => handleLinkClick(e, sub.to)}
                     className={getSubLinkClass(sub.active)}
                   >
                     <SubIcon className="w-3.5 h-3.5 shrink-0" />
                     <span>{sub.label}</span>
+                    {isProfileIncomplete && <Lock className="w-2.5 h-2.5 ml-auto text-amber-300/80" />}
                   </Link>
                 );
               })}
@@ -231,11 +246,12 @@ const StudentSidebar = ({ onCloseMobile, onToggleCollapse }) => {
                   <Link
                     key={sub.to}
                     to={sub.to}
-                    onClick={onCloseMobile}
+                    onClick={(e) => handleLinkClick(e, sub.to)}
                     className={getSubLinkClass(sub.active)}
                   >
                     <SubIcon className="w-3.5 h-3.5 shrink-0" />
                     <span>{sub.label}</span>
+                    {isProfileIncomplete && <Lock className="w-2.5 h-2.5 ml-auto text-amber-300/80" />}
                   </Link>
                 );
               })}

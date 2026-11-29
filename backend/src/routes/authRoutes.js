@@ -11,6 +11,7 @@ router.get("/captcha", authController.getCaptcha);
 
 // Đăng ký tài khoản
 router.post("/register", authController.register);
+router.post("/resend-registration-email", authController.resendRegistrationEmail);
 
 // Đăng nhập hệ thống
 router.post("/login", authController.login);

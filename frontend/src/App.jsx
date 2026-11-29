@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { AcademicTermProvider } from './context/AcademicTermContext';
@@ -47,6 +47,7 @@ import LecturerNewsManagement from './pages/lecturer/LecturerNewsManagement';
 import ProfilePage from './pages/ProfilePage';
 import PublicProfilePage from './pages/PublicProfilePage';
 import HomePage from './pages/HomePage';
+import LoginPage from './pages/LoginPage';
 import NewsDetailPage from './pages/NewsDetailPage';
 
 
@@ -70,6 +71,7 @@ const RoleBasedProfileRedirect = () => {
 // Bộ bảo vệ tuyến đường yêu cầu xác thực
 const ProtectedRoute = ({ children, allowedRoles = [] }) => {
   const { user, isAuthenticated, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -93,6 +95,13 @@ const ProtectedRoute = ({ children, allowedRoles = [] }) => {
     return <Navigate to="/unauthorized" replace />;
   }
 
+  // Bắt buộc sinh viên chưa hoàn thiện hồ sơ phải truy cập trang hồ sơ cá nhân để hoàn tất
+  if (user?.role === 'STUDENT' && user?.isProfileCompleted === false) {
+    if (location.pathname !== '/student/profile') {
+      return <Navigate to="/student/profile" replace />;
+    }
+  }
+
   return children;
 };
 
@@ -108,8 +117,8 @@ function App() {
                 {/* Các tuyến đường công khai (Public) */}
                 <Route path="/" element={<HomePage />} />
                 <Route path="/news/:id" element={<NewsDetailPage />} />
-                <Route path="/login" element={<Navigate to="/" replace />} />
-                <Route path="/register" element={<Navigate to="/" replace />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/register" element={<LoginPage initialMode="REGISTER" />} />
                 <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
                 {/* Tuyến đường hồ sơ người dùng công khai */}

@@ -23,6 +23,7 @@ import {
   Clock,
   Plus,
   Check,
+  User,
 } from 'lucide-react';
 
 const ProfilePage = () => {
@@ -37,6 +38,7 @@ const ProfilePage = () => {
   const [profileData, setProfileData] = useState(null);
 
   // Chỉnh sửaable Form states
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [className, setClassName] = useState('');
@@ -80,6 +82,7 @@ const ProfilePage = () => {
         setProfileData(res.data);
         const u = res.data.user;
         if (u) {
+          setFullName(u.fullName || '');
           setEmail(u.email || '');
           setPhone(u.phone || '');
         }
@@ -92,6 +95,14 @@ const ProfilePage = () => {
               ? res.data.student.accumulatedCredits
               : 0
           );
+        }
+
+        // Tự động mở chế độ chỉnh sửa nếu sinh viên chưa hoàn thiện hồ sơ
+        if (
+          res.data.user?.role === 'STUDENT' &&
+          (res.data.student?.isProfileCompleted === false || res.data.user?.isProfileCompleted === false)
+        ) {
+          setIsEditing(true);
         }
 
         if (res.data.lecturer) {
@@ -207,6 +218,7 @@ const ProfilePage = () => {
   // Hủy bỏ chỉnh sửa
   const handleCancelEdit = () => {
     if (profileData?.user) {
+      setFullName(profileData.user.fullName || '');
       setEmail(profileData.user.email || '');
       setPhone(profileData.user.phone || '');
     }
@@ -234,6 +246,14 @@ const ProfilePage = () => {
 
     const errs = {};
 
+    // 0. Kiểm tra Họ và tên (Bắt buộc đối với Sinh viên)
+    const nameTrimmed = fullName ? fullName.trim() : '';
+    if (profileData?.user?.role === 'STUDENT' || authUser?.role === 'STUDENT') {
+      if (!nameTrimmed) {
+        errs.fullName = 'Vui lòng nhập họ và tên sinh viên';
+      }
+    }
+
     // 1. Kiểm tra tính hợp lệ của Email
     const emailTrimmed = email ? email.trim() : '';
     if (authUser?.role === 'STUDENT' && !emailTrimmed) {
@@ -241,13 +261,15 @@ const ProfilePage = () => {
     } else if (emailTrimmed) {
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(emailTrimmed)) {
-        errs.email = 'Định dạng email không hợp lệ (ví dụ: example@iuh.edu.vn)';
+        errs.email = 'Định dạng email không hợp lệ (ví dụ: example@gmail.com)';
       }
     }
 
     // 2. Kiểm tra tính hợp lệ của Số điện thoại
     const phoneTrimmed = phone ? phone.trim() : '';
-    if (phoneTrimmed) {
+    if (authUser?.role === 'STUDENT' && !phoneTrimmed) {
+      errs.phone = 'Vui lòng nhập số điện thoại liên hệ';
+    } else if (phoneTrimmed) {
       const phoneRegex = /^[0-9+\-\s()]{8,20}$/;
       if (!phoneRegex.test(phoneTrimmed)) {
         errs.phone = 'Định dạng số điện thoại không hợp lệ (từ 8-20 chữ số)';
@@ -257,7 +279,7 @@ const ProfilePage = () => {
     // 3. Kiểm tra các trường dành riêng cho Sinh viên
     if (profileData?.user?.role === 'STUDENT' || authUser?.role === 'STUDENT') {
       const classTrimmed = className ? className.trim() : '';
-      if (!classTrimmed) {
+      if (!classTrimmed || classTrimmed === 'Chưa cập nhật') {
         errs.className = 'Vui lòng nhập lớp danh nghĩa';
       }
 
@@ -295,6 +317,7 @@ const ProfilePage = () => {
     setSaving(true);
     try {
       const payload = {
+        fullName: nameTrimmed || undefined,
         email: emailTrimmed || null,
         phone: phoneTrimmed || null,
       };
@@ -315,6 +338,7 @@ const ProfilePage = () => {
         setProfileData(res.data);
         if (res.data.user) {
           updateUser(res.data.user);
+          setFullName(res.data.user.fullName || '');
           setEmail(res.data.user.email || '');
           setPhone(res.data.user.phone || '');
         }
@@ -553,6 +577,21 @@ const ProfilePage = () => {
         </div>
       </div>
 
+      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên mới chưa hoàn tất */}
+      {user?.role === 'STUDENT' && (student?.isProfileCompleted === false || user?.isProfileCompleted === false) && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-3.5 shadow-xs">
+          <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <strong className="font-bold text-amber-950 block text-sm">
+              Yêu cầu bắt buộc: Hoàn thiện hồ sơ cá nhân
+            </strong>
+            <p className="leading-relaxed text-amber-900">
+              Tài khoản của bạn chưa hoàn thiện hồ sơ. Vui lòng cập nhật đầy đủ thông tin: <strong>Họ và tên</strong>, <strong>Email liên hệ</strong>, <strong>Số điện thoại</strong>, <strong>Lớp danh nghĩa</strong>, <strong>Điểm trung bình (GPA)</strong> và <strong>Số tín chỉ tích lũy</strong>, sau đó nhấn <strong>"Lưu thay đổi"</strong> để bắt đầu sử dụng các chức năng nghiệp vụ của hệ thống.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Biểu mẫu nội dung hồ sơ chính */}
       <form onSubmit={handleSaveProfile} className="space-y-6">
         {/* Section 1: Thông tin liên hệ cá nhân (Editable) */}
@@ -569,7 +608,49 @@ const ProfilePage = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+            {/* Trường Họ và tên */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
+                <span>
+                  Họ và tên {authUser?.role === 'STUDENT' && isEditing && <span className="text-rose-500">*</span>}
+                </span>
+                {authUser?.role !== 'STUDENT' && (
+                  <span className="text-[10px] text-slate-400 font-normal">Hệ thống</span>
+                )}
+              </label>
+              {isEditing && (authUser?.role === 'STUDENT' || user?.role === 'STUDENT') ? (
+                <div>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => {
+                        setFullName(e.target.value);
+                        if (formErrors.fullName) setFormErrors((prev) => ({ ...prev, fullName: null }));
+                      }}
+                      placeholder="ví dụ: Nguyễn Văn A"
+                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
+                        formErrors.fullName ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      }`}
+                    />
+                  </div>
+                  {formErrors.fullName && (
+                    <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{formErrors.fullName}</span>
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-semibold text-slate-900">
+                  <User className="w-4 h-4 text-slate-400" />
+                  <span className="truncate">{user?.fullName || <em className="text-slate-400 font-normal">Chưa cập nhật họ tên</em>}</span>
+                </div>
+              )}
+            </div>
+
             {/* Trường Email */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
@@ -591,7 +672,7 @@ const ProfilePage = () => {
                         setEmail(e.target.value);
                         if (formErrors.email) setFormErrors((prev) => ({ ...prev, email: null }));
                       }}
-                      placeholder="ví dụ: student@iuh.edu.vn"
+                      placeholder="ví dụ: student@gmail.com"
                       className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
                         formErrors.email ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
                       }`}
@@ -615,8 +696,12 @@ const ProfilePage = () => {
             {/* Trường Số điện thoại */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
-                <span>Số điện thoại</span>
-                <span className="text-[10px] text-slate-400 font-normal">Không bắt buộc</span>
+                <span>
+                  Số điện thoại {authUser?.role === 'STUDENT' && isEditing && <span className="text-rose-500">*</span>}
+                </span>
+                {authUser?.role !== 'STUDENT' && (
+                  <span className="text-[10px] text-slate-400 font-normal">Không bắt buộc</span>
+                )}
               </label>
               {isEditing ? (
                 <div>
@@ -629,7 +714,7 @@ const ProfilePage = () => {
                         setPhone(e.target.value);
                         if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: null }));
                       }}
-                      placeholder="ví dụ: 0901234567 (hoặc để trống)"
+                      placeholder="ví dụ: 0901234567"
                       className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
                         formErrors.phone ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
                       }`}

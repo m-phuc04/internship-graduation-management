@@ -262,6 +262,25 @@ const StudentLayout = () => {
           </div>
         )}
 
+        {/* Thanh cảnh báo yêu cầu hoàn thiện hồ sơ bắt buộc */}
+        {user?.isProfileCompleted === false && (
+          <div className="bg-amber-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-white animate-pulse" />
+              <span>
+                <strong>Yêu cầu hoàn thiện hồ sơ:</strong> Bạn bắt buộc phải cập nhật đầy đủ thông tin cá nhân và học tập trong Hồ sơ cá nhân trước khi sử dụng các chức năng nghiệp vụ khác.
+              </span>
+            </div>
+            <Link
+              to="/student/profile"
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-amber-900 rounded-lg text-xs font-bold hover:bg-amber-50 transition shrink-0 shadow-2xs"
+            >
+              <User className="w-3.5 h-3.5 text-amber-600" />
+              <span>Cập nhật hồ sơ ngay</span>
+            </Link>
+          </div>
+        )}
+
         {/* Khu vực hiển thị nội dung tuyến đường chính */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 w-full max-w-full min-w-0">
           <Outlet />

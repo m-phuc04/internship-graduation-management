@@ -20,21 +20,62 @@ const getCaptcha = async (req, res, next) => {
 };
 
 // ====================
-// Đăng ký tài khoản (Đã vô hiệu hóa - Chỉ Quản trị viên mới được tạo tài khoản)
+// Đăng ký tài khoản Sinh viên
 // ====================
 
 const register = async (req, res, next) => {
   try {
+    const result = await authService.register(req.body);
+
     await logActivity(req, {
-      action: "Tự đăng ký tài khoản bị từ chối",
+      userId: result.userId || null,
+      role: "STUDENT",
+      action: "Đăng ký tài khoản sinh viên",
       module: "AUTH",
-      description: `Yêu cầu tự đăng ký bị từ chối (Chức năng đã vô hiệu hóa). Dữ liệu gửi: ${req.body?.studentCode || req.body?.code || req.body?.email || "N/A"}`,
-      status: "FAILED",
+      description: `Sinh viên với MSSV ${result.studentCode} (${result.email}) đã đăng ký tài khoản thành công`,
+      targetId: result.userId || null,
+      targetModel: "User",
+      status: "SUCCESS",
     });
 
-    return res.status(403).json({
-      success: false,
-      message: "Chức năng tự đăng ký tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ Quản trị viên để được cấp tài khoản.",
+    res.status(201).json({
+      success: true,
+      message: result.message || "Đăng ký tài khoản sinh viên thành công",
+      data: result,
+    });
+  } catch (error) {
+    const attemptedCode = req.body?.studentCode || req.body?.code || req.body?.mssv || "N/A";
+    await logActivity(req, {
+      action: "Đăng ký tài khoản thất bại",
+      module: "AUTH",
+      description: `Đăng ký thất bại cho MSSV: ${attemptedCode}. Lý do: ${error.message}`,
+      status: "FAILED",
+      errorMessage: error.message,
+    });
+
+    next(error);
+  }
+};
+
+// ====================
+// Gửi lại thông tin đăng nhập cho Sinh viên
+// ====================
+
+const resendRegistrationEmail = async (req, res, next) => {
+  try {
+    const result = await authService.resendRegistrationEmail(req.body);
+
+    await logActivity(req, {
+      action: "Gửi lại thông tin đăng nhập",
+      module: "AUTH",
+      description: `Gửi lại thông tin đăng nhập cho MSSV ${result.studentCode} (${result.email})`,
+      status: "SUCCESS",
+    });
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
     });
   } catch (error) {
     next(error);
@@ -220,6 +261,7 @@ const changePassword = async (req, res, next) => {
 export default {
   getCaptcha,
   register,
+  resendRegistrationEmail,
   login,
   refresh,
   logout,
