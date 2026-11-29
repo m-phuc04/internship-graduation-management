@@ -44,13 +44,13 @@ const studentSchema = new mongoose.Schema(
       type: Number,
       min: [0, "GPA không được nhỏ hơn 0"],
       max: [4, "GPA không được lớn hơn 4"],
-      default: 0,
+      default: null,
     },
 
     accumulatedCredits: {
       type: Number,
       min: [0, "Số tín chỉ không được âm"],
-      default: 0,
+      default: null,
     },
 
     prerequisiteCompleted: {

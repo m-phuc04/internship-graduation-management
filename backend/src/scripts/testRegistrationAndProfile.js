@@ -228,7 +228,7 @@ const runTests = async () => {
       phone: "0912345678",
       className: "DHKTPM18A",
       gpa: 3.45,
-      accumulatedCredits: 95,
+      accumulatedCredits: 125,
     });
 
     const student1After = await Student.findOne({ studentCode: testMssv1 });
@@ -422,9 +422,87 @@ const runTests = async () => {
     results.push({ case: 11, name: "Đăng ký đồng thời", passed: false, error: err.message });
   }
 
+  // ==========================================
+  // Trường hợp 12: Kiểm thử Validation GPA & Tín chỉ tích lũy (Phân biệt 0 vs rỗng/chưa nhập)
+  // ==========================================
+  try {
+    const testMssv12 = "99000006";
+    const testEmail12 = `${testMssv12}.test@student.iuh.edu.vn`;
+    await User.deleteOne({ code: testMssv12 });
+    await Student.deleteOne({ studentCode: testMssv12 });
+
+    // 1. Tạo tài khoản sinh viên mới
+    await authService.register({ studentCode: testMssv12, email: testEmail12 });
+    const user12 = await User.findOne({ code: testMssv12 });
+    const student12 = await Student.findOne({ studentCode: testMssv12 });
+
+    // 2. Kiểm tra tài khoản vừa tạo: GPA = null, accumulatedCredits = null
+    const checkInitial = authService.checkStudentProfileCompleteness(user12, student12);
+    const initialGpaMissing = checkInitial.missingFieldKeys.includes("gpa");
+    const initialCreditsMissing = checkInitial.missingFieldKeys.includes("accumulatedCredits");
+
+    // 3. Cập nhật GPA = 0 và Tín chỉ = 110 (đạt ngưỡng tối thiểu)
+    await authService.updateProfile(user12._id, {
+      fullName: "Trần Văn Sáu",
+      phone: "0987654321",
+      className: "DHKTPM18B",
+      gpa: 0,
+      accumulatedCredits: 110,
+    });
+    const user12Updated = await User.findOne({ code: testMssv12 });
+    const student12Zero = await Student.findOne({ studentCode: testMssv12 });
+    const checkZero = authService.checkStudentProfileCompleteness(user12Updated, student12Zero);
+    const zeroValid = checkZero.isComplete === true && student12Zero.isProfileCompleted === true;
+
+    // 4. Cập nhật GPA = 3.25 và Tín chỉ = 120 (hợp lệ)
+    await authService.updateProfile(user12._id, {
+      gpa: 3.25,
+      accumulatedCredits: 120,
+    });
+    const student12Valid = await Student.findOne({ studentCode: testMssv12 });
+    const checkValid = authService.checkStudentProfileCompleteness(user12Updated, student12Valid);
+    const validPass = checkValid.isComplete === true && student12Valid.gpa === 3.25 && student12Valid.accumulatedCredits === 120;
+
+    // 5. Cập nhật GPA không hợp lệ (> 4 hoặc < 0) -> phải ném lỗi
+    let invalidGpaBlocked = false;
+    try {
+      await authService.updateProfile(user12._id, { gpa: 4.5 });
+    } catch {
+      invalidGpaBlocked = true;
+    }
+
+    // 6. Cập nhật Tín chỉ không hợp lệ (< 110 hoặc số thập phân) -> phải ném lỗi
+    let invalidCreditsBlocked = false;
+    try {
+      await authService.updateProfile(user12._id, { accumulatedCredits: 100 });
+    } catch {
+      invalidCreditsBlocked = true;
+    }
+
+    const case12Pass =
+      initialGpaMissing &&
+      initialCreditsMissing &&
+      zeroValid &&
+      validPass &&
+      invalidGpaBlocked &&
+      invalidCreditsBlocked;
+
+    results.push({
+      case: 12,
+      name: "Validation GPA & Tín chỉ tích lũy (Phân biệt giá trị 0 vs chưa nhập, tín chỉ >= 110)",
+      passed: Boolean(case12Pass),
+      details: `Khởi tạo gpa/credits=null (thiếu); Nhập GPA=0/Credits=110 (hợp lệ); Nhập 3.25/120 (hợp lệ); Nhập GPA=4.5 hoặc Credits=100 (< 110) bị chặn.`,
+    });
+
+    await User.deleteOne({ code: testMssv12 });
+    await Student.deleteOne({ studentCode: testMssv12 });
+  } catch (err) {
+    results.push({ case: 12, name: "Validation GPA & Tín chỉ tích lũy", passed: false, error: err.message });
+  }
+
   // Dọn dẹp dữ liệu kiểm thử
-  await User.deleteMany({ code: { $in: [testMssv1, testMssv2, "99000003", "99000004", "99000005"] } });
-  await Student.deleteMany({ studentCode: { $in: [testMssv1, testMssv2, "99000003", "99000004", "99000005"] } });
+  await User.deleteMany({ code: { $in: [testMssv1, testMssv2, "99000003", "99000004", "99000005", "99000006"] } });
+  await Student.deleteMany({ studentCode: { $in: [testMssv1, testMssv2, "99000003", "99000004", "99000005", "99000006"] } });
 
   console.log("\n================ KẾT QUẢ KIỂM THỬ TỪNG TRƯỜNG HỢP ================");
   results.forEach((r) => {

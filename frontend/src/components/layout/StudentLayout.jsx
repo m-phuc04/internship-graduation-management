@@ -243,8 +243,8 @@ const StudentLayout = () => {
           </div>
         </header>
 
-        {/* Thanh cảnh báo đổi mật khẩu bắt buộc */}
-        {user?.mustChangePassword && (
+        {/* Thanh cảnh báo thông báo theo thứ tự ưu tiên (Ưu tiên 1: Đổi mật khẩu, Ưu tiên 2: Hoàn thiện hồ sơ) */}
+        {user?.mustChangePassword ? (
           <div className="bg-amber-500 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-white animate-pulse" />
@@ -260,10 +260,7 @@ const StudentLayout = () => {
               <span>Đổi mật khẩu ngay</span>
             </Link>
           </div>
-        )}
-
-        {/* Thanh cảnh báo yêu cầu hoàn thiện hồ sơ bắt buộc */}
-        {user?.isProfileCompleted === false && (
+        ) : user?.isProfileCompleted === false ? (
           <div className="bg-amber-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-white animate-pulse" />
@@ -279,7 +276,7 @@ const StudentLayout = () => {
               <span>Cập nhật hồ sơ ngay</span>
             </Link>
           </div>
-        )}
+        ) : null}
 
         {/* Khu vực hiển thị nội dung tuyến đường chính */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 w-full max-w-full min-w-0">

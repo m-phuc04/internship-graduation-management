@@ -178,16 +178,16 @@ export const checkStudentProfileCompleteness = (user, student) => {
     missingFieldKeys.push("gpa");
   }
 
-  // 6. Số tín chỉ tích lũy: là số nguyên không âm (>= 0)
+  // 6. Số tín chỉ tích lũy: là số nguyên >= 110 (theo quy định điều kiện tốt nghiệp/học vụ)
   const credVal = student.accumulatedCredits;
   const isValidCredits =
     credVal !== undefined &&
     credVal !== null &&
     !isNaN(Number(credVal)) &&
     Number.isInteger(Number(credVal)) &&
-    Number(credVal) >= 0;
+    Number(credVal) >= 110;
   if (!isValidCredits) {
-    missingFields.push({ field: "accumulatedCredits", label: "Số tín chỉ tích lũy" });
+    missingFields.push({ field: "accumulatedCredits", label: "Số tín chỉ tích lũy (yêu cầu >= 110)" });
     missingFieldKeys.push("accumulatedCredits");
   }
 
@@ -301,8 +301,8 @@ const register = async ({ studentCode, code, mssv, email }) => {
         userId: user._id,
         studentCode: normalizedCode,
         className: "Chưa cập nhật",
-        gpa: 0,
-        accumulatedCredits: 0,
+        gpa: null,
+        accumulatedCredits: null,
         prerequisiteCompleted: true,
         internshipRegistered: false,
         thesisRegistered: false,
@@ -825,29 +825,33 @@ const updateProfile = async (userId, updateData = {}) => {
     }
 
     // 3.2. Điểm trung bình (GPA: 0.0 đến 4.0)
-    if (updateData.gpa !== undefined && updateData.gpa !== null && updateData.gpa !== "") {
-      const gpaNum = Number(updateData.gpa);
-      if (isNaN(gpaNum) || gpaNum < 0 || gpaNum > 4) {
-        const error = new Error("Điểm trung bình (GPA) phải từ 0 đến 4.0");
-        error.statusCode = 400;
-        throw error;
+    if (updateData.gpa !== undefined) {
+      if (updateData.gpa === null || updateData.gpa === "") {
+        student.gpa = null;
+      } else {
+        const gpaNum = Number(updateData.gpa);
+        if (isNaN(gpaNum) || gpaNum < 0 || gpaNum > 4) {
+          const error = new Error("Điểm trung bình (GPA) phải từ 0 đến 4.0");
+          error.statusCode = 400;
+          throw error;
+        }
+        student.gpa = Math.round(gpaNum * 100) / 100;
       }
-      student.gpa = Math.round(gpaNum * 100) / 100;
     }
 
-    // 3.3. Tín chỉ tích lũy (accumulatedCredits: số nguyên không âm)
-    if (
-      updateData.accumulatedCredits !== undefined &&
-      updateData.accumulatedCredits !== null &&
-      updateData.accumulatedCredits !== ""
-    ) {
-      const credNum = Number(updateData.accumulatedCredits);
-      if (isNaN(credNum) || !Number.isInteger(credNum) || credNum < 0) {
-        const error = new Error("Số tín chỉ tích lũy phải là số nguyên không âm");
-        error.statusCode = 400;
-        throw error;
+    // 3.3. Tín chỉ tích lũy (accumulatedCredits: số nguyên >= 110)
+    if (updateData.accumulatedCredits !== undefined) {
+      if (updateData.accumulatedCredits === null || updateData.accumulatedCredits === "") {
+        student.accumulatedCredits = null;
+      } else {
+        const credNum = Number(updateData.accumulatedCredits);
+        if (isNaN(credNum) || !Number.isInteger(credNum) || credNum < 110) {
+          const error = new Error("Số tín chỉ tích lũy phải là số nguyên từ 110 trở lên");
+          error.statusCode = 400;
+          throw error;
+        }
+        student.accumulatedCredits = credNum;
       }
-      student.accumulatedCredits = credNum;
     }
 
     // 3.4. Kiểm tra và cập nhật trạng thái hoàn thiện hồ sơ sinh viên

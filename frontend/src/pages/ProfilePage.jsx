@@ -45,8 +45,8 @@ const ProfilePage = () => {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [className, setClassName] = useState('');
-  const [gpa, setGpa] = useState(0);
-  const [accumulatedCredits, setAccumulatedCredits] = useState(0);
+  const [gpa, setGpa] = useState('');
+  const [accumulatedCredits, setAccumulatedCredits] = useState('');
   const [maxSupervisedStudents, setMaxSupervisedStudents] = useState(5);
   const [formErrors, setFormErrors] = useState({});
 
@@ -92,18 +92,23 @@ const ProfilePage = () => {
     }
 
     // 5. Điểm trung bình GPA (0.0 - 4.0)
-    if (gpa === '' || gpa === null || gpa === undefined || isNaN(Number(gpa)) || Number(gpa) < 0 || Number(gpa) > 4) {
+    // Nếu là null, undefined, chuỗi rỗng hoặc chưa nhập (khoảng trắng) -> cần bổ sung
+    const gpaRaw = gpa !== null && gpa !== undefined ? String(gpa).trim() : '';
+    if (gpaRaw === '' || isNaN(Number(gpaRaw)) || Number(gpaRaw) < 0 || Number(gpaRaw) > 4) {
       missing.push('gpa');
     }
 
-    // 6. Số tín chỉ tích lũy (số nguyên không âm >= 0)
+    // 6. Số tín chỉ tích lũy (bắt buộc số nguyên >= 110)
+    // Nếu là null, undefined, chuỗi rỗng hoặc chưa nhập -> cần bổ sung
+    const creditsRaw =
+      accumulatedCredits !== null && accumulatedCredits !== undefined
+        ? String(accumulatedCredits).trim()
+        : '';
     if (
-      accumulatedCredits === '' ||
-      accumulatedCredits === null ||
-      accumulatedCredits === undefined ||
-      isNaN(Number(accumulatedCredits)) ||
-      !Number.isInteger(Number(accumulatedCredits)) ||
-      Number(accumulatedCredits) < 0
+      creditsRaw === '' ||
+      isNaN(Number(creditsRaw)) ||
+      !Number.isInteger(Number(creditsRaw)) ||
+      Number(creditsRaw) < 110
     ) {
       missing.push('accumulatedCredits');
     }
@@ -153,11 +158,11 @@ const ProfilePage = () => {
 
         if (res.data.student) {
           setClassName(res.data.student.className || '');
-          setGpa(res.data.student.gpa !== undefined && res.data.student.gpa !== null ? res.data.student.gpa : 0);
+          setGpa(res.data.student.gpa !== undefined && res.data.student.gpa !== null ? res.data.student.gpa : '');
           setAccumulatedCredits(
             res.data.student.accumulatedCredits !== undefined && res.data.student.accumulatedCredits !== null
               ? res.data.student.accumulatedCredits
-              : 0
+              : ''
           );
         }
 
@@ -292,11 +297,11 @@ const ProfilePage = () => {
     }
     if (profileData?.student) {
       setClassName(profileData.student.className || '');
-      setGpa(profileData.student.gpa !== undefined && profileData.student.gpa !== null ? profileData.student.gpa : 0);
+      setGpa(profileData.student.gpa !== undefined && profileData.student.gpa !== null ? profileData.student.gpa : '');
       setAccumulatedCredits(
         profileData.student.accumulatedCredits !== undefined && profileData.student.accumulatedCredits !== null
           ? profileData.student.accumulatedCredits
-          : 0
+          : ''
       );
     }
     if (profileData?.lecturer) {
@@ -353,26 +358,28 @@ const ProfilePage = () => {
         errs.className = 'Vui lòng nhập lớp danh nghĩa';
       }
 
-      if (gpa === '' || gpa === null || gpa === undefined || isNaN(Number(gpa))) {
-        errs.gpa = 'Vui lòng nhập điểm trung bình (GPA)';
+      // GPA validation
+      const gpaRaw = gpa !== null && gpa !== undefined ? String(gpa).trim() : '';
+      if (gpaRaw === '' || isNaN(Number(gpaRaw))) {
+        errs.gpa = 'Vui lòng bổ sung điểm trung bình (GPA).';
       } else {
-        const gpaNum = Number(gpa);
+        const gpaNum = Number(gpaRaw);
         if (gpaNum < 0 || gpaNum > 4) {
           errs.gpa = 'Điểm trung bình (GPA) phải từ 0.0 đến 4.0';
         }
       }
 
-      if (
-        accumulatedCredits === '' ||
-        accumulatedCredits === null ||
-        accumulatedCredits === undefined ||
-        isNaN(Number(accumulatedCredits))
-      ) {
-        errs.accumulatedCredits = 'Vui lòng nhập số tín chỉ tích lũy';
+      // Tín chỉ tích lũy validation
+      const creditsRaw =
+        accumulatedCredits !== null && accumulatedCredits !== undefined
+          ? String(accumulatedCredits).trim()
+          : '';
+      if (creditsRaw === '' || isNaN(Number(creditsRaw))) {
+        errs.accumulatedCredits = 'Vui lòng bổ sung số tín chỉ tích lũy.';
       } else {
-        const credNum = Number(accumulatedCredits);
-        if (!Number.isInteger(credNum) || credNum < 0) {
-          errs.accumulatedCredits = 'Số tín chỉ tích lũy phải là số nguyên không âm (>= 0)';
+        const credNum = Number(creditsRaw);
+        if (!Number.isInteger(credNum) || credNum < 110) {
+          errs.accumulatedCredits = 'Số tín chỉ tích lũy bắt buộc phải từ 110 tín chỉ trở lên (>= 110)';
         }
       }
     }
@@ -394,8 +401,13 @@ const ProfilePage = () => {
 
       if (profileData?.user?.role === 'STUDENT' || authUser?.role === 'STUDENT') {
         payload.className = className.trim();
-        payload.gpa = Number(gpa);
-        payload.accumulatedCredits = Number(accumulatedCredits);
+        const gpaClean = gpa !== null && gpa !== undefined ? String(gpa).trim() : '';
+        payload.gpa = gpaClean !== '' ? Number(gpaClean) : null;
+        const creditsClean =
+          accumulatedCredits !== null && accumulatedCredits !== undefined
+            ? String(accumulatedCredits).trim()
+            : '';
+        payload.accumulatedCredits = creditsClean !== '' ? Number(creditsClean) : null;
       }
 
       if (profileData?.user?.role === 'LECTURER' || profileData?.user?.role === 'TBM') {
@@ -422,11 +434,11 @@ const ProfilePage = () => {
         }
         if (res.data.student) {
           setClassName(res.data.student.className || '');
-          setGpa(res.data.student.gpa !== undefined && res.data.student.gpa !== null ? res.data.student.gpa : 0);
+          setGpa(res.data.student.gpa !== undefined && res.data.student.gpa !== null ? res.data.student.gpa : '');
           setAccumulatedCredits(
             res.data.student.accumulatedCredits !== undefined && res.data.student.accumulatedCredits !== null
               ? res.data.student.accumulatedCredits
-              : 0
+              : ''
           );
         }
         setFormErrors({});
@@ -637,6 +649,15 @@ const ProfilePage = () => {
               </>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => setChangePasswordOpen(true)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold rounded-xl shadow-2xs transition cursor-pointer"
+                >
+                  <Key className="w-4 h-4 text-slate-500" />
+                  <span>Đổi mật khẩu</span>
+                </button>
+
                 {!isProfileIncomplete && (
                   <button
                     type="button"
@@ -664,8 +685,8 @@ const ProfilePage = () => {
         </div>
       </div>
 
-      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên chưa hoàn tất */}
-      {isStudent && (isProfileIncomplete || missingFields.length > 0) && (
+      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên chưa hoàn tất (Chỉ hiển thị khi đã hoàn tất đổi mật khẩu) */}
+      {isStudent && !authUser?.mustChangePassword && !profileData?.user?.mustChangePassword && (isProfileIncomplete || missingFields.length > 0) && (
         <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-3.5 shadow-xs animate-fade-in">
           <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
@@ -867,7 +888,7 @@ const ProfilePage = () => {
                   ) : isStudent && missingFields.includes('phone') ? (
                     <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>Vui lòng bổ sung số điện thoại liên hệ (8-20 chữ số)</span>
+                      <span>Vui lòng bổ sung số điện thoại.</span>
                     </p>
                   ) : null}
                 </div>
@@ -1030,7 +1051,7 @@ const ProfilePage = () => {
                         setGpa(e.target.value);
                         if (formErrors.gpa) setFormErrors((prev) => ({ ...prev, gpa: null }));
                       }}
-                      placeholder="0.0 - 4.0"
+                      placeholder="Ví dụ: 3.25"
                       className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-emerald-700 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
                         formErrors.gpa
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -1047,7 +1068,7 @@ const ProfilePage = () => {
                     ) : missingFields.includes('gpa') ? (
                       <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Vui lòng nhập điểm GPA hợp lệ (từ 0.0 đến 4.0)</span>
+                        <span>Vui lòng bổ sung điểm trung bình (GPA).</span>
                       </p>
                     ) : null}
                   </div>
@@ -1055,7 +1076,7 @@ const ProfilePage = () => {
                   <div>
                     <span className="text-[11px] font-semibold text-slate-400 block mb-1">Điểm trung bình (GPA)</span>
                     <div className="p-3 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-emerald-700 flex items-center justify-between">
-                      <span>{student.gpa !== undefined && student.gpa !== null ? Number(student.gpa).toFixed(2) : '0.00'} / 4.0</span>
+                      <span>{student.gpa !== undefined && student.gpa !== null && student.gpa !== '' ? Number(student.gpa).toFixed(2) : 'Chưa cập nhật'} / 4.0</span>
                     </div>
                   </div>
                 )}
@@ -1067,7 +1088,7 @@ const ProfilePage = () => {
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
                       <span>
-                        Tín chỉ tích lũy <span className="text-rose-500">*</span>
+                        Tín chỉ tích lũy (&gt;= 110) <span className="text-rose-500">*</span>
                       </span>
                       {missingFields.includes('accumulatedCredits') ? (
                         <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
@@ -1082,13 +1103,13 @@ const ProfilePage = () => {
                     <input
                       type="number"
                       step="1"
-                      min="0"
+                      min="110"
                       value={accumulatedCredits}
                       onChange={(e) => {
                         setAccumulatedCredits(e.target.value);
                         if (formErrors.accumulatedCredits) setFormErrors((prev) => ({ ...prev, accumulatedCredits: null }));
                       }}
-                      placeholder=">= 0"
+                      placeholder="Ví dụ: 120 (tối thiểu 110)"
                       className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
                         formErrors.accumulatedCredits
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -1105,7 +1126,7 @@ const ProfilePage = () => {
                     ) : missingFields.includes('accumulatedCredits') ? (
                       <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Vui lòng nhập số tín chỉ tích lũy hợp lệ (&gt;= 0)</span>
+                        <span>Vui lòng bổ sung số tín chỉ tích lũy (yêu cầu từ 110 tín chỉ trở lên).</span>
                       </p>
                     ) : null}
                   </div>
@@ -1113,7 +1134,7 @@ const ProfilePage = () => {
                   <div>
                     <span className="text-[11px] font-semibold text-slate-400 block mb-1">Tín chỉ tích lũy</span>
                     <div className="p-3 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-between">
-                      <span>{student.accumulatedCredits || 0} tín chỉ</span>
+                      <span>{student.accumulatedCredits !== undefined && student.accumulatedCredits !== null && student.accumulatedCredits !== '' ? student.accumulatedCredits : 'Chưa cập nhật'} tín chỉ</span>
                     </div>
                   </div>
                 )}
