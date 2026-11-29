@@ -115,7 +115,7 @@ function App() {
               <ErrorBoundary>
                 <Routes>
                 {/* Các tuyến đường công khai (Public) */}
-                <Route path="/" element={<HomePage />} />
+                <Route path="/" element={<Navigate to="/login" replace />} />
                 <Route path="/news/:id" element={<NewsDetailPage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/register" element={<LoginPage initialMode="REGISTER" />} />

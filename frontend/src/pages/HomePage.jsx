@@ -27,7 +27,7 @@ import {
   LogIn,
 } from 'lucide-react';
 
-const HomePage = () => {
+const HomePage = ({ initialMode = 'LOGIN' }) => {
   const { user, isAuthenticated, loading: authLoading, login, logout } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -39,7 +39,13 @@ const HomePage = () => {
   const [detailModalOpen, setDetailModalOpen] = useState(false);
 
   // Trạng thái Form
-  const [activeFormMode, setActiveFormMode] = useState('LOGIN'); // 'LOGIN' | 'REGISTER'
+  const [activeFormMode, setActiveFormMode] = useState(initialMode); // 'LOGIN' | 'REGISTER'
+
+  useEffect(() => {
+    if (initialMode) {
+      setActiveFormMode(initialMode);
+    }
+  }, [initialMode]);
   const [accountCode, setAccountCode] = useState('');
   const [password, setPassword] = useState('');
   const [captchaInput, setCaptchaInput] = useState('');
@@ -120,20 +126,31 @@ const HomePage = () => {
   };
 
   const getDashboardUrl = () => {
-    if (!user) return '/';
+    if (!user) return '/login';
     switch (user?.role) {
       case 'ADMIN':
         return '/admin/permissions';
       case 'TBM':
         return '/tbm/dashboard';
       case 'STUDENT':
-        return '/student/dashboard';
+        return user.isProfileCompleted === false ? '/student/profile' : '/student/dashboard';
       case 'LECTURER':
         return '/lecturer/dashboard';
       default:
-        return '/';
+        return '/login';
     }
   };
+
+  // Tự động chuyển hướng nếu người dùng đã đăng nhập từ trước
+  useEffect(() => {
+    if (isAuthenticated && user) {
+      if (user.role === 'STUDENT' && user.isProfileCompleted === false) {
+        setProfileModalOpen(true);
+        return;
+      }
+      navigate(getDashboardUrl(), { replace: true });
+    }
+  }, [isAuthenticated, user]);
 
   const handleLogin = async (e) => {
     if (e) e.preventDefault();
@@ -167,7 +184,10 @@ const HomePage = () => {
       if (loggedUser.role === 'ADMIN') {
         showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
         navigate('/admin/permissions');
-      } else if (loggedUser.role === 'TBM' || loggedUser.role === 'LECTURER') {
+      } else if (loggedUser.role === 'TBM') {
+        showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
+        navigate('/tbm/dashboard');
+      } else if (loggedUser.role === 'LECTURER') {
         showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
         navigate('/lecturer/dashboard');
       } else if (loggedUser.role === 'STUDENT') {
@@ -301,7 +321,7 @@ const HomePage = () => {
       <header className="bg-white text-[#1B4DA1] border-b border-slate-200 sticky top-0 z-40 shadow-xs">
         <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4">
           {/* Logo và tên trường */}
-          <Link to="/" className="flex items-center gap-3 group">
+          <Link to="/login" className="flex items-center gap-3 group">
             <div className="p-1.5 sm:p-2 bg-white rounded-xl shadow-xs border border-slate-100 flex items-center justify-center shrink-0">
               <IUHLogo className="h-8 sm:h-9 w-auto object-contain" />
             </div>
