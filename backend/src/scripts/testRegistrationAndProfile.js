@@ -205,13 +205,13 @@ const runTests = async () => {
       nextCalled = true;
     });
 
-    const case5Pass = !nextCalled && blockedResponse && blockedResponse.code === 403 && blockedResponse.data.isProfileIncomplete === true;
+    const case5Pass = !nextCalled && blockedResponse && blockedResponse.code === 403 && blockedResponse.data.isProfileIncomplete === true && Array.isArray(blockedResponse.data.missingFields) && blockedResponse.data.missingFields.length > 0;
 
     results.push({
       case: 5,
-      name: "Chặn API nghiệp vụ khi sinh viên chưa hoàn thiện Profile",
+      name: "Chặn API nghiệp vụ khi sinh viên chưa hoàn thiện Profile & xác định trường thiếu",
       passed: Boolean(case5Pass),
-      details: `Backend chặn với mã 403: "${blockedResponse?.data?.message}"`,
+      details: `Backend chặn với mã 403: "${blockedResponse?.data?.message}", thiếu các trường: ${blockedResponse?.data?.missingFields?.map((f) => f.label).join(", ")}`,
     });
   } catch (err) {
     results.push({ case: 5, name: "Chặn API nghiệp vụ", passed: false, error: err.message });

@@ -1,4 +1,6 @@
 import Student from "../models/Student.js";
+import User from "../models/User.js";
+import { checkStudentProfileCompleteness } from "../services/authService.js";
 
 const authorizeRoles = (...allowedRoles) => {
   const roles = allowedRoles.flat(Infinity);
@@ -16,15 +18,18 @@ const authorizeRoles = (...allowedRoles) => {
     }
 
     // Nếu người dùng là Sinh viên và truy cập các API nghiệp vụ:
-    // Kiểm tra và bắt buộc phải hoàn thiện hồ sơ trước
+    // Kiểm tra thực tế trong database và bắt buộc phải hoàn thiện hồ sơ trước
     if (req.user.role === "STUDENT") {
       try {
-        const student = await Student.findOne({ userId: req.user.userId }).select("isProfileCompleted");
-        if (student && student.isProfileCompleted === false) {
+        const student = await Student.findOne({ userId: req.user.userId });
+        const user = await User.findById(req.user.userId);
+        const completeness = checkStudentProfileCompleteness(user, student);
+        if (!completeness.isComplete) {
           return res.status(403).json({
             success: false,
             isProfileIncomplete: true,
             message: "Vui lòng hoàn thiện thông tin hồ sơ cá nhân trước khi sử dụng các chức năng này.",
+            missingFields: completeness.missingFields,
           });
         }
       } catch (err) {

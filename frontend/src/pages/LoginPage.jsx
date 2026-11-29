@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import authApi from '../api/authApi';
 import IUHLogo from '../components/common/IUHLogo';
+import ProfileRequiredModal from '../components/common/ProfileRequiredModal';
 
 import Footer from '../components/layout/Footer';
 
@@ -33,6 +34,9 @@ const LoginPage = ({ initialMode = 'LOGIN' }) => {
   const [regStudentCode, setRegStudentCode] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regLoading, setRegLoading] = useState(false);
+
+  // Trạng thái modal yêu cầu hoàn thiện Profile
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   const { user, login, isAuthenticated } = useAuth();
   const { showToast } = useToast();
@@ -62,7 +66,7 @@ const LoginPage = ({ initialMode = 'LOGIN' }) => {
   useEffect(() => {
     if (isAuthenticated && user) {
       if (user.role === 'STUDENT' && user.isProfileCompleted === false) {
-        navigate('/student/profile', { replace: true });
+        setProfileModalOpen(true);
         return;
       }
       const role = user.role;
@@ -86,6 +90,11 @@ const LoginPage = ({ initialMode = 'LOGIN' }) => {
       navigate(targetPath, { replace: true });
     }
   }, [isAuthenticated, user, navigate]);
+
+  const handleConfirmProfileModal = () => {
+    setProfileModalOpen(false);
+    navigate('/student/profile', { replace: true, state: { requireCompletion: true } });
+  };
 
   const handleLogin = async (e) => {
     if (e) e.preventDefault();
@@ -124,8 +133,8 @@ const LoginPage = ({ initialMode = 'LOGIN' }) => {
       );
 
       if (loggedUser.role === 'STUDENT' && loggedUser.isProfileCompleted === false) {
-        showToast(`Đăng nhập thành công! Vui lòng hoàn thiện hồ sơ cá nhân để bắt đầu.`, 'info');
-        navigate('/student/profile', { replace: true });
+        setLoading(false);
+        setProfileModalOpen(true);
         return;
       }
 
@@ -492,6 +501,12 @@ const LoginPage = ({ initialMode = 'LOGIN' }) => {
       </div>
 
       <Footer dark className="mt-auto border-t-0 bg-transparent z-10" />
+
+      {/* Modal bắt buộc hoàn thiện thông tin Profile cho Sinh viên */}
+      <ProfileRequiredModal
+        isOpen={profileModalOpen}
+        onConfirm={handleConfirmProfileModal}
+      />
     </div>
   );
 };

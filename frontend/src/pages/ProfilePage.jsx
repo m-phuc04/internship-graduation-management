@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import profileApi from '../api/profileApi';
 import researchFieldApi from '../api/researchFieldApi';
 import { useAuth } from '../context/AuthContext';
@@ -29,6 +30,8 @@ import {
 const ProfilePage = () => {
   const { user: authUser, updateUser } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -46,6 +49,67 @@ const ProfilePage = () => {
   const [accumulatedCredits, setAccumulatedCredits] = useState(0);
   const [maxSupervisedStudents, setMaxSupervisedStudents] = useState(5);
   const [formErrors, setFormErrors] = useState({});
+
+  // Nhận diện vai trò sinh viên và trạng thái hồ sơ
+  const isStudent = (profileData?.user?.role || authUser?.role) === 'STUDENT';
+  const isProfileIncomplete =
+    isStudent &&
+    (profileData?.student?.isProfileCompleted === false ||
+      profileData?.user?.isProfileCompleted === false ||
+      authUser?.isProfileCompleted === false);
+
+  // Tự động xác định danh sách các trường thông tin còn thiếu hoặc chưa hợp lệ
+  const missingFields = useMemo(() => {
+    if (!isStudent) return [];
+    const missing = [];
+
+    // 1. Họ và tên
+    const cleanName = (fullName || '').trim();
+    const studentCode = profileData?.student?.studentCode || profileData?.user?.code || authUser?.code || '';
+    const defaultName = studentCode ? `Sinh viên ${studentCode}` : '';
+    if (!cleanName || (defaultName && cleanName === defaultName)) {
+      missing.push('fullName');
+    }
+
+    // 2. Email
+    const cleanEmail = (email || '').trim();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      missing.push('email');
+    }
+
+    // 3. Số điện thoại (từ 8 đến 20 số)
+    const cleanPhone = (phone || '').trim();
+    const phoneRegex = /^[0-9+\-\s()]{8,20}$/;
+    if (!cleanPhone || !phoneRegex.test(cleanPhone)) {
+      missing.push('phone');
+    }
+
+    // 4. Lớp danh nghĩa
+    const cleanClass = (className || '').trim();
+    if (!cleanClass || cleanClass === 'Chưa cập nhật') {
+      missing.push('className');
+    }
+
+    // 5. Điểm trung bình GPA (0.0 - 4.0)
+    if (gpa === '' || gpa === null || gpa === undefined || isNaN(Number(gpa)) || Number(gpa) < 0 || Number(gpa) > 4) {
+      missing.push('gpa');
+    }
+
+    // 6. Số tín chỉ tích lũy (số nguyên không âm >= 0)
+    if (
+      accumulatedCredits === '' ||
+      accumulatedCredits === null ||
+      accumulatedCredits === undefined ||
+      isNaN(Number(accumulatedCredits)) ||
+      !Number.isInteger(Number(accumulatedCredits)) ||
+      Number(accumulatedCredits) < 0
+    ) {
+      missing.push('accumulatedCredits');
+    }
+
+    return missing;
+  }, [isStudent, fullName, email, phone, className, gpa, accumulatedCredits, profileData, authUser]);
 
   // Trạng thái modal đổi mật khẩu
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
@@ -217,6 +281,10 @@ const ProfilePage = () => {
 
   // Hủy bỏ chỉnh sửa
   const handleCancelEdit = () => {
+    if (isProfileIncomplete || missingFields.length > 0) {
+      showToast('Vui lòng bổ sung đầy đủ các thông tin bắt buộc còn thiếu trước khi tiếp tục.', 'warning');
+      return;
+    }
     if (profileData?.user) {
       setFullName(profileData.user.fullName || '');
       setEmail(profileData.user.email || '');
@@ -248,9 +316,11 @@ const ProfilePage = () => {
 
     // 0. Kiểm tra Họ và tên (Bắt buộc đối với Sinh viên)
     const nameTrimmed = fullName ? fullName.trim() : '';
-    if (profileData?.user?.role === 'STUDENT' || authUser?.role === 'STUDENT') {
-      if (!nameTrimmed) {
-        errs.fullName = 'Vui lòng nhập họ và tên sinh viên';
+    const studentCode = profileData?.student?.studentCode || profileData?.user?.code || authUser?.code || '';
+    const defaultName = studentCode ? `Sinh viên ${studentCode}` : '';
+    if (isStudent) {
+      if (!nameTrimmed || (defaultName && nameTrimmed === defaultName)) {
+        errs.fullName = 'Vui lòng nhập đầy đủ họ và tên sinh viên';
       }
     }
 
@@ -332,9 +402,17 @@ const ProfilePage = () => {
         payload.maxSupervisedStudents = Number(maxSupervisedStudents);
       }
 
+      const wasIncomplete =
+        profileData?.student?.isProfileCompleted === false ||
+        profileData?.user?.isProfileCompleted === false ||
+        authUser?.isProfileCompleted === false;
+
       const res = await profileApi.updateProfile(payload);
       if (res.success && res.data) {
-        showToast(res.message || 'Đã cập nhật hồ sơ thành công.', 'success');
+        const nowCompleted =
+          res.data.student?.isProfileCompleted === true &&
+          res.data.user?.isProfileCompleted === true;
+
         setProfileData(res.data);
         if (res.data.user) {
           updateUser(res.data.user);
@@ -353,6 +431,13 @@ const ProfilePage = () => {
         }
         setFormErrors({});
         setIsEditing(false);
+
+        if (wasIncomplete && nowCompleted) {
+          showToast('Hoàn thiện hồ sơ cá nhân thành công! Bạn có thể sử dụng đầy đủ các chức năng.', 'success', 6000);
+          navigate('/student/dashboard', { replace: true });
+        } else {
+          showToast(res.message || 'Đã cập nhật hồ sơ thành công.', 'success');
+        }
       }
     } catch (err) {
       const errMsg = err.message || 'Cập nhật thông tin thất bại.';
@@ -552,15 +637,17 @@ const ProfilePage = () => {
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={handleCancelEdit}
-                  disabled={saving}
-                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                  <span>Hủy</span>
-                </button>
+                {!isProfileIncomplete && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    disabled={saving}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                    <span>Hủy</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -577,16 +664,16 @@ const ProfilePage = () => {
         </div>
       </div>
 
-      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên mới chưa hoàn tất */}
-      {user?.role === 'STUDENT' && (student?.isProfileCompleted === false || user?.isProfileCompleted === false) && (
-        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-3.5 shadow-xs">
+      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên chưa hoàn tất */}
+      {isStudent && (isProfileIncomplete || missingFields.length > 0) && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-3.5 shadow-xs animate-fade-in">
           <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <strong className="font-bold text-amber-950 block text-sm">
-              Yêu cầu bắt buộc: Hoàn thiện hồ sơ cá nhân
+              📋 Yêu cầu hoàn thiện hồ sơ cá nhân
             </strong>
             <p className="leading-relaxed text-amber-900">
-              Tài khoản của bạn chưa hoàn thiện hồ sơ. Vui lòng cập nhật đầy đủ thông tin: <strong>Họ và tên</strong>, <strong>Email liên hệ</strong>, <strong>Số điện thoại</strong>, <strong>Lớp danh nghĩa</strong>, <strong>Điểm trung bình (GPA)</strong> và <strong>Số tín chỉ tích lũy</strong>, sau đó nhấn <strong>"Lưu thay đổi"</strong> để bắt đầu sử dụng các chức năng nghiệp vụ của hệ thống.
+              Thông tin hồ sơ cá nhân của bạn hiện chưa được cập nhật đầy đủ. Vui lòng bổ sung các thông tin còn thiếu (được đánh dấu <span className="inline-block px-1.5 py-0.5 bg-rose-100 text-rose-700 font-bold rounded text-[11px]">Cần bổ sung</span> bên dưới) và nhấn <strong>"Lưu thay đổi"</strong> để có thể sử dụng đầy đủ các chức năng của hệ thống.
             </p>
           </div>
         </div>
@@ -613,13 +700,23 @@ const ProfilePage = () => {
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
                 <span>
-                  Họ và tên {authUser?.role === 'STUDENT' && isEditing && <span className="text-rose-500">*</span>}
+                  Họ và tên {isStudent && isEditing && <span className="text-rose-500">*</span>}
                 </span>
-                {authUser?.role !== 'STUDENT' && (
+                {isStudent && isEditing ? (
+                  missingFields.includes('fullName') ? (
+                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3 text-rose-600" /> Cần bổ sung
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                      <Check className="w-3 h-3 text-emerald-600" /> Đã hợp lệ
+                    </span>
+                  )
+                ) : !isStudent ? (
                   <span className="text-[10px] text-slate-400 font-normal">Hệ thống</span>
-                )}
+                ) : null}
               </label>
-              {isEditing && (authUser?.role === 'STUDENT' || user?.role === 'STUDENT') ? (
+              {isEditing && isStudent ? (
                 <div>
                   <div className="relative">
                     <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -631,17 +728,26 @@ const ProfilePage = () => {
                         if (formErrors.fullName) setFormErrors((prev) => ({ ...prev, fullName: null }));
                       }}
                       placeholder="ví dụ: Nguyễn Văn A"
-                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
-                        formErrors.fullName ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
+                        formErrors.fullName
+                          ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
+                          : missingFields.includes('fullName')
+                          ? 'border-amber-400 bg-amber-50/20 focus:ring-amber-200 focus:border-amber-500'
+                          : 'border-slate-200 focus:ring-[#123891]/20 focus:border-[#123891]'
                       }`}
                     />
                   </div>
-                  {formErrors.fullName && (
+                  {formErrors.fullName ? (
                     <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{formErrors.fullName}</span>
                     </p>
-                  )}
+                  ) : missingFields.includes('fullName') ? (
+                    <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Vui lòng cập nhật họ và tên đầy đủ của sinh viên</span>
+                    </p>
+                  ) : null}
                 </div>
               ) : (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-semibold text-slate-900">
@@ -655,11 +761,21 @@ const ProfilePage = () => {
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
                 <span>
-                  Địa chỉ Email {authUser?.role === 'STUDENT' && isEditing && <span className="text-rose-500">*</span>}
+                  Địa chỉ Email {isStudent && isEditing && <span className="text-rose-500">*</span>}
                 </span>
-                {authUser?.role !== 'STUDENT' && (
+                {isStudent && isEditing ? (
+                  missingFields.includes('email') ? (
+                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3 text-rose-600" /> Cần bổ sung
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                      <Check className="w-3 h-3 text-emerald-600" /> Đã hợp lệ
+                    </span>
+                  )
+                ) : !isStudent ? (
                   <span className="text-[10px] text-slate-400 font-normal">Không bắt buộc</span>
-                )}
+                ) : null}
               </label>
               {isEditing ? (
                 <div>
@@ -673,17 +789,26 @@ const ProfilePage = () => {
                         if (formErrors.email) setFormErrors((prev) => ({ ...prev, email: null }));
                       }}
                       placeholder="ví dụ: student@gmail.com"
-                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
-                        formErrors.email ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
+                        formErrors.email
+                          ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
+                          : isStudent && missingFields.includes('email')
+                          ? 'border-amber-400 bg-amber-50/20 focus:ring-amber-200 focus:border-amber-500'
+                          : 'border-slate-200 focus:ring-[#123891]/20 focus:border-[#123891]'
                       }`}
                     />
                   </div>
-                  {formErrors.email && (
+                  {formErrors.email ? (
                     <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{formErrors.email}</span>
                     </p>
-                  )}
+                  ) : isStudent && missingFields.includes('email') ? (
+                    <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Vui lòng cập nhật địa chỉ email liên hệ hợp lệ</span>
+                    </p>
+                  ) : null}
                 </div>
               ) : (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-semibold text-slate-900">
@@ -697,11 +822,21 @@ const ProfilePage = () => {
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-between">
                 <span>
-                  Số điện thoại {authUser?.role === 'STUDENT' && isEditing && <span className="text-rose-500">*</span>}
+                  Số điện thoại {isStudent && isEditing && <span className="text-rose-500">*</span>}
                 </span>
-                {authUser?.role !== 'STUDENT' && (
+                {isStudent && isEditing ? (
+                  missingFields.includes('phone') ? (
+                    <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3 text-rose-600" /> Cần bổ sung
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                      <Check className="w-3 h-3 text-emerald-600" /> Đã hợp lệ
+                    </span>
+                  )
+                ) : !isStudent ? (
                   <span className="text-[10px] text-slate-400 font-normal">Không bắt buộc</span>
-                )}
+                ) : null}
               </label>
               {isEditing ? (
                 <div>
@@ -715,17 +850,26 @@ const ProfilePage = () => {
                         if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: null }));
                       }}
                       placeholder="ví dụ: 0901234567"
-                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
-                        formErrors.phone ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
+                        formErrors.phone
+                          ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
+                          : isStudent && missingFields.includes('phone')
+                          ? 'border-amber-400 bg-amber-50/20 focus:ring-amber-200 focus:border-amber-500'
+                          : 'border-slate-200 focus:ring-[#123891]/20 focus:border-[#123891]'
                       }`}
                     />
                   </div>
-                  {formErrors.phone && (
+                  {formErrors.phone ? (
                     <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                       <span>{formErrors.phone}</span>
                     </p>
-                  )}
+                  ) : isStudent && missingFields.includes('phone') ? (
+                    <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Vui lòng bổ sung số điện thoại liên hệ (8-20 chữ số)</span>
+                    </p>
+                  ) : null}
                 </div>
               ) : (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-semibold text-slate-900">
@@ -806,8 +950,19 @@ const ProfilePage = () => {
               <div>
                 {isEditing ? (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Lớp danh nghĩa <span className="text-rose-500">*</span>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span>
+                        Lớp danh nghĩa <span className="text-rose-500">*</span>
+                      </span>
+                      {missingFields.includes('className') ? (
+                        <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3 text-rose-600" /> Cần bổ sung
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                          <Check className="w-3 h-3 text-emerald-600" /> Đã hợp lệ
+                        </span>
+                      )}
                     </label>
                     <input
                       type="text"
@@ -816,17 +971,26 @@ const ProfilePage = () => {
                         setClassName(e.target.value);
                         if (formErrors.className) setFormErrors((prev) => ({ ...prev, className: null }));
                       }}
-                      placeholder="ví dụ: DHKTPM16A"
-                      className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
-                        formErrors.className ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      placeholder="ví dụ: DHKTPM18A"
+                      className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
+                        formErrors.className
+                          ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
+                          : missingFields.includes('className')
+                          ? 'border-amber-400 bg-amber-50/20 focus:ring-amber-200 focus:border-amber-500'
+                          : 'border-slate-200 focus:ring-[#123891]/20 focus:border-[#123891]'
                       }`}
                     />
-                    {formErrors.className && (
+                    {formErrors.className ? (
                       <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>{formErrors.className}</span>
                       </p>
-                    )}
+                    ) : missingFields.includes('className') ? (
+                      <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Vui lòng cập nhật lớp danh nghĩa chính xác</span>
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <div>
@@ -842,8 +1006,19 @@ const ProfilePage = () => {
               <div>
                 {isEditing ? (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Điểm trung bình (GPA: 0.0 - 4.0) <span className="text-rose-500">*</span>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span>
+                        Điểm trung bình (GPA: 0.0 - 4.0) <span className="text-rose-500">*</span>
+                      </span>
+                      {missingFields.includes('gpa') ? (
+                        <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3 text-rose-600" /> Cần bổ sung
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                          <Check className="w-3 h-3 text-emerald-600" /> Đã hợp lệ
+                        </span>
+                      )}
                     </label>
                     <input
                       type="number"
@@ -856,16 +1031,25 @@ const ProfilePage = () => {
                         if (formErrors.gpa) setFormErrors((prev) => ({ ...prev, gpa: null }));
                       }}
                       placeholder="0.0 - 4.0"
-                      className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-emerald-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
-                        formErrors.gpa ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-emerald-700 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
+                        formErrors.gpa
+                          ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
+                          : missingFields.includes('gpa')
+                          ? 'border-amber-400 bg-amber-50/20 focus:ring-amber-200 focus:border-amber-500'
+                          : 'border-slate-200 focus:ring-[#123891]/20 focus:border-[#123891]'
                       }`}
                     />
-                    {formErrors.gpa && (
+                    {formErrors.gpa ? (
                       <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>{formErrors.gpa}</span>
                       </p>
-                    )}
+                    ) : missingFields.includes('gpa') ? (
+                      <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Vui lòng nhập điểm GPA hợp lệ (từ 0.0 đến 4.0)</span>
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <div>
@@ -881,8 +1065,19 @@ const ProfilePage = () => {
               <div>
                 {isEditing ? (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Tín chỉ tích lũy <span className="text-rose-500">*</span>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span>
+                        Tín chỉ tích lũy <span className="text-rose-500">*</span>
+                      </span>
+                      {missingFields.includes('accumulatedCredits') ? (
+                        <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3 text-rose-600" /> Cần bổ sung
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                          <Check className="w-3 h-3 text-emerald-600" /> Đã hợp lệ
+                        </span>
+                      )}
                     </label>
                     <input
                       type="number"
@@ -894,16 +1089,25 @@ const ProfilePage = () => {
                         if (formErrors.accumulatedCredits) setFormErrors((prev) => ({ ...prev, accumulatedCredits: null }));
                       }}
                       placeholder=">= 0"
-                      className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
-                        formErrors.accumulatedCredits ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200'
+                      className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
+                        formErrors.accumulatedCredits
+                          ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
+                          : missingFields.includes('accumulatedCredits')
+                          ? 'border-amber-400 bg-amber-50/20 focus:ring-amber-200 focus:border-amber-500'
+                          : 'border-slate-200 focus:ring-[#123891]/20 focus:border-[#123891]'
                       }`}
                     />
-                    {formErrors.accumulatedCredits && (
+                    {formErrors.accumulatedCredits ? (
                       <p className="text-xs text-rose-500 mt-1 flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>{formErrors.accumulatedCredits}</span>
                       </p>
-                    )}
+                    ) : missingFields.includes('accumulatedCredits') ? (
+                      <p className="text-[11px] text-amber-600 mt-1 flex items-center gap-1 font-medium">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Vui lòng nhập số tín chỉ tích lũy hợp lệ (&gt;= 0)</span>
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <div>

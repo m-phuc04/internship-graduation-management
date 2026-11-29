@@ -5,6 +5,7 @@ import { useToast } from '../context/ToastContext';
 import authApi from '../api/authApi';
 import newsApi from '../api/newsApi';
 import NewsDetailModal from '../components/news/NewsDetailModal';
+import ProfileRequiredModal from '../components/common/ProfileRequiredModal';
 import IUHLogo from '../components/common/IUHLogo';
 import Footer from '../components/layout/Footer';
 import {
@@ -50,6 +51,14 @@ const HomePage = () => {
   const [regStudentCode, setRegStudentCode] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regLoading, setRegLoading] = useState(false);
+
+  // Trạng thái modal yêu cầu hoàn thiện Profile
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+
+  const handleConfirmProfileModal = () => {
+    setProfileModalOpen(false);
+    navigate('/student/profile', { replace: true, state: { requireCompletion: true } });
+  };
 
   // Tải mã xác thực CAPTCHA
   const loadCaptcha = async () => {
@@ -155,15 +164,17 @@ const HomePage = () => {
         captchaData?.captchaId,
         captchaInput.trim()
       );
-      showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
-
-      if (loggedUser.role === 'ADMIN') navigate('/admin/permissions');
-      else if (loggedUser.role === 'TBM' || loggedUser.role === 'LECTURER') navigate('/lecturer/dashboard');
-      else if (loggedUser.role === 'STUDENT') {
+      if (loggedUser.role === 'ADMIN') {
+        showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
+        navigate('/admin/permissions');
+      } else if (loggedUser.role === 'TBM' || loggedUser.role === 'LECTURER') {
+        showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
+        navigate('/lecturer/dashboard');
+      } else if (loggedUser.role === 'STUDENT') {
         if (loggedUser.isProfileCompleted === false) {
-          showToast(`Đăng nhập thành công! Vui lòng hoàn thiện hồ sơ cá nhân để tiếp tục.`, 'info');
-          navigate('/student/profile');
+          setProfileModalOpen(true);
         } else {
+          showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
           navigate('/student/dashboard');
         }
       }
@@ -757,6 +768,12 @@ const HomePage = () => {
           setDetailModalOpen(false);
           setSelectedNews(null);
         }}
+      />
+
+      {/* Modal bắt buộc hoàn thiện thông tin Profile cho Sinh viên */}
+      <ProfileRequiredModal
+        isOpen={profileModalOpen}
+        onConfirm={handleConfirmProfileModal}
       />
     </div>
   );

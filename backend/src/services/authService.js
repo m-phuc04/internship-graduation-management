@@ -112,6 +112,95 @@ const validateStudentRegistrationData = (studentCode, email) => {
   return { normalizedCode, normalizedEmail };
 };
 
+/**
+ * Kiểm tra mức độ hoàn thiện thông tin Profile của sinh viên
+ * Đối chiếu dữ liệu thực tế trong User và Student model
+ * Không chỉ dựa vào cờ isProfileCompleted
+ */
+export const checkStudentProfileCompleteness = (user, student) => {
+  const missingFields = [];
+  const missingFieldKeys = [];
+
+  if (!user || !student) {
+    return {
+      isComplete: false,
+      missingFields: [{ field: "profile", label: "Hồ sơ sinh viên" }],
+      missingFieldKeys: ["profile"],
+    };
+  }
+
+  // 1. Họ và tên: chuỗi không rỗng, không phải tên mặc định lúc tạo tài khoản
+  const fullNameStr = user.fullName ? String(user.fullName).trim() : "";
+  const codeVal = student.studentCode || user.code || "";
+  const isDefaultName =
+    !fullNameStr ||
+    (codeVal && fullNameStr === `Sinh viên ${codeVal}`) ||
+    (user.code && fullNameStr === `Sinh viên ${user.code}`);
+  if (isDefaultName) {
+    missingFields.push({ field: "fullName", label: "Họ và tên" });
+    missingFieldKeys.push("fullName");
+  }
+
+  // 2. Email: chuỗi không rỗng, định dạng email hợp lệ
+  const emailStr = user.email ? String(user.email).trim() : "";
+  const isValidEmail = Boolean(emailStr && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailStr));
+  if (!isValidEmail) {
+    missingFields.push({ field: "email", label: "Địa chỉ Email" });
+    missingFieldKeys.push("email");
+  }
+
+  // 3. Số điện thoại: chuỗi không rỗng, định dạng số điện thoại hợp lệ (8 - 20 số)
+  const phoneStr = user.phone ? String(user.phone).trim() : "";
+  const isValidPhone = Boolean(phoneStr && /^[0-9+\-\s()]{8,20}$/.test(phoneStr));
+  if (!isValidPhone) {
+    missingFields.push({ field: "phone", label: "Số điện thoại" });
+    missingFieldKeys.push("phone");
+  }
+
+  // 4. Lớp danh nghĩa: chuỗi không rỗng, khác "Chưa cập nhật"
+  const classStr = student.className ? String(student.className).trim() : "";
+  const isValidClass = Boolean(classStr && classStr !== "Chưa cập nhật");
+  if (!isValidClass) {
+    missingFields.push({ field: "className", label: "Lớp danh nghĩa" });
+    missingFieldKeys.push("className");
+  }
+
+  // 5. Điểm trung bình (GPA): là số trong khoảng 0.0 đến 4.0
+  const gpaVal = student.gpa;
+  const isValidGpa =
+    gpaVal !== undefined &&
+    gpaVal !== null &&
+    !isNaN(Number(gpaVal)) &&
+    Number(gpaVal) >= 0 &&
+    Number(gpaVal) <= 4;
+  if (!isValidGpa) {
+    missingFields.push({ field: "gpa", label: "Điểm trung bình (GPA)" });
+    missingFieldKeys.push("gpa");
+  }
+
+  // 6. Số tín chỉ tích lũy: là số nguyên không âm (>= 0)
+  const credVal = student.accumulatedCredits;
+  const isValidCredits =
+    credVal !== undefined &&
+    credVal !== null &&
+    !isNaN(Number(credVal)) &&
+    Number.isInteger(Number(credVal)) &&
+    Number(credVal) >= 0;
+  if (!isValidCredits) {
+    missingFields.push({ field: "accumulatedCredits", label: "Số tín chỉ tích lũy" });
+    missingFieldKeys.push("accumulatedCredits");
+  }
+
+  // Profile hoàn thiện khi tất cả 6 trường bắt buộc đều có dữ liệu hợp lệ
+  const isComplete = missingFields.length === 0;
+
+  return {
+    isComplete,
+    missingFields,
+    missingFieldKeys,
+  };
+};
+
 // ====================
 // Đăng ký tài khoản Sinh viên
 // ====================
@@ -358,14 +447,6 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
   const student = await Student.findOne({ studentCode: loginIdentifier });
   if (student && student.userId) {
     user = await User.findById(student.userId);
-    if (user) {
-      extraInfo = {
-        studentId: student._id,
-        studentCode: student.studentCode,
-        className: student.className,
-        isProfileCompleted: student.isProfileCompleted !== false,
-      };
-    }
   }
 
   // 2.2. Giảng viên / TBM: Đăng nhập bằng mã giảng viên (lecturerCode trong hồ sơ Giảng viên)
@@ -396,16 +477,6 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
             lecturerCode: lecturer.lecturerCode,
             academicTitle: lecturer.academicTitle,
             permissions: lecturer.permissions || ["GVHD", "GVPB_KIN", "GVPB_HOIDONG"],
-          };
-        }
-      } else if (user.role === "STUDENT") {
-        const studentDoc = await Student.findOne({ userId: user._id });
-        if (studentDoc) {
-          extraInfo = {
-            studentId: studentDoc._id,
-            studentCode: studentDoc.studentCode,
-            className: studentDoc.className,
-            isProfileCompleted: studentDoc.isProfileCompleted !== false,
           };
         }
       }
@@ -446,6 +517,29 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
     }).select("permission");
     if (activePermDocs.length > 0) {
       extraInfo.permissions = activePermDocs.map((p) => p.permission);
+    }
+  }
+
+  // Nếu là sinh viên: Kiểm tra mức độ hoàn thiện Profile thực tế trong database
+  if (user.role === "STUDENT") {
+    let studentDoc = student;
+    if (!studentDoc) {
+      studentDoc = await Student.findOne({ userId: user._id });
+    }
+    if (studentDoc) {
+      const completeness = checkStudentProfileCompleteness(user, studentDoc);
+      if (studentDoc.isProfileCompleted !== completeness.isComplete) {
+        studentDoc.isProfileCompleted = completeness.isComplete;
+        await studentDoc.save();
+      }
+      extraInfo = {
+        studentId: studentDoc._id,
+        studentCode: studentDoc.studentCode,
+        className: studentDoc.className,
+        isProfileCompleted: completeness.isComplete,
+        missingFields: completeness.missingFields,
+        missingFieldKeys: completeness.missingFieldKeys,
+      };
     }
   }
 
@@ -568,7 +662,10 @@ const getProfile = async (userId) => {
     const student = await Student.findOne({ userId }).lean();
     if (student) {
       roleDetails.student = student;
-      user.isProfileCompleted = student.isProfileCompleted !== false;
+      const completeness = checkStudentProfileCompleteness(user, student);
+      user.isProfileCompleted = completeness.isComplete;
+      roleDetails.student.isProfileCompleted = completeness.isComplete;
+      roleDetails.profileCompleteness = completeness;
     }
   } else if (user.role === "LECTURER" || user.role === "TBM") {
     const lecturer = await Lecturer.findOne({ userId }).lean();
@@ -754,20 +851,8 @@ const updateProfile = async (userId, updateData = {}) => {
     }
 
     // 3.4. Kiểm tra và cập nhật trạng thái hoàn thiện hồ sơ sinh viên
-    const isNameCompleted = Boolean(user.fullName && user.fullName.trim());
-    const isEmailCompleted = Boolean(user.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email));
-    const isPhoneCompleted = Boolean(user.phone && /^[0-9+\-\s()]{8,20}$/.test(user.phone.trim()));
-    const isClassCompleted = Boolean(student.className && student.className.trim() && student.className !== "Chưa cập nhật");
-    const isGpaCompleted = student.gpa !== undefined && student.gpa !== null && !isNaN(student.gpa) && student.gpa >= 0 && student.gpa <= 4;
-    const isCreditsCompleted =
-      student.accumulatedCredits !== undefined &&
-      student.accumulatedCredits !== null &&
-      Number.isInteger(student.accumulatedCredits) &&
-      student.accumulatedCredits >= 0;
-
-    if (isNameCompleted && isEmailCompleted && isPhoneCompleted && isClassCompleted && isGpaCompleted && isCreditsCompleted) {
-      student.isProfileCompleted = true;
-    }
+    const completeness = checkStudentProfileCompleteness(user, student);
+    student.isProfileCompleted = completeness.isComplete;
 
     // Bảo toàn các trường quản trị và chỉ đọc:
     // studentCode, prerequisiteCompleted, internshipRegistered, thesisRegistered, isActive
@@ -969,4 +1054,5 @@ export default {
   getPublicUserProfile,
   updateProfile,
   changePassword,
+  checkStudentProfileCompleteness,
 };
