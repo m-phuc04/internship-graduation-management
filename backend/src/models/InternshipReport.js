@@ -131,11 +131,18 @@ const internshipReportSchema = new mongoose.Schema(
         "WAITING_STUDENT_2",
         "NEEDS_REVISION",
         "SUBMITTED",
+        "LATE_SUBMITTED",
         "REVIEWING",
         "APPROVED",
         "REJECTED",
       ],
       default: "DRAFT",
+    },
+
+    // Đánh dấu tuần này được nộp bổ sung sau khi GVHD mở khóa
+    isLateSubmission: {
+      type: Boolean,
+      default: false,
     },
 
     submittedAt: {

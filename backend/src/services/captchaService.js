@@ -186,5 +186,4 @@ export const verifyCaptcha = (captchaId, answer) => {
 export default {
   createCaptcha,
   verifyCaptcha,
-  _getCaptchaTextForTesting: (id) => captchaStore.get(id)?.text,
 };

@@ -103,10 +103,10 @@ export const checkInternshipDiaryCompletion = (internship, reports = []) => {
   const cycle = internship?.reportCycle || 1;
   const mandatoryWeeks = getMandatoryReportWeeks(totalWeeks, cycle);
 
-  // Tập hợp các tuần đã có báo cáo hợp lệ (đã nộp hoặc đã duyệt)
+  // Tập hợp các tuần đã có báo cáo hợp lệ (đã nộp hoặc đã duyệt, bao gồm nộp bổ sung)
   const validReportWeeks = new Set(
     (reports || [])
-      .filter((r) => r.reportType === "WEEKLY" && ["SUBMITTED", "APPROVED"].includes(r.status))
+      .filter((r) => r.reportType === "WEEKLY" && ["SUBMITTED", "LATE_SUBMITTED", "APPROVED"].includes(r.status))
       .map((r) => r.weekNumber)
   );
 

@@ -18,7 +18,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Pagination from '../../components/common/Pagination';
 
 import getFileUrl from '../../utils/fileUrlHelper';
-import { formatTopicTitle, formatRawTopicInput } from '../../utils/textUtils';
+import { formatTopicTitle } from '../../utils/textUtils';
 
 import {
   Award,
@@ -46,6 +46,7 @@ import {
   Download,
   Paperclip,
   ChevronDown,
+  Trash2,
 } from 'lucide-react';
 
 const LecturerThesesPage = () => {
@@ -103,6 +104,15 @@ const LecturerThesesPage = () => {
   const [selectedTopicDetail, setSelectedTopicDetail] = useState(null);
   const [systemFields, setSystemFields] = useState([]);
   const [selectedTopicFields, setSelectedTopicFields] = useState([]);
+
+  // Đếm số lượng đề tài hợp lệ đã nhập theo từng dòng
+  const validTopicCount = useMemo(() => {
+    if (!batchTitleInput) return 0;
+    return batchTitleInput
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((line) => line.length > 0).length;
+  }, [batchTitleInput]);
 
   useEffect(() => {
     const fetchSystemFields = async () => {
@@ -593,9 +603,16 @@ const LecturerThesesPage = () => {
 
   const handleBatchCreateTopics = async (e) => {
     if (e) e.preventDefault();
-    const formattedInput = formatRawTopicInput(batchTitleInput);
-    if (!formattedInput.trim()) {
-      showToast('Vui lòng nhập ít nhất một tên đề tài', 'error');
+
+    // Tách danh sách đề tài bằng ký tự xuống dòng (\n)
+    // Loại bỏ khoảng trắng thừa ở đầu và cuối mỗi dòng, bỏ qua các dòng trống
+    const topicTitles = (batchTitleInput || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((line) => line.length > 0);
+
+    if (topicTitles.length === 0) {
+      showToast('Vui lòng nhập ít nhất một tên đề tài hợp lệ', 'error');
       return;
     }
 
@@ -608,7 +625,8 @@ const LecturerThesesPage = () => {
     setCreateTopicLoading(true);
     try {
       const res = await thesisApi.batchCreateTopics({
-        topicListRaw: formattedInput.trim(),
+        topics: topicTitles,
+        topicListRaw: topicTitles.join('\n'),
         defaultDescription: batchDescription.trim() || '',
         academicTermId: targetTermId,
         fields: selectedTopicFields,
@@ -647,29 +665,57 @@ const LecturerThesesPage = () => {
     setConfirmEditTopicDialogOpen(true);
   };
 
+  // Kiểm tra đề tài đã có ít nhất một sinh viên đăng ký hay chưa
+  const checkHasRegisteredStudents = (topic) => {
+    if (!topic) return false;
+    if (typeof topic.currentGroups === 'number' && topic.currentGroups > 0) return true;
+    if (Array.isArray(topic.registeredGroups) && topic.registeredGroups.some((g) => g.status !== 'CANCELLED')) return true;
+    return false;
+  };
+
+  // Kiểm tra đề tài thuộc quyền quản lý của GVHD hiện tại
+  const isMyTopic = useCallback((topic) => {
+    if (!topic) return false;
+    const supId = topic.supervisorId?._id || topic.supervisorId;
+    const supUserId = topic.supervisorId?.userId?._id || topic.supervisorId?.userId || topic.supervisor?.userId;
+    const currentUserId = user?._id;
+    const currentLecturerId = lecturerInfo?._id;
+
+    if (currentLecturerId && supId && String(supId) === String(currentLecturerId)) return true;
+    if (currentUserId && supUserId && String(supUserId) === String(currentUserId)) return true;
+    if (currentUserId && supId && String(supId) === String(currentUserId)) return true;
+    return false;
+  }, [user?._id, lecturerInfo?._id]);
+
   const handleConfirmSaveEditTopic = async () => {
     if (!selectedTopicForEdit) return;
     try {
       setActionLoading(true);
-      const res = await thesisApi.requestEditTopic(selectedTopicForEdit._id, {
-        title: formatTopicTitle(editTopicTitle),
+      const formattedTitle = formatTopicTitle(editTopicTitle);
+      const res = await thesisApi.updateTopic(selectedTopicForEdit._id, {
+        title: formattedTitle,
         description: editTopicDescription.trim(),
       });
       if (res.success) {
-        showToast('Đã gửi yêu cầu chỉnh sửa đề tài đến Trưởng Bộ Môn để xét duyệt!', 'success');
+        showToast(`Đã đổi tên đề tài thành "${formattedTitle}" thành công!`, 'success');
         setConfirmEditTopicDialogOpen(false);
         setEditTopicModalOpen(false);
         setSelectedTopicForEdit(null);
         fetchMyTopics();
+        fetchApprovedTopics();
       }
     } catch (err) {
-      showToast(err.message || 'Gửi yêu cầu chỉnh sửa đề tài thất bại', 'error');
+      showToast(err.message || 'Cập nhật tên đề tài thất bại', 'error');
     } finally {
       setActionLoading(false);
     }
   };
 
   const handleOpenDeleteTopic = (topic) => {
+    if (checkHasRegisteredStudents(topic)) {
+      showToast('Không thể xóa đề tài vì đã có sinh viên đăng ký.', 'warning');
+      return;
+    }
     setSelectedTopicForDelete(topic);
     setDeleteTopicDialogOpen(true);
   };
@@ -678,17 +724,16 @@ const LecturerThesesPage = () => {
     if (!selectedTopicForDelete) return;
     try {
       setActionLoading(true);
-      const res = await thesisApi.requestDeleteTopic(selectedTopicForDelete._id, {
-        reason: 'Giảng viên đề xuất yêu cầu xóa đề tài',
-      });
+      const res = await thesisApi.deleteTopic(selectedTopicForDelete._id);
       if (res.success) {
-        showToast('Đã gửi yêu cầu xóa đề tài đến Trưởng Bộ Môn để xét duyệt!', 'success');
+        showToast(`Đã xóa đề tài "${selectedTopicForDelete.title}" thành công!`, 'success');
         setDeleteTopicDialogOpen(false);
         setSelectedTopicForDelete(null);
         fetchMyTopics();
+        fetchApprovedTopics();
       }
     } catch (err) {
-      showToast(err.message || 'Gửi yêu cầu xóa đề tài thất bại', 'error');
+      showToast(err.message || 'Xóa đề tài thất bại', 'error');
     } finally {
       setActionLoading(false);
     }
@@ -2461,6 +2506,8 @@ const LecturerThesesPage = () => {
                   onClick={() => {
                     setSelectedTermForCreation(currentTerm?._id || (terms && terms[0]?._id) || '');
                     setSelectedTopicFields([]);
+                    setBatchTitleInput('');
+                    setBatchDescription('');
                     setCreateTopicModalOpen(true);
                   }}
                   className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl text-xs font-bold transition bg-[#123891] hover:bg-[#102d7d] text-white shadow-xs hover:shadow cursor-pointer shrink-0 inline-flex items-center"
@@ -2504,13 +2551,14 @@ const LecturerThesesPage = () => {
                     <table className="w-full min-w-[850px] text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
-                          <th className="py-3.5 px-4 text-center w-12">STT</th>
+                          <th className="py-3.5 px-4 text-center w-12 font-mono">STT</th>
                           <th className="py-3.5 px-4 min-w-[240px]">Tên đề tài KLTN</th>
                           <th className="py-3.5 px-4 min-w-[140px]">Lĩnh vực</th>
                           <th className="py-3.5 px-4 min-w-[180px]">Giảng viên</th>
                           <th className="py-3.5 px-4 min-w-[200px]">Mô tả tóm tắt</th>
                           <th className="py-3.5 px-4 whitespace-nowrap text-center">Ngày tạo</th>
-                          <th className="py-3.5 px-4 whitespace-nowrap text-right">Trạng thái</th>
+                          <th className="py-3.5 px-4 whitespace-nowrap text-center">Trạng thái</th>
+                          <th className="py-3.5 px-4 whitespace-nowrap text-center w-28">Thao tác</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -2526,17 +2574,33 @@ const LecturerThesesPage = () => {
                               <td className="py-3.5 px-4 text-center text-slate-400 font-mono font-semibold">
                                 {idx + 1}
                               </td>
-                              <td className="py-3.5 px-4">
+                              <td className="py-3.5 px-4 min-w-[240px]">
                                 <button
                                   type="button"
                                   onClick={() => setSelectedTopicDetail(topic)}
-                                  className="text-left group cursor-pointer"
+                                  className="text-left group cursor-pointer block"
                                   title="Bấm để xem chi tiết đề tài"
                                 >
                                   <span className="text-slate-900 group-hover:text-[#123891] font-bold block leading-snug transition">
                                     {formatTopicTitle(topic.title)}
                                   </span>
                                 </button>
+                                {topic.editRequest?.status === 'PENDING' && (
+                                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                      <Clock className="w-3 h-3 text-amber-500 shrink-0" />
+                                      Yêu cầu đổi tên đang chờ TBM duyệt
+                                    </span>
+                                  </div>
+                                )}
+                                {topic.deleteRequest?.status === 'PENDING' && (
+                                  <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                                      <AlertCircle className="w-3 h-3 text-rose-500 shrink-0" />
+                                      Yêu cầu xóa đang chờ TBM duyệt
+                                    </span>
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3.5 px-4 min-w-[140px]">
                                 {Array.isArray(topic.fields) && topic.fields.length > 0 ? (
@@ -2565,7 +2629,7 @@ const LecturerThesesPage = () => {
                               <td className="py-3.5 px-4 whitespace-nowrap text-center text-slate-500 font-mono text-[11px]">
                                 {formatDate(topic.createdAt)}
                               </td>
-                              <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                              <td className="py-3.5 px-4 whitespace-nowrap text-center">
                                 {topic.status === 'PENDING' ? (
                                   <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
                                     <span>Chờ duyệt</span>
@@ -2583,6 +2647,43 @@ const LecturerThesesPage = () => {
                                     <span>Cho phép đăng ký</span>
                                   </span>
                                 )}
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  {/* Nút Chỉnh sửa: Biểu tượng bút chì, màu xanh dương */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditTopic(topic)}
+                                    className="p-1.5 text-[#123891] hover:text-[#0d2a75] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                    title="Chỉnh sửa tên đề tài"
+                                    aria-label="Chỉnh sửa tên đề tài"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+
+                                  {/* Nút Xóa: Biểu tượng thùng rác (Đỏ nếu được phép, xám disabled nếu có SV) */}
+                                  {checkHasRegisteredStudents(topic) ? (
+                                    <button
+                                      type="button"
+                                      disabled={true}
+                                      title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                      aria-label="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                      className="p-1.5 text-slate-400 bg-slate-100 rounded-lg border border-slate-200 cursor-not-allowed opacity-60 inline-flex items-center justify-center transition"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenDeleteTopic(topic)}
+                                      className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                      title="Xóa đề tài"
+                                      aria-label="Xóa đề tài"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -2663,7 +2764,7 @@ const LecturerThesesPage = () => {
                             </p>
                           )}
 
-                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 pl-8.5">
+                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 pl-8.5 flex-wrap">
                             <button
                               type="button"
                               onClick={() => setSelectedTopicDetail(topic)}
@@ -2672,14 +2773,36 @@ const LecturerThesesPage = () => {
                               <Eye className="w-3.5 h-3.5" />
                               <span>Chi tiết</span>
                             </button>
-                            {topic.status === 'PENDING' && isActiveTerm && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditTopic(topic)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#123891]/10 hover:bg-[#123891]/20 text-[#123891] font-bold rounded-xl text-xs transition cursor-pointer"
+                              title="Chỉnh sửa tên đề tài"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Sửa tên</span>
+                            </button>
+
+                            {checkHasRegisteredStudents(topic) ? (
                               <button
                                 type="button"
-                                onClick={() => handleOpenEditModal(topic)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#123891]/10 hover:bg-[#123891]/20 text-[#123891] font-bold rounded-xl text-xs transition cursor-pointer"
+                                disabled={true}
+                                title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                aria-label="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 text-slate-400 border border-slate-200 font-bold rounded-xl text-xs cursor-not-allowed opacity-60"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                <span>Sửa</span>
+                                <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                                <span>Xóa</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteTopic(topic)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold rounded-xl text-xs transition cursor-pointer"
+                                title="Xóa đề tài"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Xóa</span>
                               </button>
                             )}
                           </div>
@@ -2717,13 +2840,14 @@ const LecturerThesesPage = () => {
                     <table className="w-full min-w-[850px] text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
-                          <th className="py-3.5 px-4 text-center w-12">STT</th>
+                          <th className="py-3.5 px-4 text-center w-12 font-mono">STT</th>
                           <th className="py-3.5 px-4 min-w-[240px]">Tên đề tài KLTN</th>
                           <th className="py-3.5 px-4 min-w-[140px]">Lĩnh vực</th>
                           <th className="py-3.5 px-4 min-w-[180px]">Giảng viên</th>
                           <th className="py-3.5 px-4 min-w-[200px]">Mô tả tóm tắt</th>
                           <th className="py-3.5 px-4 whitespace-nowrap text-center">Ngày tạo</th>
-                          <th className="py-3.5 px-4 whitespace-nowrap text-right">Trạng thái</th>
+                          <th className="py-3.5 px-4 whitespace-nowrap text-center">Trạng thái</th>
+                          <th className="py-3.5 px-4 whitespace-nowrap text-center w-28">Thao tác</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -2778,7 +2902,7 @@ const LecturerThesesPage = () => {
                               <td className="py-3.5 px-4 whitespace-nowrap text-center text-slate-500 font-mono text-[11px]">
                                 {formatDate(topic.createdAt)}
                               </td>
-                              <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                              <td className="py-3.5 px-4 whitespace-nowrap text-center">
                                 {topic.status === 'PENDING' ? (
                                   <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
                                     <span>Chờ duyệt</span>
@@ -2795,6 +2919,47 @@ const LecturerThesesPage = () => {
                                   <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     <span>Cho phép đăng ký</span>
                                   </span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap text-center">
+                                {isMyTopic(topic) ? (
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    {/* Nút Chỉnh sửa: Biểu tượng bút chì, màu xanh dương */}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditTopic(topic)}
+                                      className="p-1.5 text-[#123891] hover:text-[#0d2a75] hover:bg-blue-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                      title="Chỉnh sửa tên đề tài"
+                                      aria-label="Chỉnh sửa tên đề tài"
+                                    >
+                                      <Edit3 className="w-4 h-4" />
+                                    </button>
+
+                                    {/* Nút Xóa: Biểu tượng thùng rác (Đỏ nếu được phép, xám disabled nếu có SV) */}
+                                    {checkHasRegisteredStudents(topic) ? (
+                                      <button
+                                        type="button"
+                                        disabled={true}
+                                        title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                        aria-label="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                        className="p-1.5 text-slate-400 bg-slate-100 rounded-lg border border-slate-200 cursor-not-allowed opacity-60 inline-flex items-center justify-center transition"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenDeleteTopic(topic)}
+                                        className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-flex items-center justify-center"
+                                        title="Xóa đề tài"
+                                        aria-label="Xóa đề tài"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-300 font-mono text-xs select-none">—</span>
                                 )}
                               </td>
                             </tr>
@@ -2876,7 +3041,7 @@ const LecturerThesesPage = () => {
                             </p>
                           )}
 
-                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 pl-8.5">
+                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 pl-8.5 flex-wrap">
                             <button
                               type="button"
                               onClick={() => setSelectedTopicDetail(topic)}
@@ -2885,6 +3050,42 @@ const LecturerThesesPage = () => {
                               <Eye className="w-3.5 h-3.5" />
                               <span>Chi tiết</span>
                             </button>
+                            {isMyTopic(topic) && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditTopic(topic)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#123891]/10 hover:bg-[#123891]/20 text-[#123891] font-bold rounded-xl text-xs transition cursor-pointer"
+                                  title="Chỉnh sửa tên đề tài"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Sửa tên</span>
+                                </button>
+
+                                {checkHasRegisteredStudents(topic) ? (
+                                  <button
+                                    type="button"
+                                    disabled={true}
+                                    title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                    aria-label="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 text-slate-400 border border-slate-200 font-bold rounded-xl text-xs cursor-not-allowed opacity-60"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                                    <span>Xóa</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenDeleteTopic(topic)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold rounded-xl text-xs transition cursor-pointer"
+                                    title="Xóa đề tài"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Xóa</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -5280,7 +5481,7 @@ const LecturerThesesPage = () => {
                   <div><strong>MSSV:</strong> {targetThesis.studentId?.studentCode}</div>
                   <div><strong>Lớp:</strong> {targetThesis.studentId?.className || '—'}</div>
                   <div><strong>Ngành:</strong> {targetThesis.studentId?.major || targetThesis.studentId?.department || '—'}</div>
-                  <div><strong>GPA:</strong> {targetThesis.studentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.studentId?.creditsAccumulated ?? '—'}</div>
+                  <div><strong>GPA:</strong> {targetThesis.studentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.studentId?.accumulatedCredits ?? targetThesis.studentId?.creditsAccumulated ?? '—'}</div>
                   <div><strong>Email:</strong> {targetThesis.studentId?.userId?.email || '—'}</div>
                 </div>
 
@@ -5302,7 +5503,7 @@ const LecturerThesesPage = () => {
                     <div><strong>MSSV:</strong> {targetThesis.secondStudentId?.studentCode}</div>
                     <div><strong>Lớp:</strong> {targetThesis.secondStudentId?.className || '—'}</div>
                     <div><strong>Ngành:</strong> {targetThesis.secondStudentId?.major || targetThesis.secondStudentId?.department || '—'}</div>
-                    <div><strong>GPA:</strong> {targetThesis.secondStudentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.secondStudentId?.creditsAccumulated ?? '—'}</div>
+                    <div><strong>GPA:</strong> {targetThesis.secondStudentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.secondStudentId?.accumulatedCredits ?? targetThesis.secondStudentId?.creditsAccumulated ?? '—'}</div>
                     <div><strong>Email:</strong> {targetThesis.secondStudentId?.userId?.email || '—'}</div>
                   </div>
                 ) : (
@@ -5649,33 +5850,25 @@ const LecturerThesesPage = () => {
 
             <form onSubmit={handleBatchCreateTopics} className="space-y-4">
               <div>
-                <div className="mb-1.5">
+                <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
                     Danh sách tên đề tài <span className="text-rose-500">*</span>
                   </label>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    (Mỗi đề tài 1 dòng hoặc cách nhau bằng dấu phẩy)
-                  </p>
+                  {validTopicCount > 0 && (
+                    <span className="text-[11px] font-semibold text-[#123891] bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-full">
+                      Đã nhập {validTopicCount} đề tài
+                    </span>
+                  )}
                 </div>
+                <p className="text-[11px] text-slate-500 mb-2">
+                  Nhập mỗi đề tài trên một dòng riêng (nhấn Enter để thêm đề tài mới).
+                </p>
                 <textarea
-                  rows={1}
                   value={batchTitleInput}
                   onChange={(e) => setBatchTitleInput(e.target.value)}
-                  onBlur={() => setBatchTitleInput((prev) => formatRawTopicInput(prev))}
-                  onPaste={(e) => {
-                    e.preventDefault();
-                    const text = e.clipboardData.getData('text');
-                    const formatted = formatRawTopicInput(text);
-                    const target = e.target;
-                    const start = target.selectionStart;
-                    const end = target.selectionEnd;
-                    const cur = batchTitleInput || '';
-                    const newVal = cur.slice(0, start) + formatted + cur.slice(end);
-                    setBatchTitleInput(newVal);
-                  }}
-                  placeholder="Nhập tên đề tài"
+                  placeholder={`Nhập tên đề tài thứ nhất...\nVí dụ:\nXây dựng hệ thống quản lý thực tập doanh nghiệp\nỨng dụng trí tuệ nhân tạo trong phân tích dữ liệu\nXây dựng website quản lý khóa luận tốt nghiệp\nPhát triển ứng dụng quản lý công việc trên nền tảng di động`}
                   required
-                  className="w-full min-h-[42px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition resize-y"
+                  className="w-full h-[165px] min-h-[150px] max-h-[220px] p-3 sm:p-3.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#123891] rounded-2xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 transition resize-y overflow-y-auto leading-relaxed"
                 />
               </div>
 
@@ -5805,6 +5998,19 @@ const LecturerThesesPage = () => {
             </div>
 
             <div className="space-y-4">
+              {/* Alert nếu đang có yêu cầu chỉnh sửa chờ TBM duyệt */}
+              {selectedTopicDetail.editRequest?.status === 'PENDING' && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-2.5 text-xs text-amber-900">
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-bold">Đề tài đang có yêu cầu chỉnh sửa tên chờ TBM phê duyệt:</div>
+                    <div className="text-amber-950">
+                      Tên đề tài đề xuất mới: <strong>"{formatTopicTitle(selectedTopicDetail.editRequest?.newTitle)}"</strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Tên đề tài</label>
                 <div className="text-sm font-bold text-slate-900 mt-1">{formatTopicTitle(selectedTopicDetail.title)}</div>
@@ -5839,7 +6045,7 @@ const LecturerThesesPage = () => {
               {/* Registered Groups List (FIFO) */}
               <div>
                 <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-2">
-                  Danh sách nhóm sinh viên đăng ký (Thứ tự FIFO)
+                  Danh sách nhóm sinh viên đăng ký
                 </label>
                 {selectedTopicDetail.registeredGroups?.length > 0 ? (
                   <div className="space-y-3">
@@ -5924,7 +6130,7 @@ const LecturerThesesPage = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-end pt-3 border-t border-slate-100">
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setSelectedTopicDetail(null)}
@@ -5932,6 +6138,51 @@ const LecturerThesesPage = () => {
               >
                 Đóng
               </button>
+
+              <div className="flex items-center gap-2 justify-end flex-wrap">
+                {isMyTopic(selectedTopicDetail) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const topic = selectedTopicDetail;
+                        setSelectedTopicDetail(null);
+                        handleOpenEditTopic(topic);
+                      }}
+                      className="w-full sm:w-auto px-4 py-2 bg-[#123891] hover:bg-[#0d2a75] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Đổi tên đề tài</span>
+                    </button>
+
+                    {checkHasRegisteredStudents(selectedTopicDetail) ? (
+                      <button
+                        type="button"
+                        disabled={true}
+                        title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                        aria-label="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                        className="w-full sm:w-auto px-4 py-2 bg-slate-100 text-slate-400 border border-slate-200 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Không thể xóa (Đã có SV đăng ký)</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const topic = selectedTopicDetail;
+                          setSelectedTopicDetail(null);
+                          handleOpenDeleteTopic(topic);
+                        }}
+                        className="w-full sm:w-auto px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Xóa đề tài</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -6099,7 +6350,7 @@ const LecturerThesesPage = () => {
                 <div>
                   <h3 className="text-base font-bold text-slate-900">Chỉnh Sửa Đề Tài KLTN</h3>
                   <p className="text-xs text-slate-500">
-                    Thay đổi thông tin đề tài sẽ được gửi đến Trưởng Bộ Môn để xét duyệt
+                    Chỉnh sửa tên đề tài trực tiếp. Kể cả khi đã có sinh viên đăng ký, thứ tự đăng ký và thông tin khóa luận vẫn được bảo lưu.
                   </p>
                 </div>
               </div>
@@ -6178,7 +6429,7 @@ const LecturerThesesPage = () => {
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl text-xs text-[#102d7d] flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-[#123891] shrink-0 mt-0.5" />
                 <span>
-                  Sau khi lưu, yêu cầu chỉnh sửa sẽ được chuyển đến <strong>Trưởng Bộ Môn</strong>. Sau khi Trưởng Bộ Môn phê duyệt, tên đề tài sẽ chính thức được cập nhật trên hệ thống.
+                  Sau khi lưu, tên đề tài sẽ được cập nhật trực tiếp trên hệ thống. Bản ghi đề tài được giữ nguyên (ID, danh sách sinh viên đăng ký, thứ tự đăng ký, tiến độ và tài liệu liên quan không đổi).
                 </span>
               </div>
 
@@ -6210,9 +6461,9 @@ const LecturerThesesPage = () => {
       {/* Confirm Save Edit Topic Dialog */}
       <ConfirmDialog
         isOpen={confirmEditTopicDialogOpen}
-        title="Xác nhận yêu cầu chỉnh sửa đề tài"
-        message={`Bạn có chắc chắn muốn gửi yêu cầu đổi tên đề tài thành "${editTopicTitle}" đến Trưởng Bộ Môn để xét duyệt không?`}
-        confirmText="Xác nhận"
+        title="Xác nhận đổi tên đề tài"
+        message={`Bạn có chắc chắn muốn đổi tên đề tài thành "${editTopicTitle}" không? Danh sách và thứ tự sinh viên đăng ký sẽ được giữ nguyên.`}
+        confirmText="Xác nhận lưu"
         cancelText="Hủy bỏ"
         isDanger={false}
         loading={actionLoading}
@@ -6223,11 +6474,11 @@ const LecturerThesesPage = () => {
       {/* Confirm Delete Topic Dialog */}
       <ConfirmDialog
         isOpen={deleteTopicDialogOpen}
-        title="Xác nhận yêu cầu xóa đề tài"
-        message={`Bạn có chắc chắn muốn gửi yêu cầu xóa đề tài "${formatTopicTitle(selectedTopicForDelete?.title)}" đến Trưởng Bộ Môn để xét duyệt không?`}
-        confirmText="Xác nhận"
+        title="Xác nhận xóa đề tài"
+        message={`Bạn có chắc chắn muốn xóa đề tài "${formatTopicTitle(selectedTopicForDelete?.title)}" không? Thao tác này không thể hoàn tác.`}
+        confirmText="Xác nhận xóa"
         cancelText="Hủy bỏ"
-        isDanger={false}
+        isDanger={true}
         loading={actionLoading}
         onConfirm={handleConfirmDeleteTopic}
         onClose={() => {

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Modal from './Modal';
 import profileApi from '../../api/profileApi';
-import { useAuth } from '../../context/AuthContext';
 import {
   User,
   Mail,
@@ -13,7 +12,6 @@ import {
 } from 'lucide-react';
 
 const UserProfileModal = ({ isOpen, onClose, userId, initialData = null }) => {
-  const { user: currentUser } = useAuth();
   const [profile, setProfile] = useState(initialData);
   const [loading, setLoading] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);

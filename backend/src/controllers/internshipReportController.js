@@ -266,6 +266,56 @@ const getReportsByInternshipId = async (req, res, next) => {
   }
 };
 
+// ====================
+// Giảng viên hướng dẫn (GVHD): Mở khóa tuần nhật ký thực tập đã khóa
+// ====================
+const unlockDiaryWeek = async (req, res, next) => {
+  try {
+    const { internshipId, weekNumber } = req.params;
+    const { reason } = req.body || {};
+
+    const result = await internshipReportService.unlockDiaryWeek({
+      internshipId,
+      weekNumber,
+      requestingUser: req.user,
+      reason,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// Giảng viên hướng dẫn (GVHD): Khóa lại tuần nhật ký thực tập
+// ====================
+const relockDiaryWeek = async (req, res, next) => {
+  try {
+    const { internshipId, weekNumber } = req.params;
+    const { reason } = req.body || {};
+
+    const result = await internshipReportService.relockDiaryWeek({
+      internshipId,
+      weekNumber,
+      requestingUser: req.user,
+      reason,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   createReport,
   updateReport,
@@ -276,5 +326,7 @@ export default {
   getReportById,
   reviewReport,
   getReportsByInternshipId,
+  unlockDiaryWeek,
+  relockDiaryWeek,
 };
 

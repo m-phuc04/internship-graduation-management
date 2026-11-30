@@ -19,6 +19,7 @@ import {
 const STATUS_OPTIONS = [
   { value: '', label: 'Tất cả trạng thái' },
   { value: 'SUBMITTED', label: 'Đã nộp' },
+  { value: 'LATE_SUBMITTED', label: 'Nộp bổ sung' },
   { value: 'UNSUBMITTED', label: 'Chưa nộp' },
   { value: 'APPROVED', label: 'Đã xử lý' },
   { value: 'REJECTED', label: 'Yêu cầu chỉnh sửa' },
@@ -38,6 +39,7 @@ const DOCUMENT_CATEGORY_OPTIONS = [
 
 const REPORT_STATUS_CONFIG = {
   SUBMITTED: { label: 'Đã nộp', variant: 'info' },
+  LATE_SUBMITTED: { label: 'Nộp bổ sung', variant: 'warning' },
   APPROVED: { label: 'Đã xử lý', variant: 'success' },
   REJECTED: { label: 'Yêu cầu chỉnh sửa', variant: 'danger' },
   NEEDS_REVISION: { label: 'Yêu cầu chỉnh sửa', variant: 'danger' },

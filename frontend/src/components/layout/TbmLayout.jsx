@@ -1,11 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import Footer from './Footer';
 
 const TbmLayout = () => {
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      setRefreshKey((prev) => prev + 1);
+    };
+    window.addEventListener('app:refresh-page-data', handleRefresh);
+    return () => {
+      window.removeEventListener('app:refresh-page-data', handleRefresh);
+    };
+  }, []);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     return localStorage.getItem('sidebar_collapsed') === 'true';
   });
@@ -78,7 +90,7 @@ const TbmLayout = () => {
           onToggleCollapse={toggleSidebar}
         />
         <main className="flex-1 p-3 sm:p-5 lg:p-8 w-full max-w-full min-w-0">
-          <Outlet />
+          <Outlet key={`${location.pathname}${location.search}_${refreshKey}`} />
         </main>
         <Footer />
       </div>

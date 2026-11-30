@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import dashboardApi from '../../api/dashboardApi';
-import notificationApi from '../../api/notificationApi';
+import notificationApi, { triggerPageRefresh } from '../../api/notificationApi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
@@ -30,6 +30,7 @@ import {
 const StudentDashboard = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const { showToast } = useToast();
   const { currentTerm } = useAcademicTerm();
   const [data, setData] = useState(null);
@@ -198,7 +199,17 @@ const StudentDashboard = () => {
         titleLower.includes('đề tài') ||
         messageLower.includes('đề tài')
       ) {
-        targetLink = '/student/thesis';
+        if (
+          titleLower.includes('bị xóa') ||
+          titleLower.includes('đã bị xóa') ||
+          messageLower.includes('bị xóa') ||
+          titleLower.includes('bị hủy') ||
+          messageLower.includes('đăng ký lại')
+        ) {
+          targetLink = '/student/thesis/register';
+        } else {
+          targetLink = '/student/thesis';
+        }
       } else {
         targetLink = '/student/dashboard';
       }
@@ -208,15 +219,50 @@ const StudentDashboard = () => {
       const isSubmissions =
         targetLink.includes('tab=submissions') || isInternshipReportReject;
 
-      navigate(targetLink, {
-        state: {
-          notificationId: noti._id,
-          referenceId: noti.referenceId,
-          referenceModel: noti.referenceModel,
-          activeTab: isSubmissions ? 'SUBMISSIONS' : undefined,
-          refreshedAt: Date.now(),
-        },
-      });
+      let isCurrentTarget = false;
+      try {
+        const targetUrl = new URL(targetLink, window.location.origin);
+        const currentPath = location.pathname;
+        const currentSearch = location.search || '';
+        const normTargetPath = targetUrl.pathname.replace(/\/+$/, '') || '/';
+        const normCurrentPath = currentPath.replace(/\/+$/, '') || '/';
+
+        if (normTargetPath === normCurrentPath) {
+          const targetSearch = targetUrl.search || '';
+          if (!targetSearch || targetSearch === currentSearch) {
+            isCurrentTarget = true;
+          }
+        }
+      } catch {
+        isCurrentTarget = (targetLink === location.pathname + (location.search || ''));
+      }
+
+      if (isCurrentTarget) {
+        if (typeof showToast === 'function') {
+          showToast('Đang làm mới dữ liệu mới nhất...', 'info', 2000);
+        }
+        navigate(targetLink, {
+          replace: true,
+          state: {
+            notificationId: noti._id,
+            referenceId: noti.referenceId,
+            referenceModel: noti.referenceModel,
+            activeTab: isSubmissions ? 'SUBMISSIONS' : undefined,
+            refreshedAt: Date.now(),
+          },
+        });
+        triggerPageRefresh({ targetLink, notificationState: noti });
+      } else {
+        navigate(targetLink, {
+          state: {
+            notificationId: noti._id,
+            referenceId: noti.referenceId,
+            referenceModel: noti.referenceModel,
+            activeTab: isSubmissions ? 'SUBMISSIONS' : undefined,
+            refreshedAt: Date.now(),
+          },
+        });
+      }
     }
   };
 

@@ -11,6 +11,7 @@ import {
   FileCheck,
   Calendar,
   Users,
+  Unlock,
 } from 'lucide-react';
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20MB
@@ -171,9 +172,17 @@ const StudentReportModal = ({
       }
     }
 
-    // Kiểm tra tuần đã kết thúc (khóa nhật ký)
+    // Kiểm tra xem tuần này có được GVHD mở khóa không
+    const isWeekUnlocked = Boolean(
+      targetWeek?.isUnlocked ||
+      (internship?.unlockedWeeks || []).some(
+        (uw) => uw.weekNumber === Number(weekNumber) && (uw.status === 'UNLOCKED' || (!uw.relockedAt && uw.status !== 'RELOCKED'))
+      )
+    );
+
+    // Kiểm tra tuần đã kết thúc (khóa nhật ký) nếu chưa được GVHD mở khóa
     const checkEnd = weekEndDate || targetWeek?.endDate;
-    if (checkEnd) {
+    if (checkEnd && !isWeekUnlocked) {
       const endD = new Date(checkEnd);
       if (!isNaN(endD.getTime())) {
         endD.setHours(23, 59, 59, 999);
@@ -244,6 +253,14 @@ const StudentReportModal = ({
 
   const hasStudent2 = !!internship?.secondStudentId;
 
+  // Kiểm tra xem tuần hiện tại có được GVHD mở khóa không
+  const isWeekUnlocked = Boolean(
+    targetWeek?.isUnlocked ||
+    (internship?.unlockedWeeks || []).some(
+      (uw) => uw.weekNumber === Number(weekNumber) && (uw.status === 'UNLOCKED' || (!uw.relockedAt && uw.status !== 'RELOCKED'))
+    )
+  );
+
   return (
     <Modal
       isOpen={isOpen}
@@ -257,6 +274,14 @@ const StudentReportModal = ({
           <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl flex items-start gap-2 animate-in fade-in">
             <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {/* Thông báo tuần đã được mở khóa để nộp bổ sung */}
+        {isWeekUnlocked && (
+          <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-xl flex items-center gap-2">
+            <Unlock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Tuần này đã được Giảng viên mở khóa cho phép nộp bổ sung sau thời hạn.</span>
           </div>
         )}
 
@@ -468,7 +493,7 @@ const StudentReportModal = ({
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold text-white bg-[#123891] hover:bg-[#102d7d] rounded-xl shadow-sm shadow-blue-200 transition cursor-pointer disabled:opacity-50 text-center"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{submitting ? 'Đang gửi...' : hasStudent2 ? 'Gửi cho SV2 duyệt' : 'Nộp nhật ký'}</span>
+              <span>{submitting ? 'Đang gửi...' : hasStudent2 ? 'Gửi cho SV2 duyệt' : isWeekUnlocked ? 'Nộp bổ sung' : 'Nộp nhật ký'}</span>
             </button>
           </div>
         </div>

@@ -6,6 +6,12 @@ export const triggerNotificationRefresh = () => {
   }
 };
 
+export const triggerPageRefresh = (detail = {}) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('app:refresh-page-data', { detail }));
+  }
+};
+
 export const notificationApi = {
   getNotifications: (params) =>
     axiosClient.get('/notifications', { params }),

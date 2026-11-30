@@ -17,6 +17,7 @@ import TbmThesisDetailModal from '../../components/thesis/TbmThesisDetailModal';
 import ExportModal from '../../components/common/ExportModal';
 import CouncilManagementSection from '../../components/thesis/CouncilManagementSection';
 import AssignCouncilToThesisModal from '../../components/thesis/AssignCouncilToThesisModal';
+import TopicEditRequestModal from '../../components/thesis/TopicEditRequestModal';
 import { isCouncilReportTimeExpired } from '../../utils/dateUtils';
 import { formatTopicTitle } from '../../utils/textUtils';
 
@@ -39,11 +40,13 @@ import {
   List,
   Ban,
   Trash2,
+  Lock,
+  Edit3,
 } from 'lucide-react';
 
 const TbmThesisManagement = () => {
   const { showToast } = useToast();
-  const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
+  const { currentTerm } = useAcademicTerm();
   const [searchParams] = useSearchParams();
 
   // Tab State: 'PROPOSED_TOPICS' | 'PRIVATE_REVIEWER' | 'COUNCIL_REVIEWER'
@@ -120,6 +123,14 @@ const TbmThesisManagement = () => {
   const [selectedTopic, setSelectedTopic] = useState(null);
 
   // States for reviewing Lecturer's Edit and Delete Requests
+  const [editRequestModalOpen, setEditRequestModalOpen] = useState(false);
+  const [selectedEditTopic, setSelectedEditTopic] = useState(null);
+
+  const handleOpenEditRequestModal = (topic) => {
+    setSelectedEditTopic(topic);
+    setEditRequestModalOpen(true);
+  };
+
   const [rejectEditModalOpen, setRejectEditModalOpen] = useState(false);
   const [targetTopicForRejectEdit, setTargetTopicForRejectEdit] = useState(null);
   const [rejectEditReason, setRejectEditReason] = useState('');
@@ -130,6 +141,87 @@ const TbmThesisManagement = () => {
   const [rejectDeleteModalOpen, setRejectDeleteModalOpen] = useState(false);
   const [targetTopicForRejectDelete, setTargetTopicForRejectDelete] = useState(null);
   const [rejectDeleteReason, setRejectDeleteReason] = useState('');
+
+  // Kiểm tra đề tài đã có ít nhất một sinh viên đăng ký hay chưa
+  const checkHasRegisteredStudents = (topic) => {
+    if (!topic) return false;
+    if (typeof topic.currentGroups === 'number' && topic.currentGroups > 0) return true;
+    if (Array.isArray(topic.registeredGroups) && topic.registeredGroups.some((g) => g.status !== 'CANCELLED')) return true;
+    return false;
+  };
+
+  // State & Handlers cho TBM đổi tên / chỉnh sửa đề tài trực tiếp
+  const [editTopicModalOpen, setEditTopicModalOpen] = useState(false);
+  const [targetTopicForEdit, setTargetTopicForEdit] = useState(null);
+  const [editTopicTitle, setEditTopicTitle] = useState('');
+  const [editTopicDescription, setEditTopicDescription] = useState('');
+  const [editTopicSubmitting, setEditTopicSubmitting] = useState(false);
+
+  const handleOpenEditTopic = (topic) => {
+    setTargetTopicForEdit(topic);
+    setEditTopicTitle(topic.title || '');
+    setEditTopicDescription(topic.description || '');
+    setEditTopicModalOpen(true);
+  };
+
+  const handleSaveEditTopic = async (e) => {
+    if (e) e.preventDefault();
+    if (!targetTopicForEdit) return;
+    const formatted = formatTopicTitle(editTopicTitle);
+    if (!formatted.trim()) {
+      showToast('Tên đề tài không được để trống', 'warning');
+      return;
+    }
+
+    try {
+      setEditTopicSubmitting(true);
+      const res = await thesisApi.updateTopic(targetTopicForEdit._id, {
+        title: formatted,
+        description: editTopicDescription.trim(),
+      });
+      if (res.success) {
+        showToast(`Đã đổi tên đề tài thành "${formatted}" thành công!`, 'success');
+        setEditTopicModalOpen(false);
+        setTargetTopicForEdit(null);
+        fetchProposedTopics();
+      }
+    } catch (err) {
+      showToast(err.message || 'Cập nhật tên đề tài thất bại', 'error');
+    } finally {
+      setEditTopicSubmitting(false);
+    }
+  };
+
+  // State & Handlers cho TBM xóa đề tài trực tiếp
+  const [confirmDeleteTopicOpen, setConfirmDeleteTopicOpen] = useState(false);
+  const [targetTopicForDirectDelete, setTargetTopicForDirectDelete] = useState(null);
+
+  const handleOpenDeleteTopic = (topic) => {
+    if (checkHasRegisteredStudents(topic)) {
+      showToast('Không thể xóa đề tài vì đã có sinh viên đăng ký.', 'warning');
+      return;
+    }
+    setTargetTopicForDirectDelete(topic);
+    setConfirmDeleteTopicOpen(true);
+  };
+
+  const handleConfirmDirectDeleteTopic = async () => {
+    if (!targetTopicForDirectDelete) return;
+    try {
+      setActionLoading(true);
+      const res = await thesisApi.deleteTopic(targetTopicForDirectDelete._id);
+      if (res.success) {
+        showToast(`Đã xóa đề tài "${targetTopicForDirectDelete.title}" thành công!`, 'success');
+        setConfirmDeleteTopicOpen(false);
+        setTargetTopicForDirectDelete(null);
+        fetchProposedTopics();
+      }
+    } catch (err) {
+      showToast(err.message || 'Xóa đề tài thất bại', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const fetchProposedTopics = useCallback(async () => {
     setLoadingProposedTopics(true);
@@ -311,15 +403,46 @@ const TbmThesisManagement = () => {
 
   // Handlers for Reviewing Edit Requests
   const handleApproveEditTopic = async (topic) => {
+    if (!topic) return;
     setActionLoading(true);
     try {
       const res = await thesisApi.approveEditTopic(topic._id);
       if (res.success) {
-        showToast(`Đã duyệt yêu cầu chỉnh sửa đề tài "${formatTopicTitle(topic.editRequest?.newTitle || topic.title)}" thành công!`, 'success');
+        showToast(
+          `Đã duyệt yêu cầu chỉnh sửa đề tài "${formatTopicTitle(
+            topic.editRequest?.newTitle || topic.title
+          )}" thành công!`,
+          'success'
+        );
+        setEditRequestModalOpen(false);
+        setSelectedEditTopic(null);
         fetchProposedTopics();
       }
     } catch (err) {
       showToast(err.message || 'Phê duyệt chỉnh sửa đề tài thất bại', 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRejectEditTopic = async (topic, reason) => {
+    if (!topic || !reason) return;
+    setActionLoading(true);
+    try {
+      const res = await thesisApi.rejectEditTopic(topic._id, {
+        reason: reason.trim(),
+      });
+      if (res.success) {
+        showToast('Đã từ chối yêu cầu chỉnh sửa đề tài', 'info');
+        setEditRequestModalOpen(false);
+        setSelectedEditTopic(null);
+        setRejectEditModalOpen(false);
+        setTargetTopicForRejectEdit(null);
+        setRejectEditReason('');
+        fetchProposedTopics();
+      }
+    } catch (err) {
+      showToast(err.message || 'Từ chối yêu cầu chỉnh sửa thất bại', 'error');
     } finally {
       setActionLoading(false);
     }
@@ -355,6 +478,10 @@ const TbmThesisManagement = () => {
 
   // Handlers for Reviewing Delete Requests
   const handleOpenApproveDeleteTopic = (topic) => {
+    if (checkHasRegisteredStudents(topic)) {
+      showToast('Không thể xóa đề tài vì đã có sinh viên đăng ký.', 'warning');
+      return;
+    }
     setTargetTopicForApproveDelete(topic);
     setConfirmApproveDeleteOpen(true);
   };
@@ -1661,16 +1788,16 @@ const TbmThesisManagement = () => {
                       {/* Lecturer Topics Table (Visible when expanded) */}
                       {isExpanded && (
                         <div className="overflow-x-auto border-t border-slate-100">
-                          <table className="w-full min-w-[900px] text-left border-collapse text-xs">
+                          <table className="w-full min-w-[950px] text-left border-collapse text-xs">
                             <thead>
-                              <tr className="bg-slate-50/70 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
-                                <th className="py-3 px-4 text-center w-12">STT</th>
-                                <th className="py-3 px-4 min-w-[220px]">Tên đề tài KLTN</th>
-                                <th className="py-3 px-4 min-w-[140px]">Lĩnh vực</th>
-                                <th className="py-3 px-4 min-w-[200px]">Mô tả / Yêu cầu</th>
-                                <th className="py-3 px-4 min-w-[250px]">Nhóm SV đăng ký nhận (FIFO)</th>
-                                <th className="py-3 px-4 whitespace-nowrap">Trạng thái</th>
-                                <th className="py-3 px-4 text-right whitespace-nowrap"></th>
+                              <tr className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
+                                <th className="py-3.5 px-4 text-center w-12 shrink-0">STT</th>
+                                <th className="py-3.5 px-4 min-w-[240px]">Tên đề tài KLTN</th>
+                                <th className="py-3.5 px-4 min-w-[140px]">Lĩnh vực</th>
+                                <th className="py-3.5 px-4 min-w-[200px]">Mô tả / Yêu cầu</th>
+                                <th className="py-3.5 px-4 min-w-[230px]">Nhóm SV đăng ký nhận</th>
+                                <th className="py-3.5 px-4 whitespace-nowrap">Trạng thái</th>
+                                <th className="py-3.5 px-4 text-right whitespace-nowrap w-16"></th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
@@ -1680,15 +1807,15 @@ const TbmThesisManagement = () => {
                                 const maxCount = topic.maxGroups || 1;
 
                                 return (
-                                  <tr key={topic._id} className="hover:bg-slate-50/80 transition">
-                                    <td className="py-3.5 px-4 text-center font-medium text-slate-400">
+                                  <tr key={topic._id} className="odd:bg-white even:bg-slate-50/40 hover:bg-blue-50/30 transition-colors">
+                                    <td className="align-top py-3.5 px-4 text-center font-medium text-slate-400 font-mono">
                                       {idx + 1}
                                     </td>
 
-                                    <td className="py-3.5 px-4 min-w-[220px]">
+                                    <td className="align-top py-3.5 px-4 min-w-[240px]">
                                       <div
                                         onClick={() => handleOpenTopicDetail(topic)}
-                                        className="font-bold text-slate-900 leading-snug hover:text-[#123891] cursor-pointer transition"
+                                        className="font-bold text-slate-900 leading-snug hover:text-[#123891] cursor-pointer transition text-xs"
                                       >
                                         {formatTopicTitle(topic.title)}
                                       </div>
@@ -1696,36 +1823,20 @@ const TbmThesisManagement = () => {
                                         Ngày gửi: {formatDate(topic.createdAt)}
                                       </div>
 
-                                      {/* Pending Edit Request Box */}
+                                      {/* Pending Edit Request Tag & Action */}
                                       {topic.editRequest?.status === 'PENDING' && (
-                                        <div className="mt-2 p-2.5 bg-amber-50 border border-amber-300 rounded-2xl text-xs space-y-1.5 shadow-2xs">
-                                          <div className="font-bold text-amber-900 flex items-center gap-1 text-[11px]">
-                                            <Clock className="w-3.5 h-3.5 text-amber-600" />
-                                            <span>Yêu cầu chỉnh sửa tên đề tài:</span>
-                                          </div>
-                                          <div className="font-semibold text-slate-900 bg-white p-2 rounded-xl border border-amber-200 text-xs">
-                                            "{formatTopicTitle(topic.editRequest?.newTitle)}"
-                                          </div>
-                                          <div className="flex items-center gap-1.5 pt-0.5">
-                                            <button
-                                              type="button"
-                                              onClick={() => handleApproveEditTopic(topic)}
-                                              disabled={actionLoading}
-                                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                            >
-                                              <Check className="w-3 h-3" />
-                                              <span>Duyệt sửa</span>
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenRejectEditTopic(topic)}
-                                              disabled={actionLoading}
-                                              className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
-                                            >
-                                              <X className="w-3 h-3" />
-                                              <span>Từ chối</span>
-                                            </button>
-                                          </div>
+                                        <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                            <Clock className="w-3 h-3 text-amber-500 shrink-0" />
+                                            Có yêu cầu chỉnh sửa
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenEditRequestModal(topic)}
+                                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#123891] hover:text-[#0d2a75] hover:underline cursor-pointer transition"
+                                          >
+                                            Xem yêu cầu
+                                          </button>
                                         </div>
                                       )}
 
@@ -1740,15 +1851,28 @@ const TbmThesisManagement = () => {
                                             Lý do: {topic.deleteRequest?.reason || 'GV yêu cầu xóa đề tài'}
                                           </div>
                                           <div className="flex items-center gap-1.5 pt-0.5">
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenApproveDeleteTopic(topic)}
-                                              disabled={actionLoading}
-                                              className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                            >
-                                              <Trash2 className="w-3 h-3" />
-                                              <span>Duyệt xóa</span>
-                                            </button>
+                                            {checkHasRegisteredStudents(topic) ? (
+                                              <button
+                                                type="button"
+                                                disabled={true}
+                                                title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                                className="px-2.5 py-1 bg-slate-200 text-slate-400 border border-slate-300 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-not-allowed opacity-60"
+                                              >
+                                                <Lock className="w-3 h-3 text-slate-400" />
+                                                <Trash2 className="w-3 h-3 text-slate-400" />
+                                                <span>Không thể xóa (Đã có SV)</span>
+                                              </button>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenApproveDeleteTopic(topic)}
+                                                disabled={actionLoading}
+                                                className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
+                                              >
+                                                <Trash2 className="w-3 h-3" />
+                                                <span>Duyệt xóa</span>
+                                              </button>
+                                            )}
                                             <button
                                               type="button"
                                               onClick={() => handleOpenRejectDeleteTopic(topic)}
@@ -1763,7 +1887,7 @@ const TbmThesisManagement = () => {
                                       )}
                                     </td>
 
-                                    <td className="py-3.5 px-4 min-w-[140px]">
+                                    <td className="align-top py-3.5 px-4 min-w-[140px]">
                                       {Array.isArray(topic.fields) && topic.fields.length > 0 ? (
                                         <div className="flex flex-wrap gap-1 max-w-[200px]">
                                           {topic.fields.map((f, fIdx) => (
@@ -1780,7 +1904,7 @@ const TbmThesisManagement = () => {
                                       )}
                                     </td>
 
-                                    <td className="py-3.5 px-4">
+                                    <td className="align-top py-3.5 px-4">
                                       <p className="text-slate-600 line-clamp-2 text-xs">
                                         {topic.description || <span className="text-slate-400 italic">Không có mô tả</span>}
                                       </p>
@@ -1792,7 +1916,7 @@ const TbmThesisManagement = () => {
                                     </td>
 
                                     {/* Nhóm sinh viên đã nhận đề tài */}
-                                    <td className="py-3.5 px-4">
+                                    <td className="align-top py-3.5 px-4">
                                       {topic.registeredGroups?.length > 0 ? (
                                         <div className="space-y-1.5">
                                           {topic.registeredGroups.map((g) => (
@@ -1824,11 +1948,11 @@ const TbmThesisManagement = () => {
                                       )}
                                     </td>
 
-                                    <td className="py-3.5 px-4 whitespace-nowrap">
+                                    <td className="align-top py-3.5 px-4 whitespace-nowrap">
                                       {renderTopicBadge(topic.status)}
                                     </td>
 
-                                    <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                                    <td className="align-top py-3.5 px-4 whitespace-nowrap text-right">
                                       <div className="flex items-center justify-end gap-1.5">
                                         {isPending && (
                                           <>
@@ -1858,6 +1982,37 @@ const TbmThesisManagement = () => {
                                               <X className="w-4 h-4" />
                                             </button>
                                           </>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenEditTopic(topic)}
+                                          className="p-1.5 text-[#123891] hover:text-[#0d2a75] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                          title="Đổi tên / Chỉnh sửa đề tài"
+                                          aria-label="Đổi tên đề tài"
+                                        >
+                                          <Edit3 className="w-4 h-4" />
+                                        </button>
+
+                                        {checkHasRegisteredStudents(topic) ? (
+                                          <span
+                                            className="inline-flex items-center gap-1 p-1.5 text-slate-400 bg-slate-100 rounded-lg border border-slate-200 cursor-not-allowed opacity-60"
+                                            title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                          >
+                                            <Lock className="w-3.5 h-3.5 text-slate-400" />
+                                            <Trash2 className="w-4 h-4 text-slate-400" />
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenDeleteTopic(topic)}
+                                            disabled={actionLoading}
+                                            className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-50"
+                                            title="Xóa đề tài"
+                                            aria-label="Xóa đề tài"
+                                          >
+                                            <Trash2 className="w-4 h-4" />
+                                          </button>
                                         )}
 
                                         <button
@@ -1903,17 +2058,17 @@ const TbmThesisManagement = () => {
                 <>
                   {/* Desktop Table */}
                   <div className="hidden md:block overflow-x-auto">
-                    <table className="w-full min-w-[950px] text-left border-collapse text-xs">
+                    <table className="w-full min-w-[1120px] text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
-                        <th className="py-3.5 px-4 text-center w-12">STT</th>
-                        <th className="py-3.5 px-4 min-w-[220px]">Tên đề tài KLTN</th>
-                        <th className="py-3.5 px-4 min-w-[140px]">Lĩnh vực</th>
-                        <th className="py-3.5 px-4">Giảng viên hướng dẫn</th>
-                        <th className="py-3.5 px-4">Mô tả / Yêu cầu</th>
-                        <th className="py-3.5 px-4">Nhóm SV đăng ký (FIFO)</th>
-                        <th className="py-3.5 px-4">Trạng thái</th>
-                        <th className="py-3.5 px-4 text-right"></th>
+                        <th className="py-3.5 px-3.5 text-center w-12 shrink-0">STT</th>
+                        <th className="py-3.5 px-4 min-w-[260px] max-w-sm">Tên đề tài KLTN</th>
+                        <th className="py-3.5 px-3 min-w-[130px] max-w-[170px]">Lĩnh vực</th>
+                        <th className="py-3.5 px-3 min-w-[150px] max-w-[180px]">Giảng viên hướng dẫn</th>
+                        <th className="py-3.5 px-4 min-w-[220px] max-w-xs">Mô tả / Yêu cầu</th>
+                        <th className="py-3.5 px-3 min-w-[180px] max-w-[230px]">Nhóm SV đăng ký</th>
+                        <th className="py-3.5 px-3 min-w-[110px] whitespace-nowrap">Trạng thái</th>
+                        <th className="py-3.5 px-3 w-16 text-right whitespace-nowrap"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1923,15 +2078,15 @@ const TbmThesisManagement = () => {
                         const maxCount = topic.maxGroups || 1;
 
                         return (
-                          <tr key={topic._id} className="hover:bg-slate-50/80 transition">
-                            <td className="py-3.5 px-4 text-center font-medium text-slate-500">
+                          <tr key={topic._id} className="odd:bg-white even:bg-slate-50/40 hover:bg-blue-50/30 transition-colors">
+                            <td className="align-top py-3.5 px-3.5 text-center font-medium text-slate-400 font-mono">
                               {idx + 1}
                             </td>
 
-                            <td className="py-3.5 px-4 min-w-[240px] max-w-sm">
+                            <td className="align-top py-3.5 px-4 min-w-[260px] max-w-sm">
                               <div
                                 onClick={() => handleOpenTopicDetail(topic)}
-                                className="font-bold text-slate-900 leading-snug hover:text-[#123891] cursor-pointer transition"
+                                className="font-bold text-slate-900 leading-snug hover:text-[#123891] cursor-pointer transition text-xs"
                               >
                                 {formatTopicTitle(topic.title)}
                               </div>
@@ -1939,36 +2094,20 @@ const TbmThesisManagement = () => {
                                 Ngày gửi: {formatDate(topic.createdAt)}
                               </div>
 
-                              {/* Pending Edit Request Box */}
+                              {/* Pending Edit Request Tag & Action */}
                               {topic.editRequest?.status === 'PENDING' && (
-                                <div className="mt-2 p-2.5 bg-amber-50 border border-amber-300 rounded-2xl text-xs space-y-1.5 shadow-2xs">
-                                  <div className="font-bold text-amber-900 flex items-center gap-1 text-[11px]">
-                                    <Clock className="w-3.5 h-3.5 text-amber-600" />
-                                    <span>Yêu cầu chỉnh sửa tên đề tài:</span>
-                                  </div>
-                                  <div className="font-semibold text-slate-900 bg-white p-2 rounded-xl border border-amber-200 text-xs">
-                                    "{formatTopicTitle(topic.editRequest?.newTitle)}"
-                                  </div>
-                                  <div className="flex items-center gap-1.5 pt-0.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleApproveEditTopic(topic)}
-                                      disabled={actionLoading}
-                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                    >
-                                      <Check className="w-3 h-3" />
-                                      <span>Duyệt sửa</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenRejectEditTopic(topic)}
-                                      disabled={actionLoading}
-                                      className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
-                                    >
-                                      <X className="w-3 h-3" />
-                                      <span>Từ chối</span>
-                                    </button>
-                                  </div>
+                                <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                    <Clock className="w-3 h-3 text-amber-500 shrink-0" />
+                                    Có yêu cầu chỉnh sửa
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditRequestModal(topic)}
+                                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#123891] hover:text-[#0d2a75] hover:underline cursor-pointer transition"
+                                  >
+                                    Xem yêu cầu
+                                  </button>
                                 </div>
                               )}
 
@@ -1983,15 +2122,28 @@ const TbmThesisManagement = () => {
                                     Lý do: {topic.deleteRequest?.reason || 'GV yêu cầu xóa đề tài'}
                                   </div>
                                   <div className="flex items-center gap-1.5 pt-0.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenApproveDeleteTopic(topic)}
-                                      disabled={actionLoading}
-                                      className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                      <span>Duyệt xóa</span>
-                                    </button>
+                                    {checkHasRegisteredStudents(topic) ? (
+                                      <button
+                                        type="button"
+                                        disabled={true}
+                                        title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                        className="px-2.5 py-1 bg-slate-200 text-slate-400 border border-slate-300 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-not-allowed opacity-60"
+                                      >
+                                        <Lock className="w-3 h-3 text-slate-400" />
+                                        <Trash2 className="w-3 h-3 text-slate-400" />
+                                        <span>Không thể xóa (Đã có SV)</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenApproveDeleteTopic(topic)}
+                                        disabled={actionLoading}
+                                        className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Duyệt xóa</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleOpenRejectDeleteTopic(topic)}
@@ -2005,7 +2157,7 @@ const TbmThesisManagement = () => {
                                 </div>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 min-w-[140px]">
+                            <td className="align-top py-3.5 px-3 min-w-[130px] max-w-[170px]">
                               {Array.isArray(topic.fields) && topic.fields.length > 0 ? (
                                 <div className="flex flex-wrap gap-1 max-w-[200px]">
                                   {topic.fields.map((f, fIdx) => (
@@ -2022,14 +2174,13 @@ const TbmThesisManagement = () => {
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 whitespace-nowrap">
+                            <td className="align-top py-3.5 px-3 min-w-[150px] max-w-[180px]">
                               <div className="font-semibold text-slate-900">
                                 {formatLecturerDisplay(topic.supervisorId?.academicTitle, topic.supervisorId?.userId?.fullName)}
                               </div>
-                              
                             </td>
 
-                            <td className="py-3.5 px-4 min-w-[200px] max-w-xs">
+                            <td className="align-top py-3.5 px-4 min-w-[220px] max-w-xs">
                               <p className="text-slate-600 line-clamp-2 text-xs">
                                 {topic.description || <span className="text-slate-400 italic">Không có mô tả</span>}
                               </p>
@@ -2040,7 +2191,7 @@ const TbmThesisManagement = () => {
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 min-w-[200px]">
+                            <td className="align-top py-3.5 px-3 min-w-[180px] max-w-[230px]">
                               {topic.registeredGroups?.length > 0 ? (
                                 <div className="space-y-1">
                                   {topic.registeredGroups.map((g) => (
@@ -2059,11 +2210,11 @@ const TbmThesisManagement = () => {
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 whitespace-nowrap">
+                            <td className="align-top py-3.5 px-3 min-w-[110px] whitespace-nowrap">
                               {renderTopicBadge(topic.status)}
                             </td>
 
-                            <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                            <td className="align-top py-3.5 px-3 w-16 whitespace-nowrap text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 {isPending && (
                                   <>
@@ -2093,6 +2244,37 @@ const TbmThesisManagement = () => {
                                       <X className="w-4 h-4" />
                                     </button>
                                   </>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditTopic(topic)}
+                                  className="p-1.5 text-[#123891] hover:text-[#0d2a75] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                  title="Đổi tên / Chỉnh sửa đề tài"
+                                  aria-label="Đổi tên đề tài"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+
+                                {checkHasRegisteredStudents(topic) ? (
+                                  <span
+                                    className="inline-flex items-center gap-1 p-1.5 text-slate-400 bg-slate-100 rounded-lg border border-slate-200 cursor-not-allowed opacity-60"
+                                    title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                  >
+                                    <Lock className="w-3.5 h-3.5 text-slate-400" />
+                                    <Trash2 className="w-4 h-4 text-slate-400" />
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenDeleteTopic(topic)}
+                                    disabled={actionLoading}
+                                    className="p-1.5 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-50"
+                                    title="Xóa đề tài"
+                                    aria-label="Xóa đề tài"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
                                 )}
 
                                 <button
@@ -2180,36 +2362,20 @@ const TbmThesisManagement = () => {
                             </div>
                           )}
 
-                          {/* Pending Edit Request Box */}
+                          {/* Pending Edit Request Tag & Action */}
                           {topic.editRequest?.status === 'PENDING' && (
-                            <div className="ml-8.5 p-2.5 bg-amber-50 border border-amber-300 rounded-2xl text-xs space-y-1.5 shadow-2xs">
-                              <div className="font-bold text-amber-900 flex items-center gap-1 text-[11px]">
-                                <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span>Yêu cầu chỉnh sửa tên đề tài:</span>
-                              </div>
-                              <div className="font-semibold text-slate-900 bg-white p-2 rounded-xl border border-amber-200 text-xs">
-                                "{topic.editRequest?.newTitle}"
-                              </div>
-                              <div className="flex items-center gap-1.5 pt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleApproveEditTopic(topic)}
-                                  disabled={actionLoading}
-                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                >
-                                  <Check className="w-3 h-3" />
-                                  <span>Duyệt sửa</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenRejectEditTopic(topic)}
-                                  disabled={actionLoading}
-                                  className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
-                                >
-                                  <X className="w-3 h-3" />
-                                  <span>Từ chối</span>
-                                </button>
-                              </div>
+                            <div className="ml-8.5 flex items-center gap-2 flex-wrap">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                <Clock className="w-3 h-3 text-amber-500 shrink-0" />
+                                Có yêu cầu chỉnh sửa
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditRequestModal(topic)}
+                                className="text-[11px] font-bold text-[#123891] hover:underline cursor-pointer"
+                              >
+                                Xem yêu cầu
+                              </button>
                             </div>
                           )}
 
@@ -2224,15 +2390,28 @@ const TbmThesisManagement = () => {
                                 Lý do: {topic.deleteRequest?.reason || 'GV yêu cầu xóa đề tài'}
                               </div>
                               <div className="flex items-center gap-1.5 pt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenApproveDeleteTopic(topic)}
-                                  disabled={actionLoading}
-                                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>Duyệt xóa</span>
-                                </button>
+                                {checkHasRegisteredStudents(topic) ? (
+                                  <button
+                                    type="button"
+                                    disabled={true}
+                                    title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                    className="px-2.5 py-1 bg-slate-200 text-slate-400 border border-slate-300 rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-not-allowed opacity-60"
+                                  >
+                                    <Lock className="w-3 h-3 text-slate-400" />
+                                    <Trash2 className="w-3 h-3 text-slate-400" />
+                                    <span>Không thể xóa (Đã có SV)</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenApproveDeleteTopic(topic)}
+                                    disabled={actionLoading}
+                                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 transition shadow-xs cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Duyệt xóa</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleOpenRejectDeleteTopic(topic)}
@@ -2249,7 +2428,7 @@ const TbmThesisManagement = () => {
                           {/* Registered Groups (if any) */}
                           {topic.registeredGroups?.length > 0 && (
                             <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs ml-8.5 space-y-1">
-                              <div className="text-[10px] text-slate-400 uppercase font-bold">Nhóm SV đăng ký (FIFO):</div>
+                              <div className="text-[10px] text-slate-400 uppercase font-bold">Nhóm SV đăng ký:</div>
                               {topic.registeredGroups.map((g) => (
                                 <div key={g._id} className="text-[11px] text-slate-700">
                                   <span className="font-bold text-[#102d7d]">N{g.groupOrder}:</span>{' '}
@@ -2293,6 +2472,40 @@ const TbmThesisManagement = () => {
                                   <X className="w-4 h-4" />
                                 </button>
                               </>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditTopic(topic)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-[#123891] hover:text-[#0d2a75] bg-blue-50 hover:bg-blue-100 rounded-xl text-xs font-semibold transition cursor-pointer"
+                              title="Đổi tên / Chỉnh sửa đề tài"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Sửa tên</span>
+                            </button>
+
+                            {checkHasRegisteredStudents(topic) ? (
+                              <button
+                                type="button"
+                                disabled={true}
+                                title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-slate-400 bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold cursor-not-allowed opacity-60"
+                              >
+                                <Lock className="w-3.5 h-3.5 text-slate-400" />
+                                <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                                <span>Xóa</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteTopic(topic)}
+                                disabled={actionLoading}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                title="Xóa đề tài"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Xóa</span>
+                              </button>
                             )}
 
                             <button
@@ -2843,7 +3056,7 @@ const TbmThesisManagement = () => {
             {/* List of FIFO registered groups */}
             <div>
               <h4 className="text-xs font-bold text-slate-900 mb-2 flex items-center justify-between">
-                <span>Danh sách sinh viên đã đăng ký (FIFO theo thứ tự)</span>
+                <span>Danh sách sinh viên đã đăng ký</span>
                 <span className="text-[11px] font-normal text-slate-500">
                   {selectedTopic.registeredGroups?.length || 0} nhóm đã đăng ký
                 </span>
@@ -2903,7 +3116,48 @@ const TbmThesisManagement = () => {
               )}
             </div>
 
-            <div className="flex justify-end pt-2">
+            <div className="flex items-center justify-between pt-3 border-t border-slate-100 flex-wrap gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = selectedTopic;
+                    setTopicDetailModalOpen(false);
+                    handleOpenEditTopic(t);
+                  }}
+                  className="px-3.5 py-2 bg-[#123891] hover:bg-[#0d2a75] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Đổi tên đề tài</span>
+                </button>
+
+                {checkHasRegisteredStudents(selectedTopic) ? (
+                  <button
+                    type="button"
+                    disabled={true}
+                    title="Không thể xóa đề tài vì đã có sinh viên đăng ký."
+                    className="px-3.5 py-2 bg-slate-100 text-slate-400 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-not-allowed opacity-60"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-slate-400" />
+                    <Trash2 className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Không thể xóa (Đã có SV đăng ký)</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = selectedTopic;
+                      setTopicDetailModalOpen(false);
+                      handleOpenDeleteTopic(t);
+                    }}
+                    className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xóa đề tài</span>
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => setTopicDetailModalOpen(false)}
@@ -2915,6 +3169,19 @@ const TbmThesisManagement = () => {
           </div>
         </div>
       )}
+
+      {/* Modal: Xem và xử lý yêu cầu chỉnh sửa đề tài */}
+      <TopicEditRequestModal
+        isOpen={editRequestModalOpen}
+        onClose={() => {
+          setEditRequestModalOpen(false);
+          setSelectedEditTopic(null);
+        }}
+        topic={selectedEditTopic}
+        onApprove={handleApproveEditTopic}
+        onReject={handleRejectEditTopic}
+        actionLoading={actionLoading}
+      />
 
       {/* Modal: Từ chối yêu cầu chỉnh sửa đề tài */}
       {rejectEditModalOpen && targetTopicForRejectEdit && (
@@ -3039,6 +3306,100 @@ const TbmThesisManagement = () => {
                   className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
                   <span>Xác nhận từ chối</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Direct Delete Topic Dialog for TBM */}
+      <ConfirmDialog
+        isOpen={confirmDeleteTopicOpen}
+        onClose={() => {
+          setConfirmDeleteTopicOpen(false);
+          setTargetTopicForDirectDelete(null);
+        }}
+        onConfirm={handleConfirmDirectDeleteTopic}
+        title="Xác nhận Xóa Đề tài KLTN"
+        message={`Bạn có chắc chắn muốn xóa đề tài "${targetTopicForDirectDelete?.title}" không? Thao tác này không thể hoàn tác.`}
+        confirmText="Xác nhận xóa"
+        cancelText="Hủy"
+        isDanger={true}
+        loading={actionLoading}
+      />
+
+      {/* Modal: TBM Chỉnh sửa tên đề tài */}
+      {editTopicModalOpen && targetTopicForEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#123891] flex items-center justify-center shrink-0">
+                  <Edit3 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Chỉnh Sửa Tên Đề Tài KLTN</h3>
+                  <p className="text-xs text-slate-500">Cập nhật tên đề tài. Thứ tự và danh sách SV đăng ký được giữ nguyên.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditTopicModalOpen(false);
+                  setTargetTopicForEdit(null);
+                }}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditTopic} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  Tên đề tài <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={editTopicTitle}
+                  onChange={(e) => setEditTopicTitle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-[#123891]"
+                  placeholder="Nhập tên đề tài mới..."
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  Mô tả đề tài
+                </label>
+                <textarea
+                  rows={3}
+                  value={editTopicDescription}
+                  onChange={(e) => setEditTopicDescription(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-[#123891] resize-none"
+                  placeholder="Nhập mô tả đề tài..."
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditTopicModalOpen(false);
+                    setTargetTopicForEdit(null);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={editTopicSubmitting || !editTopicTitle.trim()}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#123891] hover:bg-[#0d2a75] shadow-sm transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  <span>Lưu thay đổi</span>
                 </button>
               </div>
             </form>

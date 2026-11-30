@@ -27,40 +27,6 @@ import {
   Edit3,
 } from 'lucide-react';
 
-// Helper to calculate weeks
-const calculateWeeks = (startDate, endDate) => {
-  if (!startDate || !endDate) return [];
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  if (isNaN(start.getTime()) || isNaN(end.getTime()) || start >= end) return [];
-
-  const weeks = [];
-  let currentStart = new Date(start);
-  let weekNum = 1;
-
-  while (currentStart < end) {
-    const currentEnd = new Date(currentStart);
-    currentEnd.setDate(currentEnd.getDate() + 6);
-    currentEnd.setHours(23, 59, 59, 999);
-    const actualEnd = currentEnd > end ? new Date(end) : currentEnd;
-
-    weeks.push({
-      weekNumber: weekNum,
-      startDate: new Date(currentStart).toISOString(),
-      endDate: actualEnd.toISOString(),
-      label: `Tuần ${weekNum}`,
-    });
-
-    const nextStart = new Date(currentStart);
-    nextStart.setDate(nextStart.getDate() + 7);
-    nextStart.setHours(0, 0, 0, 0);
-    currentStart = nextStart;
-    weekNum++;
-  }
-
-  return weeks;
-};
-
 const LecturerThesisProgressPage = () => {
   const { user } = useAuth();
   const [lecturerInfo, setLecturerInfo] = useState(null);

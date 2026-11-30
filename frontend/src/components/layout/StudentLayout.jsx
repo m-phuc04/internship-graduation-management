@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
+import { Outlet, NavLink, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import authApi from '../../api/authApi';
 import StudentSidebar from './StudentSidebar';
 import NotificationDropdown from '../common/NotificationDropdown';
 import EmailNotificationModal from '../common/EmailNotificationModal';
@@ -15,16 +16,42 @@ import {
   Mail,
   AlertTriangle,
   KeyRound,
+  Clock,
 } from 'lucide-react';
 
 const StudentLayout = () => {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const { user, logout, updateUser } = useAuth();
   const location = useLocation();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [dismissLoading, setDismissLoading] = useState(false);
+
+  const handleDismissPasswordReminder = async () => {
+    setDismissLoading(true);
+    try {
+      await authApi.dismissPasswordReminder();
+    } catch {
+      // Bỏ qua lỗi mạng
+    } finally {
+      if (updateUser) {
+        updateUser({ mustChangePassword: false });
+      }
+      setDismissLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      setRefreshKey((prev) => prev + 1);
+    };
+    window.addEventListener('app:refresh-page-data', handleRefresh);
+    return () => {
+      window.removeEventListener('app:refresh-page-data', handleRefresh);
+    };
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -243,28 +270,56 @@ const StudentLayout = () => {
           </div>
         </header>
 
-        {/* Thanh cảnh báo đổi mật khẩu bắt buộc */}
-        {user?.mustChangePassword && (
-          <div className="bg-amber-500 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
+        {/* Thanh cảnh báo thông báo theo thứ tự ưu tiên (Ưu tiên 1: Bắt buộc hoàn thiện hồ sơ, Ưu tiên 2: Khuyến nghị đổi mật khẩu) */}
+        {user?.isProfileCompleted === false ? (
+          <div className="bg-amber-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-white animate-pulse" />
               <span>
-                <strong>Bắt buộc đổi mật khẩu:</strong> Tài khoản của bạn vừa được cấp mới hoặc đặt lại mật khẩu. Vui lòng đổi mật khẩu ngay để kích hoạt đầy đủ bảo mật tài khoản.
+                <strong>Yêu cầu hoàn thiện hồ sơ cá nhân:</strong> Bạn cần hoàn thiện đầy đủ thông tin cá nhân và thông tin học tập trong Hồ sơ cá nhân trước khi sử dụng các chức năng nghiệp vụ của hệ thống.
               </span>
             </div>
             <Link
               to="/student/profile"
               className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-amber-900 rounded-lg text-xs font-bold hover:bg-amber-50 transition shrink-0 shadow-2xs"
             >
-              <KeyRound className="w-3.5 h-3.5 text-amber-600" />
-              <span>Đổi mật khẩu ngay</span>
+              <User className="w-3.5 h-3.5 text-amber-600" />
+              <span>Cập nhật hồ sơ ngay</span>
             </Link>
           </div>
-        )}
+        ) : user?.mustChangePassword ? (
+          <div className="bg-blue-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 shrink-0 text-white" />
+              <span>
+                <strong>Khuyến nghị đổi mật khẩu:</strong> Tài khoản của bạn đang sử dụng mật khẩu được cấp mới hoặc mật khẩu mặc định. Bạn nên đổi mật khẩu để tăng cường bảo mật tài khoản.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to="/student/profile"
+                state={{ openChangePassword: true }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-blue-900 rounded-lg text-xs font-bold hover:bg-blue-50 transition shrink-0 shadow-2xs"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                <span>Đổi mật khẩu ngay</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleDismissPasswordReminder}
+                disabled={dismissLoading}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-700/80 hover:bg-blue-800 text-white rounded-lg text-xs font-medium transition shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Clock className="w-3 h-3 text-blue-200" />
+                <span>Để sau</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Khu vực hiển thị nội dung tuyến đường chính */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 w-full max-w-full min-w-0">
-          <Outlet />
+          <Outlet key={`${location.pathname}${location.search}_${refreshKey}`} />
         </main>
         <Footer />
       </div>

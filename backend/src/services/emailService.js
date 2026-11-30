@@ -240,31 +240,6 @@ Email tự động từ Hệ thống Quản lý Thực tập & Khóa luận Tố
 };
 
 /**
- * Gửi email thông báo hàng loạt đến danh sách người dùng
- * @param {Array<{email: string, fullName: string}>} recipients
- * @param {Object} emailData
- */
-export const sendBatchNotificationEmail = async (recipients, emailData) => {
-  if (!Array.isArray(recipients) || recipients.length === 0) return;
-
-  const validRecipients = recipients.filter((r) => r && r.email && r.email.trim());
-  if (validRecipients.length === 0) return;
-
-  // Gửi bất đồng bộ không chặn luồng chính
-  Promise.allSettled(
-    validRecipients.map((r) =>
-      sendNotificationEmail({
-        ...emailData,
-        to: r.email,
-        recipientName: r.fullName || "Người dùng",
-      }),
-    ),
-  ).catch((err) => {
-    console.error("[EmailService] Batch send error:", err.message);
-  });
-};
-
-/**
  * Gửi email đặt lại mật khẩu mới cho Sinh viên hoặc Giảng viên
  */
 export const sendPasswordResetEmail = async ({
@@ -526,9 +501,157 @@ Thời gian: ${sentTimeStr}
   }
 };
 
+/**
+ * Gửi email thông tin tài khoản đăng ký mới cho Sinh viên
+ */
+export const sendStudentRegistrationEmail = async ({
+  to,
+  studentCode,
+  password,
+}) => {
+  if (!to || !password || !studentCode) {
+    return { success: false, reason: "Missing parameters" };
+  }
+
+  // Bảo vệ đa tầng: Kiểm tra công tắc tổng hệ thống
+  const settings = await emailSettingService.getEmailSettings().catch(() => null);
+  if (settings && !settings.isMasterEnabled) {
+    return {
+      success: false,
+      disabled: true,
+      error: "Hệ thống đang tạm tắt toàn bộ email theo cấu hình của Quản trị viên.",
+    };
+  }
+
+  const targetEmail = to.trim();
+  const frontendBaseUrl = process.env.APP_FRONTEND_URL || "http://localhost:5173";
+  const sentTimeStr = formatVietnameseDateTime(new Date());
+  const fromAddress =
+    process.env.SMTP_FROM ||
+    `"Hệ Thống KLTN & TTDN - IUH" <${process.env.SMTP_USER || "no-reply@iuh.edu.vn"}>`;
+
+  const htmlContent = `
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Thông tin tài khoản hệ thống quản lý TTDN/KLTN IUH</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }
+    .container { max-width: 600px; margin: 24px auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
+    .header { background: linear-gradient(135deg, #0d2a75 0%, #123891 100%); color: #ffffff; padding: 24px 32px; text-align: center; }
+    .header h1 { margin: 0; font-size: 16px; font-weight: 800; text-transform: uppercase; color: #ffffff; }
+    .header p { margin: 6px 0 0 0; font-size: 12px; color: #cbd5e1; }
+    .content { padding: 32px; }
+    .greeting { font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 16px; }
+    .credential-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 20px; margin: 20px 0; }
+    .password-badge { font-family: monospace; font-size: 18px; font-weight: 700; color: #1d4ed8; letter-spacing: 1px; background: #ffffff; padding: 4px 12px; border-radius: 6px; border: 1px dashed #93c5fd; display: inline-block; }
+    .notice-box { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 14px 18px; border-radius: 8px; margin: 20px 0; font-size: 13px; color: #92400e; }
+    .btn-container { text-align: center; margin: 28px 0; }
+    .btn { display: inline-block; background: #123891; color: #ffffff !important; font-weight: 700; font-size: 14px; text-decoration: none; padding: 12px 28px; border-radius: 10px; }
+    .guide-list { margin: 12px 0; padding-left: 20px; font-size: 13px; color: #334155; }
+    .guide-list li { margin-bottom: 8px; }
+    .footer { background: #f1f5f9; padding: 20px 32px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>KHOA CÔNG NGHỆ THÔNG TIN - ĐH CÔNG NGHIỆP TP.HCM</h1>
+      <p>CỔNG QUẢN LÝ THỰC TẬP DOANH NGHIỆP & KHÓA LUẬN TỐT NGHIỆP</p>
+    </div>
+    <div class="content">
+      <div class="greeting">Xin chào Tân Sinh viên (MSSV: ${studentCode}),</div>
+      <p style="font-size: 14px; color: #334155;">
+        Chúc mừng bạn đã đăng ký tài khoản thành công trên Hệ thống Quản lý Thực tập Doanh nghiệp và Khóa luận Tốt nghiệp (TTDN/KLTN) IUH.
+      </p>
+
+      <div class="credential-box">
+        <p style="margin: 4px 0; font-size: 14px;"><strong>Tên đăng nhập (Username):</strong> <span style="font-family: monospace; font-weight: bold; color: #0d2a75;">${studentCode}</span></p>
+        <p style="margin: 4px 0; font-size: 14px;"><strong>Email sinh viên:</strong> ${targetEmail}</p>
+        <div style="margin-top: 12px;">
+          <strong style="font-size: 14px; display: block; margin-bottom: 6px;">Mật khẩu ban đầu:</strong>
+          <span class="password-badge">${password}</span>
+        </div>
+      </div>
+
+      <div class="notice-box">
+        <strong style="display: block; margin-bottom: 6px;">📌 Hướng dẫn đăng nhập lần đầu & Quy định bắt buộc:</strong>
+        <ol class="guide-list" style="margin: 6px 0 0 0; padding-left: 20px;">
+          <li><strong>Đăng nhập hệ thống:</strong> Sử dụng Tên đăng nhập là MSSV và mật khẩu ban đầu được cấp ở trên.</li>
+          <li><strong>Bắt buộc hoàn thiện Profile:</strong> Ngay sau khi đăng nhập lần đầu, bạn bắt buộc phải cập nhật đầy đủ thông tin cá nhân và học vụ (Họ và tên, Email liên hệ, Số điện thoại, Lớp danh nghĩa, GPA, Tín chỉ tích lũy) trong trang Hồ sơ cá nhân trước khi có thể sử dụng các chức năng nghiệp vụ khác của hệ thống.</li>
+          <li><strong>Đổi mật khẩu:</strong> Chúng tôi khuyến nghị bạn nên đổi mật khẩu mới ngay sau khi đăng nhập để đảm bảo an toàn tài khoản.</li>
+        </ol>
+      </div>
+
+      <div class="btn-container">
+        <a href="${frontendBaseUrl}" target="_blank" class="btn">
+          Đăng nhập hệ thống ngay &rarr;
+        </a>
+      </div>
+
+      <p style="font-size: 12px; color: #94a3b8; text-align: center; margin: 0;">
+        Thời gian gửi: ${sentTimeStr}
+      </p>
+    </div>
+    <div class="footer">
+      <p><strong>Khoa Công nghệ Thông tin – Trường Đại học Công nghiệp TP. Hồ Chí Minh</strong></p>
+      <p>Số 12 Nguyễn Văn Bảo, Phường 4, Quận Gò Vấp, TP. Hồ Chí Minh</p>
+      <p style="margin-top: 8px; color: #94a3b8;">Đây là email tự động từ hệ thống. Vui lòng không trả lời trực tiếp email này.</p>
+    </div>
+  </div>
+</body>
+</html>
+  `;
+
+  const textContent = `
+[KHOA CNTT - ĐH CÔNG NGHIỆP TP.HCM] THÔNG TIN TÀI KHOẢN HỆ THỐNG QUẢN LÝ TTDN/KLTN IUH
+
+Xin chào Tân Sinh viên (MSSV: ${studentCode}),
+
+Chúc mừng bạn đã đăng ký tài khoản thành công trên Hệ thống Quản lý Thực tập Doanh nghiệp và Khóa luận Tốt nghiệp IUH.
+
+Thông tin tài khoản:
+- Username (MSSV): ${studentCode}
+- Email sinh viên: ${targetEmail}
+- Mật khẩu ban đầu: ${password}
+
+HƯỚNG DẪN ĐĂNG NHẬP VÀ QUY ĐỊNH BẮT BUỘC:
+1. Đăng nhập hệ thống bằng Tên đăng nhập là MSSV và mật khẩu ban đầu ở trên.
+2. Bắt buộc hoàn thiện thông tin Profile cá nhân (Họ tên, email, SĐT, lớp, GPA, tín chỉ) trước khi sử dụng các chức năng khác.
+3. Khuyến nghị đổi mật khẩu sau khi đăng nhập lần đầu.
+
+Đăng nhập tại: ${frontendBaseUrl}
+Thời gian: ${sentTimeStr}
+  `;
+
+  const mailOptions = {
+    from: fromAddress,
+    to: targetEmail,
+    subject: "Thông tin tài khoản hệ thống quản lý TTDN/KLTN IUH",
+    text: textContent,
+    html: htmlContent,
+  };
+
+  try {
+    const activeTransporter = getTransporter();
+    if (activeTransporter) {
+      const info = await activeTransporter.sendMail(mailOptions);
+      console.log(`[EmailService] Student registration email sent to ${targetEmail} (MessageId: ${info?.messageId})`);
+      return { success: true, messageId: info?.messageId };
+    } else {
+      console.log(`[EmailService Simulated] Student registration email dispatched to ${targetEmail} (MSSV: ${studentCode})`);
+      return { success: true, simulated: true };
+    }
+  } catch (err) {
+    console.error(`[EmailService] Failed to send student registration email to ${targetEmail}:`, err.message);
+    return { success: false, error: err.message };
+  }
+};
+
 export default {
   sendNotificationEmail,
-  sendBatchNotificationEmail,
   sendPasswordResetEmail,
   sendAccountCreationEmail,
+  sendStudentRegistrationEmail,
 };

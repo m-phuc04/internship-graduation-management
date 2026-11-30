@@ -10,7 +10,7 @@ const logSchema = new mongoose.Schema(
 
     role: {
       type: String,
-      enum: ["ADMIN", "TBM", "LECTURER", "STUDENT", "SYSTEM", null],
+      enum: ["ADMIN", "TBM", "LECTURER", "GVHD", "STUDENT", "SYSTEM", null],
       default: null,
     },
 
@@ -61,6 +61,7 @@ const logSchema = new mongoose.Schema(
         "Internship",
         "InternshipReport",
         "Thesis",
+        "ThesisTopic",
         "ThesisProgress",
         "AIAnalysis",
         "Evaluation",

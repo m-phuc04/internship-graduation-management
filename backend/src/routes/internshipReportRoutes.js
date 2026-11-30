@@ -94,4 +94,20 @@ router.patch(
   internshipReportController.reviewReport,
 );
 
+// Giảng viên hướng dẫn (GVHD): Mở khóa tuần nhật ký thực tập đã khóa
+router.post(
+  "/internship/:internshipId/unlock-week/:weekNumber",
+  authMiddleware,
+  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  internshipReportController.unlockDiaryWeek,
+);
+
+// Giảng viên hướng dẫn (GVHD): Khóa lại tuần nhật ký thực tập
+router.post(
+  "/internship/:internshipId/relock-week/:weekNumber",
+  authMiddleware,
+  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  internshipReportController.relockDiaryWeek,
+);
+
 export default router;

@@ -46,6 +46,20 @@ export const reportApi = {
   // Giảng viên / TBM đánh giá, nhận xét báo cáo
   review: (id, data) =>
     axiosClient.patch(`/internship-reports/${id}/review`, data),
+
+  // Giảng viên hướng dẫn (GVHD): Mở khóa tuần nhật ký thực tập
+  unlockWeek: (internshipId, weekNumber, data = {}) =>
+    axiosClient.post(
+      `/internship-reports/internship/${internshipId}/unlock-week/${weekNumber}`,
+      data
+    ),
+
+  // Giảng viên hướng dẫn (GVHD): Khóa lại tuần nhật ký thực tập
+  relockWeek: (internshipId, weekNumber, data = {}) =>
+    axiosClient.post(
+      `/internship-reports/internship/${internshipId}/relock-week/${weekNumber}`,
+      data
+    ),
 };
 
 export default reportApi;

@@ -472,7 +472,7 @@ const ThesisDetailModal = ({
               </div>
               <div className="text-slate-500 text-[11px]">
                 GPA: <strong className="text-slate-800">{thesis.studentId?.gpa ?? '—'}</strong> • Tín chỉ:{' '}
-                <strong className="text-slate-800">{thesis.studentId?.creditsAccumulated ?? '—'}</strong>
+                <strong className="text-slate-800">{thesis.studentId?.accumulatedCredits ?? thesis.studentId?.creditsAccumulated ?? '—'}</strong>
               </div>
               <div className="text-slate-500 text-[11px] truncate">
                 Email: <span className="text-slate-700">{thesis.studentId?.userId?.email || '—'}</span>
@@ -508,7 +508,7 @@ const ThesisDetailModal = ({
                 </div>
                 <div className="text-slate-500 text-[11px]">
                   GPA: <strong className="text-slate-800">{thesis.secondStudentId?.gpa ?? '—'}</strong> • Tín chỉ:{' '}
-                  <strong className="text-slate-800">{thesis.secondStudentId?.creditsAccumulated ?? '—'}</strong>
+                  <strong className="text-slate-800">{thesis.secondStudentId?.accumulatedCredits ?? thesis.secondStudentId?.creditsAccumulated ?? '—'}</strong>
                 </div>
                 <div className="text-slate-500 text-[11px] truncate">
                   Email: <span className="text-slate-700">{thesis.secondStudentId?.userId?.email || '—'}</span>

@@ -117,57 +117,6 @@ export const validateInternshipGradingWindow = (term, checkDate = new Date()) =>
   return { allowed: true };
 };
 
-export const validateInternshipEvaluationWindow = (term, checkDate = new Date()) => {
-  if (!term) {
-    throw new AppError("Không tìm thấy thông tin học kỳ để kiểm tra thời gian tạo link đánh giá.", 400);
-  }
-  if (term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể đánh giá thực tập.", 400);
-  }
-  const internshipCfg = term.internship || {};
-  const startRaw =
-    internshipCfg.evaluationStartDate ||
-    internshipCfg.evaluationStart ||
-    internshipCfg.reportStart;
-  const endRaw =
-    internshipCfg.evaluationEndDate ||
-    internshipCfg.evaluationEnd ||
-    internshipCfg.reportDeadline ||
-    internshipCfg.evaluationDeadline;
-
-  const now = checkDate instanceof Date ? checkDate : new Date(checkDate);
-
-  if (startRaw) {
-    const start = new Date(startRaw);
-    start.setHours(0, 0, 0, 0);
-    if (now < start) {
-      const formattedDate = start.toLocaleDateString("vi-VN");
-      throw new AppError(`Chưa đến thời gian mở tạo link đánh giá thực tập doanh nghiệp (Mở từ ngày ${formattedDate}).`, 400);
-    }
-  }
-
-  if (endRaw) {
-    let end = new Date(endRaw);
-    if (
-      end.getHours() === 0 &&
-      end.getMinutes() === 0 &&
-      end.getSeconds() === 0 &&
-      end.getMilliseconds() === 0
-    ) {
-      end = new Date(end.getTime() + 24 * 60 * 60 * 1000 - 1);
-    } else {
-      end.setHours(23, 59, 59, 999);
-    }
-
-    if (now > end) {
-      const formattedDate = end.toLocaleDateString("vi-VN");
-      throw new AppError(`Đã hết thời gian tạo link đánh giá thực tập doanh nghiệp (Hạn chót: ${formattedDate}).`, 400);
-    }
-  }
-
-  return { allowed: true };
-};
-
 // ====================
 // Hàm bổ trợ: Tính toán kết quả đánh giá TTDN (PASS / FAIL / IN_PROGRESS / NOT_OPEN)
 // ====================

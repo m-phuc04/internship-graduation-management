@@ -2,7 +2,6 @@ import express from "express";
 
 import authController from "../controllers/authController.js";
 import authMiddleware from "../middlewares/authMiddleware.js";
-import authorizeRoles from "../middlewares/roleMiddleware.js";
 
 const router = express.Router();
 
@@ -11,6 +10,7 @@ router.get("/captcha", authController.getCaptcha);
 
 // Đăng ký tài khoản
 router.post("/register", authController.register);
+router.post("/resend-registration-email", authController.resendRegistrationEmail);
 
 // Đăng nhập hệ thống
 router.post("/login", authController.login);
@@ -32,25 +32,10 @@ router.get("/me", authMiddleware, (req, res) => {
   });
 });
 
-// Kiểm tra quyền ADMIN
-router.get(
-  "/admin-test",
-  authMiddleware,
-  authorizeRoles("ADMIN"),
-  (req, res) => {
-    res.status(200).json({
-      success: true,
-      message: "Bạn có quyền Admin",
-      data: {
-        user: req.user,
-      },
-    });
-  },
-);
-
 // Quản lý thông tin cá nhân và đổi mật khẩu
 router.get("/profile", authMiddleware, authController.getProfile);
 router.patch("/profile", authMiddleware, authController.updateProfile);
 router.post("/change-password", authMiddleware, authController.changePassword);
+router.post("/dismiss-password-reminder", authMiddleware, authController.dismissPasswordReminder);
 
 export default router;

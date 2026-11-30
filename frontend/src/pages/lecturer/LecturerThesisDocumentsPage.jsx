@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
 import internshipApi from '../../api/internshipApi';
 import { useAuth } from '../../context/AuthContext';
@@ -80,7 +81,18 @@ const LecturerThesisDocumentsPage = () => {
     fetchLecturerProfile();
   }, []);
 
-  const [activeTab, setActiveTab] = useState('GUIDES'); // 'GUIDES' | 'SUBMISSIONS'
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab')?.toUpperCase();
+  const [activeTab, setActiveTab] = useState(
+    tabParam === 'SUBMISSIONS' ? 'SUBMISSIONS' : 'GUIDES'
+  );
+
+  useEffect(() => {
+    const currentTab = searchParams.get('tab')?.toUpperCase();
+    if (currentTab === 'SUBMISSIONS' || currentTab === 'GUIDES') {
+      setActiveTab(currentTab);
+    }
+  }, [searchParams]);
 
   // Theses list for selection
   const [thesesList, setThesesList] = useState([]);
@@ -317,6 +329,7 @@ const LecturerThesisDocumentsPage = () => {
             onClick={() => {
               setActiveTab('GUIDES');
               setSearch('');
+              setSearchParams({});
             }}
             className={`flex items-center gap-2.5 px-5 py-3 border-b-2 font-bold text-xs transition cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'GUIDES'
@@ -342,6 +355,7 @@ const LecturerThesisDocumentsPage = () => {
             onClick={() => {
               setActiveTab('SUBMISSIONS');
               setSearch('');
+              setSearchParams({ tab: 'SUBMISSIONS' });
             }}
             className={`flex items-center gap-2.5 px-5 py-3 border-b-2 font-bold text-xs transition cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'SUBMISSIONS'

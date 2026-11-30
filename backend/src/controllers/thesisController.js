@@ -731,13 +731,14 @@ const rejectTopicByTbm = async (req, res, next) => {
   }
 };
 
-// Cập nhật thông tin đề tài trực tiếp (TBM / ADMIN)
+// Cập nhật thông tin đề tài trực tiếp (TBM / ADMIN / LECTURER)
 const updateTopic = async (req, res, next) => {
   try {
     const topic = await thesisService.updateTopic(
       req.params.id,
       req.user.userId || req.user._id,
-      req.body
+      req.body,
+      req
     );
 
     res.status(200).json({
@@ -775,7 +776,8 @@ const requestDeleteTopic = async (req, res, next) => {
     const topic = await thesisService.requestDeleteTopicByLecturer(
       req.params.id,
       req.user.userId || req.user._id,
-      req.body
+      req.body,
+      req
     );
 
     res.status(200).json({
@@ -793,7 +795,8 @@ const approveEditTopic = async (req, res, next) => {
   try {
     const topic = await thesisService.approveEditTopicByTbm(
       req.params.id,
-      req.user.userId || req.user._id
+      req.user.userId || req.user._id,
+      req
     );
 
     res.status(200).json({
@@ -831,7 +834,8 @@ const approveDeleteTopic = async (req, res, next) => {
   try {
     const result = await thesisService.approveDeleteTopicByTbm(
       req.params.id,
-      req.user.userId || req.user._id
+      req.user.userId || req.user._id,
+      req
     );
 
     res.status(200).json(result);
@@ -865,7 +869,8 @@ const deleteTopic = async (req, res, next) => {
   try {
     const result = await thesisService.deleteTopic(
       req.params.id,
-      req.user.userId || req.user._id
+      req.user.userId || req.user._id,
+      req
     );
 
     res.status(200).json(result);
