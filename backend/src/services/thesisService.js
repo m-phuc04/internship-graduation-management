@@ -4029,6 +4029,7 @@ const updateTopic = async (topicId, userId, updateData = {}, req = null) => {
 
     // Bắt buộc ghi Log khi đổi tên đề tài thành công
     const roleDisplay = user.role === "LECTURER" ? "GVHD" : user.role;
+    const accountCode = user.code || user.username || user.email || user._id;
     await logActivity(req, {
       userId: user._id,
       role: roleDisplay,
@@ -4037,7 +4038,7 @@ const updateTopic = async (topicId, userId, updateData = {}, req = null) => {
       targetId: topic._id,
       targetModel: "ThesisTopic",
       status: "SUCCESS",
-      description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | ID tài khoản: ${user._id} | ID đề tài: ${topic._id} | Tên cũ: "${oldTitle}" | Tên mới: "${newTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
+      description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | Mã tài khoản: ${accountCode} | ID tài khoản: ${user._id} | ID đề tài: ${topic._id} | Tên cũ: "${oldTitle}" | Tên mới: "${newTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
     });
   }
 
@@ -4499,6 +4500,7 @@ const deleteTopic = async (topicId, userId, req = null) => {
   }
 
   const roleDisplay = user.role === "LECTURER" ? "GVHD" : user.role;
+  const accountCode = user.code || user.username || user.email || user._id;
   const topicTitle = topic.title;
   const topicIdCopy = topic._id;
 
@@ -4516,7 +4518,7 @@ const deleteTopic = async (topicId, userId, req = null) => {
       targetModel: "ThesisTopic",
       status: "FAILED",
       errorMessage: "Không thể xóa đề tài vì đã có sinh viên đăng ký.",
-      description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | ID tài khoản: ${user._id} | ID đề tài: ${topicIdCopy} | Tên đề tài: "${topicTitle}" | Thao tác xóa bị từ chối do đề tài đã có sinh viên đăng ký`,
+      description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | Mã tài khoản: ${accountCode} | ID tài khoản: ${user._id} | ID đề tài: ${topicIdCopy} | Tên đề tài: "${topicTitle}" | Thao tác xóa bị từ chối do đề tài đã có sinh viên đăng ký`,
     });
 
     throw new AppError("Không thể xóa đề tài vì đã có sinh viên đăng ký.", 400);
@@ -4557,7 +4559,7 @@ const deleteTopic = async (topicId, userId, req = null) => {
     targetId: topicIdCopy,
     targetModel: "ThesisTopic",
     status: "SUCCESS",
-    description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | ID tài khoản: ${user._id} | ID đề tài: ${topicIdCopy} | Tên đề tài trước khi xóa: "${topicTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
+    description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | Mã tài khoản: ${accountCode} | ID tài khoản: ${user._id} | ID đề tài: ${topicIdCopy} | Tên đề tài trước khi xóa: "${topicTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
   });
 
   return { success: true, message: `Đã xóa đề tài "${topicTitle}" thành công` };
