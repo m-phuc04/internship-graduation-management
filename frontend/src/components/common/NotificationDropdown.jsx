@@ -365,7 +365,17 @@ const NotificationDropdown = () => {
         titleLower.includes('tài liệu khóa luận') ||
         targetLink?.includes('/theses/documents')
       ) {
-        targetLink = '/lecturer/theses/documents';
+        if (
+          titleLower.includes('đã đăng 1 tài liệu') ||
+          titleLower.includes('đã nộp') ||
+          messageLower.includes('đã nộp') ||
+          targetLink?.includes('tab=SUBMISSIONS') ||
+          targetLink?.includes('tab=submissions')
+        ) {
+          targetLink = '/lecturer/theses/documents?tab=SUBMISSIONS';
+        } else {
+          targetLink = targetLink || '/lecturer/theses/documents';
+        }
       }
     }
 

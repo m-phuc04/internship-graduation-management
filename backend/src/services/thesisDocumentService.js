@@ -4,6 +4,7 @@ import { fileURLToPath } from "url";
 import ThesisDocument from "../models/ThesisDocument.js";
 import Thesis from "../models/Thesis.js";
 import Lecturer from "../models/Lecturer.js";
+import Council from "../models/Council.js";
 import Student from "../models/Student.js";
 import User from "../models/User.js";
 import ThesisTopic from "../models/ThesisTopic.js";
@@ -289,16 +290,27 @@ export const getLecturerSubmissions = async (
             (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) ===
             lecIdStr,
         );
-      const isCouncil =
-        Array.isArray(thesis.councilMembers) &&
-        thesis.councilMembers.some(
-          (c) =>
-            (c.lecturerId?.toString() || c.lecturerId?._id?.toString()) ===
+      let isCouncil = false;
+      if (thesis.councilId) {
+        const councilExists = await Council.exists({
+          _id: thesis.councilId,
+          "lecturers.lecturerId": lecturer._id,
+        });
+        if (councilExists) {
+          isCouncil = true;
+        }
+      }
+      if (!isCouncil && Array.isArray(thesis.scores?.councilLecturerScores)) {
+        isCouncil = thesis.scores.councilLecturerScores.some(
+          (cls) =>
+            (cls.lecturerId?.toString() || cls.lecturerId?._id?.toString()) ===
             lecIdStr,
         );
+      }
 
+      // Nếu không có quyền (không phải GVHD, GVPB, thành viên Hội đồng), từ chối truy cập
       if (!isSupervisor && !isReviewer1 && !isReviewer2 && !isReviewer && !isCouncil) {
-        query.supervisorId = lecturer._id;
+        return [];
       }
     }
   } else {
@@ -558,7 +570,7 @@ export const createStudentSubmission = async ({
           message: notifMessage,
           referenceId: doc._id,
           referenceModel: "Thesis",
-          link: "/lecturer/theses/documents",
+          link: "/lecturer/theses/documents?tab=SUBMISSIONS",
         });
       }
     }

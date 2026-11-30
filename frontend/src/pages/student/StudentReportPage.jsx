@@ -286,10 +286,17 @@ const StudentReportPage = () => {
       showToast('Hồ sơ thực tập của bạn chưa được phân công Giảng viên Giám sát. Vui lòng chờ phân công GVGS.', 'warning');
       return;
     }
+
+    const unlockedEntry = (internship?.unlockedWeeks || []).find(
+      (uw) => uw.weekNumber === week.weekNumber && (uw.status === 'UNLOCKED' || (!uw.relockedAt && uw.status !== 'RELOCKED'))
+    );
+    const isUnlocked = Boolean(unlockedEntry);
+
     setTargetWeekForCreate({
       weekNumber: week.weekNumber,
       startDate: existing?.weekStartDate || week.defaultStartDate || null,
       endDate: existing?.weekEndDate || week.defaultEndDate || null,
+      isUnlocked,
     });
     setEditingReport(existing);
     setAutoOpenFileForCreate(autoFile);

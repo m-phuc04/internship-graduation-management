@@ -546,7 +546,9 @@ const getReportsForLecturer = async (
   if (status && status.trim()) {
     const s = status.trim().toUpperCase();
     if (s === "SUBMITTED") {
-      query.status = "SUBMITTED";
+      query.status = { $in: ["SUBMITTED", "LATE_SUBMITTED"] };
+    } else if (s === "LATE_SUBMITTED") {
+      query.status = "LATE_SUBMITTED";
     } else if (s === "UNSUBMITTED" || s === "DRAFT") {
       query.status = { $in: ["DRAFT", "WAITING_STUDENT_2"] };
     } else if (s === "APPROVED" || s === "PROCESSED") {
@@ -560,6 +562,7 @@ const getReportsForLecturer = async (
     query.status = {
       $in: [
         "SUBMITTED",
+        "LATE_SUBMITTED",
         "REVIEWING",
         "APPROVED",
         "REJECTED",
