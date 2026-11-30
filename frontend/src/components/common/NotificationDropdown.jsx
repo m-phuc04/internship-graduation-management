@@ -200,9 +200,6 @@ const NotificationDropdown = () => {
     }
 
     if (isCurrentTarget) {
-      if (typeof showToast === 'function') {
-        showToast('Đang làm mới dữ liệu mới nhất...', 'info', 2000);
-      }
       navigate(target, {
         replace: true,
         state: { ...navState, refreshedAt: Date.now() },
@@ -213,7 +210,7 @@ const NotificationDropdown = () => {
         state: { ...navState, refreshedAt: Date.now() },
       });
     }
-  }, [location.pathname, location.search, navigate, showToast]);
+  }, [location.pathname, location.search, navigate]);
 
   const handleItemClick = async (item) => {
     if (!item.isRead) {
