@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, Link, useNavigate } from 'react-router-dom';
+import { Outlet, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import notificationApi from '../../api/notificationApi';
 import LecturerSidebar from './LecturerSidebar';
@@ -20,11 +20,22 @@ import {
 
 const LecturerLayout = () => {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      setRefreshKey((prev) => prev + 1);
+    };
+    window.addEventListener('app:refresh-page-data', handleRefresh);
+    return () => {
+      window.removeEventListener('app:refresh-page-data', handleRefresh);
+    };
+  }, []);
 
   const fetchUnreadNotifications = async () => {
     if (!user) {
@@ -297,7 +308,7 @@ const LecturerLayout = () => {
 
         {/* Khu vực hiển thị nội dung route */}
         <main className="flex-1 p-3 sm:p-6 lg:p-8 w-full max-w-full">
-          <Outlet />
+          <Outlet key={`${location.pathname}${location.search}_${refreshKey}`} />
         </main>
         <Footer />
       </div>

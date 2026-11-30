@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import AdminSidebar from './AdminSidebar';
 import { useAuth } from '../../context/AuthContext';
 import { ShieldCheck, Menu } from 'lucide-react';
@@ -7,7 +7,19 @@ import NotificationDropdown from '../common/NotificationDropdown';
 import Footer from './Footer';
 
 const AdminLayout = () => {
+  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      setRefreshKey((prev) => prev + 1);
+    };
+    window.addEventListener('app:refresh-page-data', handleRefresh);
+    return () => {
+      window.removeEventListener('app:refresh-page-data', handleRefresh);
+    };
+  }, []);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     return localStorage.getItem('sidebar_collapsed') === 'true';
   });
@@ -102,7 +114,7 @@ const AdminLayout = () => {
 
         {/* Nội dung trang */}
         <main className="flex-1 p-3 sm:p-6 lg:p-8 w-full max-w-full">
-          <Outlet />
+          <Outlet key={`${location.pathname}${location.search}_${refreshKey}`} />
         </main>
         <Footer />
       </div>

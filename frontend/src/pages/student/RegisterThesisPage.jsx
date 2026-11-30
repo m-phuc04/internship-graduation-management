@@ -79,7 +79,7 @@ const RegisterThesisPage = () => {
   // APPROVED TOPICS (FIFO SELECTION)
   // ==========================================
   const [approvedTopics, setApprovedTopics] = useState([]);
-  const [loadingApprovedTopics, setLoadingApprovedTopics] = useState(false);
+  const [loadingApprovedTopics, setLoadingApprovedTopics] = useState(true);
   const [topicSearch, setTopicSearch] = useState('');
   const [selectedTopicForRegistration, setSelectedTopicForRegistration] = useState(null);
   const [registerTopicModalOpen, setRegisterTopicModalOpen] = useState(false);

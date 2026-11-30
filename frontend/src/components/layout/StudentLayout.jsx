@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
+import { Outlet, NavLink, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import StudentSidebar from './StudentSidebar';
 import NotificationDropdown from '../common/NotificationDropdown';
@@ -19,12 +19,22 @@ import {
 
 const StudentLayout = () => {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      setRefreshKey((prev) => prev + 1);
+    };
+    window.addEventListener('app:refresh-page-data', handleRefresh);
+    return () => {
+      window.removeEventListener('app:refresh-page-data', handleRefresh);
+    };
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -280,7 +290,7 @@ const StudentLayout = () => {
 
         {/* Khu vực hiển thị nội dung tuyến đường chính */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 w-full max-w-full min-w-0">
-          <Outlet />
+          <Outlet key={`${location.pathname}${location.search}_${refreshKey}`} />
         </main>
         <Footer />
       </div>

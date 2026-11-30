@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import notificationApi, { triggerNotificationRefresh } from '../../api/notificationApi';
+import notificationApi, { triggerNotificationRefresh, triggerPageRefresh } from '../../api/notificationApi';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import {
   Bell,
   Check,
@@ -20,6 +21,7 @@ const NotificationDropdown = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const { showToast } = useToast() || {};
 
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -175,6 +177,44 @@ const NotificationDropdown = () => {
     }
   };
 
+  const navigateToTarget = useCallback((target, navState = {}) => {
+    if (!target) return;
+
+    let isCurrentTarget = false;
+    try {
+      const targetUrl = new URL(target, window.location.origin);
+      const currentPath = location.pathname;
+      const currentSearch = location.search || '';
+
+      const normTargetPath = targetUrl.pathname.replace(/\/+$/, '') || '/';
+      const normCurrentPath = currentPath.replace(/\/+$/, '') || '/';
+
+      if (normTargetPath === normCurrentPath) {
+        const targetSearch = targetUrl.search || '';
+        if (!targetSearch || targetSearch === currentSearch) {
+          isCurrentTarget = true;
+        }
+      }
+    } catch {
+      isCurrentTarget = (target === location.pathname + (location.search || ''));
+    }
+
+    if (isCurrentTarget) {
+      if (typeof showToast === 'function') {
+        showToast('Đang làm mới dữ liệu mới nhất...', 'info', 2000);
+      }
+      navigate(target, {
+        replace: true,
+        state: { ...navState, refreshedAt: Date.now() },
+      });
+      triggerPageRefresh({ targetLink: target, notificationState: navState });
+    } else {
+      navigate(target, {
+        state: { ...navState, refreshedAt: Date.now() },
+      });
+    }
+  }, [location.pathname, location.search, navigate, showToast]);
+
   const handleItemClick = async (item) => {
     if (!item.isRead) {
       await handleMarkAsRead(item._id);
@@ -189,12 +229,9 @@ const NotificationDropdown = () => {
       item.message?.toLowerCase().includes('tạo lại link');
 
     if (isRecreateReq && user?.role === 'TBM') {
-      navigate('/tbm/evaluations', {
-        state: {
-          activeTab: 'recreate_requests',
-          requestId: item.referenceId,
-          refreshedAt: Date.now(),
-        },
+      navigateToTarget('/tbm/evaluations', {
+        activeTab: 'recreate_requests',
+        requestId: item.referenceId,
       });
       return;
     }
@@ -241,18 +278,15 @@ const NotificationDropdown = () => {
         if (internshipId) linkWithParams += `&internshipId=${internshipId}`;
         if (studentId) linkWithParams += `&studentId=${studentId}`;
 
-        navigate(linkWithParams, {
-          state: {
-            activeTab: 'SUBMISSIONS',
-            search: studentCode,
-            studentCode,
-            studentId,
-            internshipId,
-            docId,
-            fileName: item.metadata?.fileName || '',
-            notificationId: item._id,
-            refreshedAt: Date.now(),
-          },
+        navigateToTarget(linkWithParams, {
+          activeTab: 'SUBMISSIONS',
+          search: studentCode,
+          studentCode,
+          studentId,
+          internshipId,
+          docId,
+          fileName: item.metadata?.fileName || '',
+          notificationId: item._id,
         });
         return;
       }
@@ -427,7 +461,19 @@ const NotificationDropdown = () => {
     if (!targetLink) {
       if (item.type === 'THESIS') {
         if (role === 'LECTURER') targetLink = '/lecturer/theses';
-        else if (role === 'STUDENT') targetLink = '/student/thesis';
+        else if (role === 'STUDENT') {
+          if (
+            titleLower.includes('bị xóa') ||
+            titleLower.includes('đã bị xóa') ||
+            messageLower.includes('bị xóa') ||
+            titleLower.includes('bị hủy') ||
+            messageLower.includes('đăng ký lại')
+          ) {
+            targetLink = '/student/thesis/register';
+          } else {
+            targetLink = '/student/thesis';
+          }
+        }
         else if (role === 'TBM') targetLink = '/tbm/theses';
       } else if (item.type === 'THESIS_PROGRESS') {
         if (role === 'LECTURER') targetLink = '/lecturer/theses/progress';
@@ -459,14 +505,11 @@ const NotificationDropdown = () => {
         ((item.type === 'INTERNSHIP_REPORT' || item.referenceModel === 'InternshipReport') &&
           (titleLower.includes('chỉnh sửa') || messageLower.includes('từ chối')));
 
-      navigate(targetLink, {
-        state: {
-          notificationId: item._id,
-          referenceId: item.referenceId,
-          referenceModel: item.referenceModel,
-          activeTab: isSubmissions ? 'SUBMISSIONS' : undefined,
-          refreshedAt: Date.now(),
-        },
+      navigateToTarget(targetLink, {
+        notificationId: item._id,
+        referenceId: item.referenceId,
+        referenceModel: item.referenceModel,
+        activeTab: isSubmissions ? 'SUBMISSIONS' : undefined,
       });
     }
   };
