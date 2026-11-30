@@ -39,7 +39,7 @@ const ProfileRequiredModal = ({ isOpen, onConfirm }) => {
               Yêu cầu hoàn thiện hồ sơ cá nhân
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Thông tin hồ sơ cá nhân của bạn hiện chưa được cập nhật đầy đủ. Vui lòng bổ sung các thông tin còn thiếu để có thể sử dụng đầy đủ các chức năng của hệ thống.
+              Bạn cần hoàn thiện đầy đủ thông tin cá nhân và thông tin học tập trong Hồ sơ cá nhân trước khi sử dụng các chức năng nghiệp vụ của hệ thống.
             </p>
           </div>
 

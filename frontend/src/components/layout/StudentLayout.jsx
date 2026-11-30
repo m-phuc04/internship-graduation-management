@@ -253,29 +253,13 @@ const StudentLayout = () => {
           </div>
         </header>
 
-        {/* Thanh cảnh báo thông báo theo thứ tự ưu tiên (Ưu tiên 1: Đổi mật khẩu, Ưu tiên 2: Hoàn thiện hồ sơ) */}
-        {user?.mustChangePassword ? (
-          <div className="bg-amber-500 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-white animate-pulse" />
-              <span>
-                <strong>Bắt buộc đổi mật khẩu:</strong> Tài khoản của bạn vừa được cấp mới hoặc đặt lại mật khẩu. Vui lòng đổi mật khẩu ngay để kích hoạt đầy đủ bảo mật tài khoản.
-              </span>
-            </div>
-            <Link
-              to="/student/profile"
-              className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-amber-900 rounded-lg text-xs font-bold hover:bg-amber-50 transition shrink-0 shadow-2xs"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-amber-600" />
-              <span>Đổi mật khẩu ngay</span>
-            </Link>
-          </div>
-        ) : user?.isProfileCompleted === false ? (
+        {/* Thanh cảnh báo thông báo theo thứ tự ưu tiên (Ưu tiên 1: Bắt buộc hoàn thiện hồ sơ, Ưu tiên 2: Khuyến nghị đổi mật khẩu) */}
+        {user?.isProfileCompleted === false ? (
           <div className="bg-amber-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-white animate-pulse" />
               <span>
-                <strong>Yêu cầu hoàn thiện hồ sơ:</strong> Bạn bắt buộc phải cập nhật đầy đủ thông tin cá nhân và học tập trong Hồ sơ cá nhân trước khi sử dụng các chức năng nghiệp vụ khác.
+                <strong>Yêu cầu hoàn thiện hồ sơ cá nhân:</strong> Bạn cần hoàn thiện đầy đủ thông tin cá nhân và thông tin học tập trong Hồ sơ cá nhân trước khi sử dụng các chức năng nghiệp vụ của hệ thống.
               </span>
             </div>
             <Link
@@ -284,6 +268,23 @@ const StudentLayout = () => {
             >
               <User className="w-3.5 h-3.5 text-amber-600" />
               <span>Cập nhật hồ sơ ngay</span>
+            </Link>
+          </div>
+        ) : user?.mustChangePassword ? (
+          <div className="bg-blue-600 text-white px-4 py-2.5 text-xs font-medium flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs shrink-0">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 shrink-0 text-white" />
+              <span>
+                <strong>Khuyến nghị đổi mật khẩu:</strong> Tài khoản của bạn đang sử dụng mật khẩu được cấp mới hoặc mật khẩu mặc định. Bạn nên đổi mật khẩu để tăng cường bảo mật tài khoản.
+              </span>
+            </div>
+            <Link
+              to="/student/profile"
+              state={{ openChangePassword: true }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-blue-900 rounded-lg text-xs font-bold hover:bg-blue-50 transition shrink-0 shadow-2xs"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+              <span>Đổi mật khẩu ngay</span>
             </Link>
           </div>
         ) : null}

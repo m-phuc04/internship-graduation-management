@@ -195,6 +195,13 @@ const ProfilePage = () => {
     fetchProfile();
   }, [fetchProfile]);
 
+  // Kiểm tra location.state để tự động mở modal đổi mật khẩu nếu được điều hướng từ lời nhắc
+  useEffect(() => {
+    if (location.state?.openChangePassword) {
+      setChangePasswordOpen(true);
+    }
+  }, [location.state]);
+
   // Các hàm xử lý modal thay đổi hướng nghiên cứu
   const handleOpenFieldModal = async () => {
     setIsFieldModalOpen(true);
@@ -446,7 +453,11 @@ const ProfilePage = () => {
 
         if (wasIncomplete && nowCompleted) {
           showToast('Hoàn thiện hồ sơ cá nhân thành công! Bạn có thể sử dụng đầy đủ các chức năng.', 'success', 6000);
-          navigate('/student/dashboard', { replace: true });
+          if (authUser?.mustChangePassword || res.data.user?.mustChangePassword) {
+            setChangePasswordOpen(true);
+          } else {
+            navigate('/student/dashboard', { replace: true });
+          }
         } else {
           showToast(res.message || 'Đã cập nhật hồ sơ thành công.', 'success');
         }
@@ -685,8 +696,8 @@ const ProfilePage = () => {
         </div>
       </div>
 
-      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên chưa hoàn tất (Chỉ hiển thị khi đã hoàn tất đổi mật khẩu) */}
-      {isStudent && !authUser?.mustChangePassword && !profileData?.user?.mustChangePassword && (isProfileIncomplete || missingFields.length > 0) && (
+      {/* Thông báo bắt buộc hoàn thiện hồ sơ nếu tài khoản sinh viên chưa hoàn tất (Ưu tiên cao nhất) */}
+      {isStudent && (isProfileIncomplete || missingFields.length > 0) && (
         <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-3.5 shadow-xs animate-fade-in">
           <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
@@ -694,7 +705,7 @@ const ProfilePage = () => {
               📋 Yêu cầu hoàn thiện hồ sơ cá nhân
             </strong>
             <p className="leading-relaxed text-amber-900">
-              Thông tin hồ sơ cá nhân của bạn hiện chưa được cập nhật đầy đủ. Vui lòng bổ sung các thông tin còn thiếu (được đánh dấu <span className="inline-block px-1.5 py-0.5 bg-rose-100 text-rose-700 font-bold rounded text-[11px]">Cần bổ sung</span> bên dưới) và nhấn <strong>"Lưu thay đổi"</strong> để có thể sử dụng đầy đủ các chức năng của hệ thống.
+              Bạn cần hoàn thiện đầy đủ thông tin cá nhân và thông tin học tập trong Hồ sơ cá nhân trước khi sử dụng các chức năng nghiệp vụ của hệ thống. Vui lòng bổ sung các thông tin còn thiếu (được đánh dấu <span className="inline-block px-1.5 py-0.5 bg-rose-100 text-rose-700 font-bold rounded text-[11px]">Cần bổ sung</span> bên dưới) và nhấn <strong>"Lưu thay đổi"</strong>.
             </p>
           </div>
         </div>

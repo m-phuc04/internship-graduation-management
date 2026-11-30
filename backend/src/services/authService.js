@@ -958,6 +958,25 @@ const changePassword = async (userId, { currentPassword, newPassword, confirmPas
   return true;
 };
 
+/**
+ * Ghi nhận sinh viên chọn "Để sau" khi được khuyến nghị đổi mật khẩu
+ * Chỉ áp dụng cho tài khoản STUDENT và không bắt buộc đổi mật khẩu
+ */
+const dismissPasswordReminder = async (userId) => {
+  const user = await User.findById(userId);
+  if (!user) {
+    const error = new Error("Không tìm thấy tài khoản");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  // Tắt cờ mustChangePassword khi sinh viên chọn "Để sau" để không tiếp tục lặp lại thông báo
+  user.mustChangePassword = false;
+  await user.save();
+
+  return { success: true, message: "Đã ghi nhận lựa chọn để sau." };
+};
+
 // ====================
 // Xem thông tin hồ sơ công khai của người dùng
 // ====================
@@ -1058,5 +1077,6 @@ export default {
   getPublicUserProfile,
   updateProfile,
   changePassword,
+  dismissPasswordReminder,
   checkStudentProfileCompleteness,
 };

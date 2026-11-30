@@ -53,5 +53,6 @@ router.get(
 router.get("/profile", authMiddleware, authController.getProfile);
 router.patch("/profile", authMiddleware, authController.updateProfile);
 router.post("/change-password", authMiddleware, authController.changePassword);
+router.post("/dismiss-password-reminder", authMiddleware, authController.dismissPasswordReminder);
 
 export default router;

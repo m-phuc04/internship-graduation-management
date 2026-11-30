@@ -8,6 +8,7 @@ export const authApi = {
   logout: (userId) => axiosClient.post('/auth/logout', { userId }),
   refresh: (refreshToken) => axiosClient.post('/auth/refresh', { refreshToken }),
   getMe: () => axiosClient.get('/auth/me'),
+  dismissPasswordReminder: () => axiosClient.post('/auth/dismiss-password-reminder'),
 };
 
 export default authApi;

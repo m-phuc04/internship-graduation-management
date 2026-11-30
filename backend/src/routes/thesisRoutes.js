@@ -117,6 +117,7 @@ router.patch(
 router.get(
   "/topics/approved",
   authMiddleware,
+  authorizeRoles("STUDENT", "LECTURER", "TBM", "ADMIN"),
   thesisController.getApprovedTopicsForStudent,
 );
 

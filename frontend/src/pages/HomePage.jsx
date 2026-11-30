@@ -6,6 +6,7 @@ import authApi from '../api/authApi';
 import newsApi from '../api/newsApi';
 import NewsDetailModal from '../components/news/NewsDetailModal';
 import ProfileRequiredModal from '../components/common/ProfileRequiredModal';
+import PasswordRecommendationModal from '../components/common/PasswordRecommendationModal';
 import IUHLogo from '../components/common/IUHLogo';
 import Footer from '../components/layout/Footer';
 import {
@@ -60,10 +61,35 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
 
   // Trạng thái modal yêu cầu hoàn thiện Profile
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  // Trạng thái modal khuyến nghị đổi mật khẩu
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [dismissLoading, setDismissLoading] = useState(false);
 
   const handleConfirmProfileModal = () => {
     setProfileModalOpen(false);
     navigate('/student/profile', { replace: true, state: { requireCompletion: true } });
+  };
+
+  const handleConfirmChangePassword = () => {
+    setPasswordModalOpen(false);
+    navigate('/student/profile', { replace: true, state: { openChangePassword: true } });
+  };
+
+  const handleDismissPasswordModal = async () => {
+    setDismissLoading(true);
+    try {
+      await authApi.dismissPasswordReminder();
+    } catch {
+      // Bỏ qua lỗi mạng
+    } finally {
+      if (updateUser) {
+        updateUser({ mustChangePassword: false });
+      }
+      setDismissLoading(false);
+      setPasswordModalOpen(false);
+      showToast('Đăng nhập thành công!', 'success');
+      navigate('/student/dashboard', { replace: true });
+    }
   };
 
   // Tải mã xác thực CAPTCHA
@@ -144,9 +170,19 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
   // Tự động chuyển hướng nếu người dùng đã đăng nhập từ trước
   useEffect(() => {
     if (isAuthenticated && user) {
-      if (user.role === 'STUDENT' && user.isProfileCompleted === false) {
-        setProfileModalOpen(true);
-        return;
+      if (user.role === 'STUDENT') {
+        // Ưu tiên 1: Bắt buộc hoàn thiện hồ sơ nếu chưa hoàn tất
+        if (user.isProfileCompleted === false) {
+          setProfileModalOpen(true);
+          setPasswordModalOpen(false);
+          return;
+        }
+        // Ưu tiên 2: Khuyến nghị đổi mật khẩu sau khi hồ sơ đã hoàn thiện
+        if (user.mustChangePassword) {
+          setPasswordModalOpen(true);
+          setProfileModalOpen(false);
+          return;
+        }
       }
       navigate(getDashboardUrl(), { replace: true });
     }
@@ -191,9 +227,17 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
         showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
         navigate('/lecturer/dashboard');
       } else if (loggedUser.role === 'STUDENT') {
+        // Thứ tự xử lý sau đăng nhập:
+        // Bước 1: Ưu tiên 1 - Bắt buộc hoàn thiện hồ sơ nếu chưa hoàn thiện
         if (loggedUser.isProfileCompleted === false) {
           setProfileModalOpen(true);
+          setPasswordModalOpen(false);
+        } else if (loggedUser.mustChangePassword) {
+          // Bước 2: Ưu tiên 2 - Khuyến nghị đổi mật khẩu nếu cần nhắc
+          setPasswordModalOpen(true);
+          setProfileModalOpen(false);
         } else {
+          // Bước 3: Hồ sơ hoàn thiện và không cần đổi mật khẩu -> vào Dashboard
           showToast(`Đăng nhập thành công! Xin chào ${loggedUser.fullName}`, 'success');
           navigate('/student/dashboard');
         }
@@ -790,10 +834,18 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
         }}
       />
 
-      {/* Modal bắt buộc hoàn thiện thông tin Profile cho Sinh viên */}
+      {/* Modal bắt buộc hoàn thiện thông tin Profile cho Sinh viên (Ưu tiên 1) */}
       <ProfileRequiredModal
         isOpen={profileModalOpen}
         onConfirm={handleConfirmProfileModal}
+      />
+
+      {/* Modal khuyến nghị đổi mật khẩu cho Sinh viên (Ưu tiên 2) */}
+      <PasswordRecommendationModal
+        isOpen={passwordModalOpen}
+        onConfirmChange={handleConfirmChangePassword}
+        onDismiss={handleDismissPasswordModal}
+        loading={dismissLoading}
       />
     </div>
   );
