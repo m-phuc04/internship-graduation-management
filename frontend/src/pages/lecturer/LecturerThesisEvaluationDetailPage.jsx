@@ -1511,7 +1511,7 @@ const LecturerThesisEvaluationDetailPage = () => {
                 <div><strong>MSSV:</strong> {thesis.studentId?.studentCode}</div>
                 <div><strong>Lớp:</strong> {thesis.studentId?.className || '—'}</div>
                 <div><strong>Ngành:</strong> {thesis.studentId?.major || thesis.studentId?.department || '—'}</div>
-                <div><strong>GPA:</strong> {thesis.studentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {thesis.studentId?.creditsAccumulated ?? '—'}</div>
+                <div><strong>GPA:</strong> {thesis.studentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {thesis.studentId?.accumulatedCredits ?? thesis.studentId?.creditsAccumulated ?? '—'}</div>
                 <div><strong>Email:</strong> {thesis.studentId?.userId?.email || '—'}</div>
               </div>
 
@@ -1533,7 +1533,7 @@ const LecturerThesisEvaluationDetailPage = () => {
                   <div><strong>MSSV:</strong> {thesis.secondStudentId?.studentCode}</div>
                   <div><strong>Lớp:</strong> {thesis.secondStudentId?.className || '—'}</div>
                   <div><strong>Ngành:</strong> {thesis.secondStudentId?.major || thesis.secondStudentId?.department || '—'}</div>
-                  <div><strong>GPA:</strong> {thesis.secondStudentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {thesis.secondStudentId?.creditsAccumulated ?? '—'}</div>
+                  <div><strong>GPA:</strong> {thesis.secondStudentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {thesis.secondStudentId?.accumulatedCredits ?? thesis.secondStudentId?.creditsAccumulated ?? '—'}</div>
                   <div><strong>Email:</strong> {thesis.secondStudentId?.userId?.email || '—'}</div>
                 </div>
               ) : (

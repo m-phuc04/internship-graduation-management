@@ -1795,7 +1795,7 @@ const TbmThesisManagement = () => {
                                 <th className="py-3.5 px-4 min-w-[240px]">Tên đề tài KLTN</th>
                                 <th className="py-3.5 px-4 min-w-[140px]">Lĩnh vực</th>
                                 <th className="py-3.5 px-4 min-w-[200px]">Mô tả / Yêu cầu</th>
-                                <th className="py-3.5 px-4 min-w-[230px]">Nhóm SV đăng ký nhận (FIFO)</th>
+                                <th className="py-3.5 px-4 min-w-[230px]">Nhóm SV đăng ký nhận</th>
                                 <th className="py-3.5 px-4 whitespace-nowrap">Trạng thái</th>
                                 <th className="py-3.5 px-4 text-right whitespace-nowrap w-16"></th>
                               </tr>
@@ -2066,7 +2066,7 @@ const TbmThesisManagement = () => {
                         <th className="py-3.5 px-3 min-w-[130px] max-w-[170px]">Lĩnh vực</th>
                         <th className="py-3.5 px-3 min-w-[150px] max-w-[180px]">Giảng viên hướng dẫn</th>
                         <th className="py-3.5 px-4 min-w-[220px] max-w-xs">Mô tả / Yêu cầu</th>
-                        <th className="py-3.5 px-3 min-w-[180px] max-w-[230px]">Nhóm SV đăng ký (FIFO)</th>
+                        <th className="py-3.5 px-3 min-w-[180px] max-w-[230px]">Nhóm SV đăng ký</th>
                         <th className="py-3.5 px-3 min-w-[110px] whitespace-nowrap">Trạng thái</th>
                         <th className="py-3.5 px-3 w-16 text-right whitespace-nowrap"></th>
                       </tr>
@@ -2428,7 +2428,7 @@ const TbmThesisManagement = () => {
                           {/* Registered Groups (if any) */}
                           {topic.registeredGroups?.length > 0 && (
                             <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs ml-8.5 space-y-1">
-                              <div className="text-[10px] text-slate-400 uppercase font-bold">Nhóm SV đăng ký (FIFO):</div>
+                              <div className="text-[10px] text-slate-400 uppercase font-bold">Nhóm SV đăng ký:</div>
                               {topic.registeredGroups.map((g) => (
                                 <div key={g._id} className="text-[11px] text-slate-700">
                                   <span className="font-bold text-[#102d7d]">N{g.groupOrder}:</span>{' '}
@@ -3056,7 +3056,7 @@ const TbmThesisManagement = () => {
             {/* List of FIFO registered groups */}
             <div>
               <h4 className="text-xs font-bold text-slate-900 mb-2 flex items-center justify-between">
-                <span>Danh sách sinh viên đã đăng ký (FIFO theo thứ tự)</span>
+                <span>Danh sách sinh viên đã đăng ký</span>
                 <span className="text-[11px] font-normal text-slate-500">
                   {selectedTopic.registeredGroups?.length || 0} nhóm đã đăng ký
                 </span>
@@ -3340,7 +3340,7 @@ const TbmThesisManagement = () => {
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">Chỉnh Sửa Tên Đề Tài KLTN</h3>
-                  <p className="text-xs text-slate-500">Cập nhật tên đề tài. Thứ tự FIFO và danh sách SV đăng ký được giữ nguyên.</p>
+                  <p className="text-xs text-slate-500">Cập nhật tên đề tài. Thứ tự và danh sách SV đăng ký được giữ nguyên.</p>
                 </div>
               </div>
               <button

@@ -5482,7 +5482,7 @@ const LecturerThesesPage = () => {
                   <div><strong>MSSV:</strong> {targetThesis.studentId?.studentCode}</div>
                   <div><strong>Lớp:</strong> {targetThesis.studentId?.className || '—'}</div>
                   <div><strong>Ngành:</strong> {targetThesis.studentId?.major || targetThesis.studentId?.department || '—'}</div>
-                  <div><strong>GPA:</strong> {targetThesis.studentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.studentId?.creditsAccumulated ?? '—'}</div>
+                  <div><strong>GPA:</strong> {targetThesis.studentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.studentId?.accumulatedCredits ?? targetThesis.studentId?.creditsAccumulated ?? '—'}</div>
                   <div><strong>Email:</strong> {targetThesis.studentId?.userId?.email || '—'}</div>
                 </div>
 
@@ -5504,7 +5504,7 @@ const LecturerThesesPage = () => {
                     <div><strong>MSSV:</strong> {targetThesis.secondStudentId?.studentCode}</div>
                     <div><strong>Lớp:</strong> {targetThesis.secondStudentId?.className || '—'}</div>
                     <div><strong>Ngành:</strong> {targetThesis.secondStudentId?.major || targetThesis.secondStudentId?.department || '—'}</div>
-                    <div><strong>GPA:</strong> {targetThesis.secondStudentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.secondStudentId?.creditsAccumulated ?? '—'}</div>
+                    <div><strong>GPA:</strong> {targetThesis.secondStudentId?.gpa ?? '—'} • <strong>Tín chỉ:</strong> {targetThesis.secondStudentId?.accumulatedCredits ?? targetThesis.secondStudentId?.creditsAccumulated ?? '—'}</div>
                     <div><strong>Email:</strong> {targetThesis.secondStudentId?.userId?.email || '—'}</div>
                   </div>
                 ) : (
@@ -6046,7 +6046,7 @@ const LecturerThesesPage = () => {
               {/* Registered Groups List (FIFO) */}
               <div>
                 <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-2">
-                  Danh sách nhóm sinh viên đăng ký (Thứ tự FIFO)
+                  Danh sách nhóm sinh viên đăng ký
                 </label>
                 {selectedTopicDetail.registeredGroups?.length > 0 ? (
                   <div className="space-y-3">
@@ -6351,7 +6351,7 @@ const LecturerThesesPage = () => {
                 <div>
                   <h3 className="text-base font-bold text-slate-900">Chỉnh Sửa Đề Tài KLTN</h3>
                   <p className="text-xs text-slate-500">
-                    Chỉnh sửa tên đề tài trực tiếp. Kể cả khi đã có sinh viên đăng ký, thứ tự FIFO và thông tin khóa luận vẫn được bảo lưu.
+                    Chỉnh sửa tên đề tài trực tiếp. Kể cả khi đã có sinh viên đăng ký, thứ tự đăng ký và thông tin khóa luận vẫn được bảo lưu.
                   </p>
                 </div>
               </div>
@@ -6430,7 +6430,7 @@ const LecturerThesesPage = () => {
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl text-xs text-[#102d7d] flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-[#123891] shrink-0 mt-0.5" />
                 <span>
-                  Sau khi lưu, tên đề tài sẽ được cập nhật trực tiếp trên hệ thống. Bản ghi đề tài được giữ nguyên (ID, danh sách sinh viên đăng ký, thứ tự đăng ký FIFO, tiến độ và tài liệu liên quan không đổi).
+                  Sau khi lưu, tên đề tài sẽ được cập nhật trực tiếp trên hệ thống. Bản ghi đề tài được giữ nguyên (ID, danh sách sinh viên đăng ký, thứ tự đăng ký, tiến độ và tài liệu liên quan không đổi).
                 </span>
               </div>
 
@@ -6463,7 +6463,7 @@ const LecturerThesesPage = () => {
       <ConfirmDialog
         isOpen={confirmEditTopicDialogOpen}
         title="Xác nhận đổi tên đề tài"
-        message={`Bạn có chắc chắn muốn đổi tên đề tài thành "${editTopicTitle}" không? Thứ tự FIFO và danh sách sinh viên đăng ký sẽ được giữ nguyên.`}
+        message={`Bạn có chắc chắn muốn đổi tên đề tài thành "${editTopicTitle}" không? Danh sách và thứ tự sinh viên đăng ký sẽ được giữ nguyên.`}
         confirmText="Xác nhận lưu"
         cancelText="Hủy bỏ"
         isDanger={false}
