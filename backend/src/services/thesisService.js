@@ -11,6 +11,7 @@ import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
 import { formatTopicTitle } from "../utils/textUtils.js";
+import { logActivity } from "./logService.js";
 
 // ====================
 // Active Thesis Statuses
@@ -3929,32 +3930,115 @@ const rejectTopicByTbm = async (topicId, tbmUserId, reason = "") => {
 };
 
 /**
- * Cập nhật thông tin đề tài trực tiếp (TBM hoặc ADMIN)
+ * Kiểm tra số lượng sinh viên đã đăng ký vào từng đề tài dựa trên dữ liệu thực tế trong database
+ * Áp dụng thống nhất cho cả TBM và GVHD
  */
-const updateTopic = async (topicId, userId, updateData = {}) => {
+export const checkTopicHasRegisteredStudents = async (topic) => {
+  if (!topic) return false;
+
+  // 1. Kiểm tra registeredGroups trong đề tài
+  if (
+    Array.isArray(topic.registeredGroups) &&
+    topic.registeredGroups.some((g) => g.status !== "CANCELLED")
+  ) {
+    return true;
+  }
+
+  // 2. Kiểm tra currentGroups
+  if (typeof topic.currentGroups === "number" && topic.currentGroups > 0) {
+    return true;
+  }
+
+  // 3. Kiểm tra số bản ghi Thesis thực tế trong database
+  const count = await Thesis.countDocuments({
+    topicId: topic._id,
+    status: { $nin: ["REJECTED", "CANCELLED"] },
+  });
+  if (count > 0) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Cập nhật thông tin đề tài trực tiếp (TBM, ADMIN hoặc GVHD quản lý đề tài)
+ */
+const updateTopic = async (topicId, userId, updateData = {}, req = null) => {
   const topic = await ThesisTopic.findById(topicId);
   if (!topic) {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
 
-  if (updateData.title && updateData.title.trim()) {
-    topic.title = formatTopicTitle(updateData.title);
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new AppError("Người dùng không hợp lệ", 401);
   }
+
+  // Phân quyền Backend:
+  // - GVHD chỉ được thao tác với đề tài thuộc quyền quản lý của mình
+  // - TBM/ADMIN quản lý trong phạm vi bộ môn / hệ thống
+  if (user.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId });
+    const supervisorLecturerId = topic.supervisorId?._id || topic.supervisorId;
+    if (
+      !lecturer ||
+      !supervisorLecturerId ||
+      supervisorLecturerId.toString() !== lecturer._id.toString()
+    ) {
+      throw new AppError("Bạn chỉ có quyền chỉnh sửa đề tài do chính mình quản lý", 403);
+    }
+  } else if (user.role !== "TBM" && user.role !== "ADMIN") {
+    throw new AppError("Bạn không có quyền chỉnh sửa đề tài này", 403);
+  }
+
+  const oldTitle = topic.title;
+  let isTitleChanged = false;
+  let newTitle = oldTitle;
+
+  if (updateData.title && updateData.title.trim()) {
+    const formattedTitle = formatTopicTitle(updateData.title);
+    if (formattedTitle !== oldTitle) {
+      topic.title = formattedTitle;
+      newTitle = formattedTitle;
+      isTitleChanged = true;
+    }
+  }
+
   if (updateData.description !== undefined) {
     topic.description = updateData.description ? updateData.description.trim() : null;
   }
+
   if (updateData.status && ["PENDING", "APPROVED", "REJECTED"].includes(updateData.status)) {
-    topic.status = updateData.status;
+    if (user.role === "TBM" || user.role === "ADMIN") {
+      topic.status = updateData.status;
+    }
   }
 
+  // Cập nhật trên chính bản ghi đề tài hiện tại, không tạo đề tài mới, không đổi mã định danh
   await topic.save();
 
   // Đồng bộ tiêu đề sang Thesis nếu đã có nhóm sinh viên đăng ký
-  if (updateData.title && topic.registeredGroups && topic.registeredGroups.length > 0) {
-    const thesisIds = topic.registeredGroups.map((g) => g.thesisId).filter(Boolean);
+  // Không làm mất danh sách sinh viên đã đăng ký, không thay đổi thứ tự FIFO
+  if (isTitleChanged) {
+    const thesisIds = (topic.registeredGroups || []).map((g) => g.thesisId).filter(Boolean);
     if (thesisIds.length > 0) {
-      await Thesis.updateMany({ _id: { $in: thesisIds } }, { thesisTitle: topic.title });
+      await Thesis.updateMany({ _id: { $in: thesisIds } }, { thesisTitle: newTitle });
     }
+    await Thesis.updateMany({ topicId: topic._id }, { thesisTitle: newTitle });
+
+    // Bắt buộc ghi Log khi đổi tên đề tài thành công
+    const roleDisplay = user.role === "LECTURER" ? "GVHD" : user.role;
+    await logActivity(req, {
+      userId: user._id,
+      role: roleDisplay,
+      action: "UPDATE_THESIS_TITLE",
+      module: "THESIS",
+      targetId: topic._id,
+      targetModel: "ThesisTopic",
+      status: "SUCCESS",
+      description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | ID tài khoản: ${user._id} | ID đề tài: ${topic._id} | Tên cũ: "${oldTitle}" | Tên mới: "${newTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
+    });
   }
 
   return topic;
@@ -4030,6 +4114,12 @@ const requestDeleteTopicByLecturer = async (topicId, userId, { reason = "" } = {
     throw new AppError("Bạn không có quyền xóa đề tài này", 403);
   }
 
+  // Kiểm tra số lượng sinh viên đã đăng ký vào đề tài
+  const hasRegisteredStudents = await checkTopicHasRegisteredStudents(topic);
+  if (hasRegisteredStudents) {
+    throw new AppError("Không thể xóa đề tài vì đã có sinh viên đăng ký.", 400);
+  }
+
   topic.deleteRequest = {
     reason: reason?.trim() || "Giảng viên yêu cầu xóa đề tài",
     requestedAt: new Date(),
@@ -4067,7 +4157,7 @@ const requestDeleteTopicByLecturer = async (topicId, userId, { reason = "" } = {
 /**
  * TBM phê duyệt yêu cầu chỉnh sửa đề tài
  */
-const approveEditTopicByTbm = async (topicId, tbmUserId) => {
+const approveEditTopicByTbm = async (topicId, tbmUserId, req = null) => {
   const topic = await ThesisTopic.findById(topicId).populate({
     path: "supervisorId",
     populate: { path: "userId", select: "fullName email" },
@@ -4084,6 +4174,7 @@ const approveEditTopicByTbm = async (topicId, tbmUserId) => {
   const oldTitle = topic.title;
   const newTitle = formatTopicTitle(topic.editRequest.newTitle);
   const newDesc = topic.editRequest.newDescription;
+  const isTitleChanged = newTitle && newTitle !== oldTitle;
 
   topic.title = newTitle;
   if (newDesc !== undefined) {
@@ -4139,6 +4230,25 @@ const approveEditTopicByTbm = async (topicId, tbmUserId) => {
         console.warn("Notification error to students on topic edit:", stErr.message);
       }
     }
+  }
+
+  // Đồng bộ sang bất kỳ Thesis nào liên kết với topic
+  await Thesis.updateMany({ topicId: topic._id }, { thesisTitle: topic.title });
+
+  // Ghi Log khi đổi tên đề tài thành công
+  if (isTitleChanged) {
+    const tbmUser = await User.findById(tbmUserId);
+    const tbmName = tbmUser?.fullName || "Trưởng bộ môn";
+    await logActivity(req, {
+      userId: tbmUserId,
+      role: "TBM",
+      action: "UPDATE_THESIS_TITLE",
+      module: "THESIS",
+      targetId: topic._id,
+      targetModel: "ThesisTopic",
+      status: "SUCCESS",
+      description: `Người thực hiện: ${tbmName} | Vai trò: TBM | ID tài khoản: ${tbmUserId} | ID đề tài: ${topic._id} | Tên cũ: "${oldTitle}" | Tên mới: "${newTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
+    });
   }
 
   // Gửi thông báo đến GVHD
@@ -4222,7 +4332,7 @@ const rejectEditTopicByTbm = async (topicId, tbmUserId, reason = "") => {
 /**
  * TBM phê duyệt yêu cầu xóa đề tài
  */
-const approveDeleteTopicByTbm = async (topicId, tbmUserId) => {
+const approveDeleteTopicByTbm = async (topicId, tbmUserId, req = null) => {
   const topic = await ThesisTopic.findById(topicId).populate({
     path: "supervisorId",
     populate: { path: "userId", select: "fullName email" },
@@ -4236,7 +4346,30 @@ const approveDeleteTopicByTbm = async (topicId, tbmUserId) => {
     throw new AppError("Đề tài không có yêu cầu xóa đang chờ duyệt", 400);
   }
 
+  const tbmUser = await User.findById(tbmUserId);
+  const tbmName = tbmUser?.fullName || "Trưởng bộ môn";
   const topicTitle = topic.title;
+  const topicIdCopy = topic._id;
+
+  // KIỂM TRA SỐ LƯỢNG SINH VIÊN ĐÃ ĐĂNG KÝ VÀO ĐỀ TÀI DỰA TRÊN DỮ LIỆU THỰC TẾ TRONG DATABASE
+  const hasRegisteredStudents = await checkTopicHasRegisteredStudents(topic);
+
+  if (hasRegisteredStudents) {
+    // Nếu thao tác xóa bị từ chối do đề tài đã có sinh viên đăng ký, không xóa dữ liệu và ghi Log FAILED
+    await logActivity(req, {
+      userId: tbmUserId,
+      role: "TBM",
+      action: "DELETE_THESIS",
+      module: "THESIS",
+      targetId: topicIdCopy,
+      targetModel: "ThesisTopic",
+      status: "FAILED",
+      errorMessage: "Không thể xóa đề tài vì đã có sinh viên đăng ký.",
+      description: `Người thực hiện: ${tbmName} | Vai trò: TBM | ID tài khoản: ${tbmUserId} | ID đề tài: ${topicIdCopy} | Tên đề tài: "${topicTitle}" | Thao tác phê duyệt xóa bị từ chối do đề tài đã có sinh viên đăng ký`,
+    });
+
+    throw new AppError("Không thể xóa đề tài vì đã có sinh viên đăng ký.", 400);
+  }
 
   // Gửi thông báo đến GVHD trước khi xóa
   try {
@@ -4262,61 +4395,19 @@ const approveDeleteTopicByTbm = async (topicId, tbmUserId) => {
     console.warn("Notification error on approve topic delete:", err.message);
   }
 
-  // Xóa các Thesis tạo từ topic này (nếu có), giải phóng trạng thái đăng ký của sinh viên và gửi thông báo
-  if (topic.registeredGroups && topic.registeredGroups.length > 0) {
-    const thesisIds = topic.registeredGroups.map((g) => g.thesisId).filter(Boolean);
-    if (thesisIds.length > 0) {
-      try {
-        const theses = await Thesis.find({ _id: { $in: thesisIds } })
-          .populate({ path: "studentId", populate: { path: "userId" } })
-          .populate({ path: "secondStudentId", populate: { path: "userId" } });
-
-        for (const th of theses) {
-          // Reset trạng thái đăng ký của SV1
-          if (th.studentId?._id) {
-            await Student.findByIdAndUpdate(th.studentId._id, { thesisRegistered: false });
-          }
-          const s1UserId = th.studentId?.userId?._id || th.studentId?.userId;
-          if (s1UserId) {
-            await notificationService.createNotification({
-              recipientId: s1UserId,
-              senderId: tbmUserId || null,
-              type: "THESIS",
-              title: "Đề tài khóa luận đã bị xóa",
-              message: `Đề tài "${topicTitle}" mà bạn đã đăng ký đã được xóa bởi Trưởng Bộ Môn. Vui lòng chọn và đăng ký đề tài khác.`,
-              referenceId: null,
-              referenceModel: null,
-              link: "/student/thesis/register",
-            });
-          }
-
-          // Reset trạng thái đăng ký của SV2 (nếu có)
-          if (th.secondStudentId?._id) {
-            await Student.findByIdAndUpdate(th.secondStudentId._id, { thesisRegistered: false });
-          }
-          const s2UserId = th.secondStudentId?.userId?._id || th.secondStudentId?.userId;
-          if (s2UserId) {
-            await notificationService.createNotification({
-              recipientId: s2UserId,
-              senderId: tbmUserId || null,
-              type: "THESIS",
-              title: "Đề tài khóa luận đã bị xóa",
-              message: `Đề tài "${topicTitle}" mà bạn đã đăng ký đã được xóa bởi Trưởng Bộ Môn. Vui lòng chọn và đăng ký đề tài khác.`,
-              referenceId: null,
-              referenceModel: null,
-              link: "/student/thesis/register",
-            });
-          }
-
-          await Thesis.findByIdAndDelete(th._id);
-        }
-      } catch (stErr) {
-        console.warn("Error handling students on topic delete approval:", stErr.message);
-      }
-    }
-  }
-
   await ThesisTopic.findByIdAndDelete(topicId);
+
+  // Bắt buộc ghi Log khi xóa đề tài thành công
+  await logActivity(req, {
+    userId: tbmUserId,
+    role: "TBM",
+    action: "DELETE_THESIS",
+    module: "THESIS",
+    targetId: topicIdCopy,
+    targetModel: "ThesisTopic",
+    status: "SUCCESS",
+    description: `Người thực hiện: ${tbmName} | Vai trò: TBM | ID tài khoản: ${tbmUserId} | ID đề tài: ${topicIdCopy} | Tên đề tài trước khi xóa: "${topicTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
+  });
 
   return { success: true, message: `Đã phê duyệt xóa đề tài "${topicTitle}" thành công` };
 };
@@ -4373,9 +4464,9 @@ const rejectDeleteTopicByTbm = async (topicId, tbmUserId, reason = "") => {
 };
 
 /**
- * Xóa đề tài trực tiếp (TBM hoặc GVHD) - Tự động gửi thông báo cho GVHD và SV
+ * Xóa đề tài trực tiếp (TBM hoặc GVHD) - Kiểm tra số lượng sinh viên đã đăng ký và ghi Log
  */
-const deleteTopic = async (topicId, userId) => {
+const deleteTopic = async (topicId, userId, req = null) => {
   const topic = await ThesisTopic.findById(topicId).populate({
     path: "supervisorId",
     populate: { path: "userId", select: "fullName email" },
@@ -4385,9 +4476,53 @@ const deleteTopic = async (topicId, userId) => {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
 
-  const topicTitle = topic.title;
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new AppError("Người dùng không hợp lệ", 401);
+  }
 
-  // Gửi thông báo cho Giảng viên hướng dẫn của đề tài
+  // Phân quyền Backend:
+  // - GVHD chỉ được xóa đề tài do chính mình quản lý
+  // - TBM/ADMIN được xóa trong phạm vi bộ môn / hệ thống
+  if (user.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId });
+    const supervisorLecturerId = topic.supervisorId?._id || topic.supervisorId;
+    if (
+      !lecturer ||
+      !supervisorLecturerId ||
+      supervisorLecturerId.toString() !== lecturer._id.toString()
+    ) {
+      throw new AppError("Bạn chỉ có quyền xóa đề tài do chính mình quản lý", 403);
+    }
+  } else if (user.role !== "TBM" && user.role !== "ADMIN") {
+    throw new AppError("Bạn không có quyền xóa đề tài này", 403);
+  }
+
+  const roleDisplay = user.role === "LECTURER" ? "GVHD" : user.role;
+  const topicTitle = topic.title;
+  const topicIdCopy = topic._id;
+
+  // KIỂM TRA SỐ LƯỢNG SINH VIÊN ĐÃ ĐĂNG KÝ VÀO ĐỀ TÀI DỰA TRÊN DỮ LIỆU THỰC TẾ TRONG DATABASE
+  const hasRegisteredStudents = await checkTopicHasRegisteredStudents(topic);
+
+  if (hasRegisteredStudents) {
+    // Nếu thao tác xóa bị từ chối do đề tài đã có sinh viên đăng ký, không xóa dữ liệu và ghi Log FAILED
+    await logActivity(req, {
+      userId: user._id,
+      role: roleDisplay,
+      action: "DELETE_THESIS",
+      module: "THESIS",
+      targetId: topicIdCopy,
+      targetModel: "ThesisTopic",
+      status: "FAILED",
+      errorMessage: "Không thể xóa đề tài vì đã có sinh viên đăng ký.",
+      description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | ID tài khoản: ${user._id} | ID đề tài: ${topicIdCopy} | Tên đề tài: "${topicTitle}" | Thao tác xóa bị từ chối do đề tài đã có sinh viên đăng ký`,
+    });
+
+    throw new AppError("Không thể xóa đề tài vì đã có sinh viên đăng ký.", 400);
+  }
+
+  // Gửi thông báo cho Giảng viên hướng dẫn của đề tài (nếu TBM/ADMIN thực hiện xóa)
   try {
     let recipientUserId = topic.supervisorId?.userId?._id || topic.supervisorId?.userId;
     if (!recipientUserId && topic.supervisorId) {
@@ -4395,13 +4530,13 @@ const deleteTopic = async (topicId, userId) => {
       recipientUserId = lec?.userId;
     }
 
-    if (recipientUserId) {
+    if (recipientUserId && recipientUserId.toString() !== userId.toString()) {
       await notificationService.createNotification({
         recipientId: recipientUserId,
         senderId: userId || null,
         type: "THESIS",
         title: "Đề tài KLTN đã bị xóa",
-        message: `Đề tài "${topicTitle}" của bạn đã bị xóa khỏi hệ thống.`,
+        message: `Đề tài "${topicTitle}" của bạn đã bị xóa khỏi hệ thống bởi ${user.fullName}.`,
         referenceId: null,
         referenceModel: null,
         link: "/lecturer/theses?tab=topics",
@@ -4411,61 +4546,21 @@ const deleteTopic = async (topicId, userId) => {
     console.warn("Notification error on topic deletion:", err.message);
   }
 
-  // Xóa các Thesis tạo từ topic này (nếu có), giải phóng sinh viên và gửi thông báo
-  if (topic.registeredGroups && topic.registeredGroups.length > 0) {
-    const thesisIds = topic.registeredGroups.map((g) => g.thesisId).filter(Boolean);
-    if (thesisIds.length > 0) {
-      try {
-        const theses = await Thesis.find({ _id: { $in: thesisIds } })
-          .populate({ path: "studentId", populate: { path: "userId" } })
-          .populate({ path: "secondStudentId", populate: { path: "userId" } });
-
-        for (const th of theses) {
-          if (th.studentId?._id) {
-            await Student.findByIdAndUpdate(th.studentId._id, { thesisRegistered: false });
-          }
-          const s1UserId = th.studentId?.userId?._id || th.studentId?.userId;
-          if (s1UserId) {
-            await notificationService.createNotification({
-              recipientId: s1UserId,
-              senderId: userId || null,
-              type: "THESIS",
-              title: "Đề tài khóa luận đã bị xóa",
-              message: `Đề tài "${topicTitle}" mà bạn đã đăng ký đã bị xóa. Vui lòng chọn và đăng ký đề tài khác.`,
-              referenceId: null,
-              referenceModel: null,
-              link: "/student/thesis/register",
-            });
-          }
-
-          if (th.secondStudentId?._id) {
-            await Student.findByIdAndUpdate(th.secondStudentId._id, { thesisRegistered: false });
-          }
-          const s2UserId = th.secondStudentId?.userId?._id || th.secondStudentId?.userId;
-          if (s2UserId) {
-            await notificationService.createNotification({
-              recipientId: s2UserId,
-              senderId: userId || null,
-              type: "THESIS",
-              title: "Đề tài khóa luận đã bị xóa",
-              message: `Đề tài "${topicTitle}" mà bạn đã đăng ký đã bị xóa. Vui lòng chọn và đăng ký đề tài khác.`,
-              referenceId: null,
-              referenceModel: null,
-              link: "/student/thesis/register",
-            });
-          }
-
-          await Thesis.findByIdAndDelete(th._id);
-        }
-      } catch (stErr) {
-        console.warn("Error handling students on direct topic delete:", stErr.message);
-      }
-    }
-  }
-
   await ThesisTopic.findByIdAndDelete(topicId);
 
-  return { success: true, message: `Đề tài "${topicTitle}" đã bị xóa thành công` };
+  // Bắt buộc ghi Log khi xóa đề tài thành công
+  await logActivity(req, {
+    userId: user._id,
+    role: roleDisplay,
+    action: "DELETE_THESIS",
+    module: "THESIS",
+    targetId: topicIdCopy,
+    targetModel: "ThesisTopic",
+    status: "SUCCESS",
+    description: `Người thực hiện: ${user.fullName} | Vai trò: ${roleDisplay} | ID tài khoản: ${user._id} | ID đề tài: ${topicIdCopy} | Tên đề tài trước khi xóa: "${topicTitle}" | Thời gian: ${new Date().toISOString()} | Kết quả: thành công`,
+  });
+
+  return { success: true, message: `Đã xóa đề tài "${topicTitle}" thành công` };
 };
 
 /**
@@ -6251,6 +6346,7 @@ export default {
   rejectDeleteTopicByTbm,
   getApprovedTopicsForStudent,
   registerTopicByStudent,
+  checkTopicHasRegisteredStudents,
   cancelExpiredThesis,
   cancelExpiredThesisByStudent,
   cleanupExpiredTheses,
