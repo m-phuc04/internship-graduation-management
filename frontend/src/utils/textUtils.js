@@ -31,32 +31,6 @@ export const formatTopicTitle = (str) => {
   });
 };
 
-/**
- * Chuẩn hóa chuỗi nhập liệu thô chứa danh sách đề tài (nhiều dòng hoặc phân tách dấu phẩy).
- * Giữ nguyên cấu trúc các dòng khi người dùng nhập hoặc dán nhiều đề tài cùng lúc.
- *
- * @param {string} rawStr - Chuỗi nhiều dòng hoặc dấu phẩy
- * @returns {string} - Chuỗi đã được chuẩn hóa từng dòng
- */
-export const formatRawTopicInput = (rawStr) => {
-  if (!rawStr || typeof rawStr !== "string") return "";
-
-  const lines = rawStr.split(/\r?\n/);
-  return lines
-    .map((line) => {
-      // Chuẩn hóa khoảng trắng ngang trong dòng (giữ nguyên ngắt dòng)
-      const cleaned = line
-        .replace(/[\u200B-\u200D\uFEFF]/g, "")
-        .replace(/[^\S\r\n]+/g, " ");
-
-      return cleaned.replace(/\p{L}+/gu, (word) => {
-        return word.charAt(0).toLocaleUpperCase("vi") + word.slice(1).toLocaleLowerCase("vi");
-      });
-    })
-    .join("\n");
-};
-
 export default {
   formatTopicTitle,
-  formatRawTopicInput,
 };

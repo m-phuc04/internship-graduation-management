@@ -18,7 +18,7 @@ import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Pagination from '../../components/common/Pagination';
 
 import getFileUrl from '../../utils/fileUrlHelper';
-import { formatTopicTitle, formatRawTopicInput } from '../../utils/textUtils';
+import { formatTopicTitle } from '../../utils/textUtils';
 
 import {
   Award,
@@ -47,7 +47,6 @@ import {
   Paperclip,
   ChevronDown,
   Trash2,
-  Lock,
 } from 'lucide-react';
 
 const LecturerThesesPage = () => {

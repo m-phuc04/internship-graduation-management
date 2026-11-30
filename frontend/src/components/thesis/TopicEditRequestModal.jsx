@@ -5,8 +5,6 @@ import {
   Clock,
   Check,
   X,
-  AlertCircle,
-  ArrowRight,
   User,
   Calendar,
   FileText,

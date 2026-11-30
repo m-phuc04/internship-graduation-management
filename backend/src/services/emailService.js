@@ -240,31 +240,6 @@ Email tự động từ Hệ thống Quản lý Thực tập & Khóa luận Tố
 };
 
 /**
- * Gửi email thông báo hàng loạt đến danh sách người dùng
- * @param {Array<{email: string, fullName: string}>} recipients
- * @param {Object} emailData
- */
-export const sendBatchNotificationEmail = async (recipients, emailData) => {
-  if (!Array.isArray(recipients) || recipients.length === 0) return;
-
-  const validRecipients = recipients.filter((r) => r && r.email && r.email.trim());
-  if (validRecipients.length === 0) return;
-
-  // Gửi bất đồng bộ không chặn luồng chính
-  Promise.allSettled(
-    validRecipients.map((r) =>
-      sendNotificationEmail({
-        ...emailData,
-        to: r.email,
-        recipientName: r.fullName || "Người dùng",
-      }),
-    ),
-  ).catch((err) => {
-    console.error("[EmailService] Batch send error:", err.message);
-  });
-};
-
-/**
  * Gửi email đặt lại mật khẩu mới cho Sinh viên hoặc Giảng viên
  */
 export const sendPasswordResetEmail = async ({
@@ -676,7 +651,6 @@ Thời gian: ${sentTimeStr}
 
 export default {
   sendNotificationEmail,
-  sendBatchNotificationEmail,
   sendPasswordResetEmail,
   sendAccountCreationEmail,
   sendStudentRegistrationEmail,

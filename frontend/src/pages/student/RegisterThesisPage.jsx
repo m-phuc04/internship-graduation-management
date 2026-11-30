@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import thesisApi from '../../api/thesisApi';
 import { useToast } from '../../context/ToastContext';
-import { useAuth } from '../../context/AuthContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { formatDateVN, formatFullDateVN } from '../../utils/dateUtils';
 import { formatTopicTitle } from '../../utils/textUtils';
@@ -23,7 +22,6 @@ import {
 } from 'lucide-react';
 
 const RegisterThesisPage = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { currentTerm } = useAcademicTerm();

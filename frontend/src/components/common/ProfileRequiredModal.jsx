@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, ArrowRight, ShieldAlert } from 'lucide-react';
+import { ArrowRight, ShieldAlert } from 'lucide-react';
 
 /**
  * Modal bắt buộc hoàn thiện hồ sơ cá nhân sau khi sinh viên đăng nhập

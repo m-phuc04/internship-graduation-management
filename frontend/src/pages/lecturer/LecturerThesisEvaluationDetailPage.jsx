@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import thesisApi from '../../api/thesisApi';
 import thesisProgressApi from '../../api/thesisProgressApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
@@ -34,7 +34,6 @@ import {
 
 const LecturerThesisEvaluationDetailPage = () => {
   const { id } = useParams();
-  const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
 

@@ -46,7 +46,7 @@ import {
 
 const TbmThesisManagement = () => {
   const { showToast } = useToast();
-  const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
+  const { currentTerm } = useAcademicTerm();
   const [searchParams] = useSearchParams();
 
   // Tab State: 'PROPOSED_TOPICS' | 'PRIVATE_REVIEWER' | 'COUNCIL_REVIEWER'

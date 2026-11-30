@@ -46,7 +46,6 @@ import LecturerDashboard from './pages/lecturer/LecturerDashboard';
 import LecturerNewsManagement from './pages/lecturer/LecturerNewsManagement';
 import ProfilePage from './pages/ProfilePage';
 import PublicProfilePage from './pages/PublicProfilePage';
-import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import NewsDetailPage from './pages/NewsDetailPage';
 

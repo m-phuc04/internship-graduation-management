@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import newsApi from '../../api/newsApi';
 import {
@@ -17,7 +16,6 @@ import {
 } from 'lucide-react';
 
 const LecturerNewsManagement = () => {
-  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [newsList, setNewsList] = useState([]);

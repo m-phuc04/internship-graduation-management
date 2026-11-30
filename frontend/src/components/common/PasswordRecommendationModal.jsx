@@ -1,5 +1,5 @@
 import React from 'react';
-import { KeyRound, ShieldAlert, ArrowRight, Clock } from 'lucide-react';
+import { KeyRound, ArrowRight, Clock } from 'lucide-react';
 
 /**
  * Modal khuyến nghị đổi mật khẩu cho Sinh viên

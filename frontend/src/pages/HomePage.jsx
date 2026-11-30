@@ -24,8 +24,6 @@ import {
   ExternalLink,
   CheckCircle2,
   Mail,
-  UserPlus,
-  LogIn,
 } from 'lucide-react';
 
 const HomePage = ({ initialMode = 'LOGIN' }) => {

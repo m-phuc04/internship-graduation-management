@@ -15,9 +15,7 @@ import {
   RefreshCw,
   Lock,
   Unlock,
-  AlertCircle,
   CheckCircle2,
-  Clock,
   AlertTriangle,
 } from 'lucide-react';
 

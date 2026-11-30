@@ -11,6 +11,7 @@ import {
   GraduationCap,
   CheckCircle2,
   XCircle,
+  AlertCircle,
 } from 'lucide-react';
 
 const InternshipDetailModal = ({
