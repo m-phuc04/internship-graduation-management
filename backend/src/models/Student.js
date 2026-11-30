@@ -19,7 +19,7 @@ const studentSchema = new mongoose.Schema(
 
     className: {
       type: String,
-      required: [true, "Lớp là bắt buộc"],
+      default: "Chưa cập nhật",
       trim: true,
     },
 

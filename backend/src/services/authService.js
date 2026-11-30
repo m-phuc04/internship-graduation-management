@@ -238,6 +238,7 @@ const register = async ({ studentCode, code, mssv, email }) => {
           const newRandomPassword = generateRandomPassword(8);
           const newHashedPassword = await bcrypt.hash(newRandomPassword, 12);
           linkedUser.password = newHashedPassword;
+          linkedUser.mustChangePassword = true;
           await linkedUser.save();
 
           const emailRes = await emailService.sendStudentRegistrationEmail({
@@ -291,7 +292,7 @@ const register = async ({ studentCode, code, mssv, email }) => {
       password: hashedPassword,
       role: "STUDENT",
       isActive: true,
-      mustChangePassword: false,
+      mustChangePassword: true,
     });
 
     let student = null;
@@ -389,6 +390,7 @@ const resendRegistrationEmail = async ({ studentCode, email }) => {
   const newRandomPassword = generateRandomPassword(8);
   const hashedPassword = await bcrypt.hash(newRandomPassword, 12);
   user.password = hashedPassword;
+  user.mustChangePassword = true;
   await user.save();
 
   const emailRes = await emailService.sendStudentRegistrationEmail({

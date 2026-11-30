@@ -139,12 +139,13 @@ const createStudent = async ({
   accumulatedCredits = 0,
   prerequisiteCompleted = false,
 }) => {
-  if (!fullName || !email || !studentCode || !className) {
-    throw new AppError("Vui lòng điền đầy đủ thông tin bắt buộc (Họ tên, Email, MSSV, Lớp)", 400);
+  if (!fullName || !email || !studentCode) {
+    throw new AppError("Vui lòng điền đầy đủ thông tin bắt buộc (Họ tên, Email, MSSV)", 400);
   }
 
   const normalizedEmail = email.trim().toLowerCase();
   const normalizedCode = studentCode.trim();
+  const finalClassName = className && typeof className === "string" && className.trim() ? className.trim() : "Chưa cập nhật";
 
   // Kiểm tra tính duy nhất của email
   const existingUser = await User.findOne({ email: normalizedEmail });
@@ -189,7 +190,7 @@ const createStudent = async ({
     const student = await Student.create({
       userId: user._id,
       studentCode: normalizedCode,
-      className: className.trim(),
+      className: finalClassName,
       gpa: Number(gpa) || 0,
       accumulatedCredits: Number(accumulatedCredits) || 0,
       prerequisiteCompleted: Boolean(prerequisiteCompleted),
@@ -218,7 +219,7 @@ const createStudent = async ({
           to: normalizedEmail,
           recipientName: user.fullName,
           studentCode: normalizedCode,
-          className: className.trim(),
+          className: finalClassName,
           password: plainPassword,
           role: "STUDENT",
         });
@@ -391,6 +392,7 @@ const resetStudentPassword = async (id) => {
   // Băm mật khẩu mặc định 1111
   const hashedPassword = await bcrypt.hash("1111", 12);
   user.password = hashedPassword;
+  user.mustChangePassword = true;
   await user.save();
 
   return {

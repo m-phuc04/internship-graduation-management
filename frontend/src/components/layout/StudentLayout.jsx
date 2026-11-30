@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import authApi from '../../api/authApi';
 import StudentSidebar from './StudentSidebar';
 import NotificationDropdown from '../common/NotificationDropdown';
 import EmailNotificationModal from '../common/EmailNotificationModal';
@@ -15,16 +16,32 @@ import {
   Mail,
   AlertTriangle,
   KeyRound,
+  Clock,
 } from 'lucide-react';
 
 const StudentLayout = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, updateUser } = useAuth();
   const location = useLocation();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [dismissLoading, setDismissLoading] = useState(false);
+
+  const handleDismissPasswordReminder = async () => {
+    setDismissLoading(true);
+    try {
+      await authApi.dismissPasswordReminder();
+    } catch {
+      // Bỏ qua lỗi mạng
+    } finally {
+      if (updateUser) {
+        updateUser({ mustChangePassword: false });
+      }
+      setDismissLoading(false);
+    }
+  };
 
   useEffect(() => {
     const handleRefresh = () => {
@@ -278,14 +295,25 @@ const StudentLayout = () => {
                 <strong>Khuyến nghị đổi mật khẩu:</strong> Tài khoản của bạn đang sử dụng mật khẩu được cấp mới hoặc mật khẩu mặc định. Bạn nên đổi mật khẩu để tăng cường bảo mật tài khoản.
               </span>
             </div>
-            <Link
-              to="/student/profile"
-              state={{ openChangePassword: true }}
-              className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-blue-900 rounded-lg text-xs font-bold hover:bg-blue-50 transition shrink-0 shadow-2xs"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-blue-600" />
-              <span>Đổi mật khẩu ngay</span>
-            </Link>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to="/student/profile"
+                state={{ openChangePassword: true }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-white text-blue-900 rounded-lg text-xs font-bold hover:bg-blue-50 transition shrink-0 shadow-2xs"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                <span>Đổi mật khẩu ngay</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleDismissPasswordReminder}
+                disabled={dismissLoading}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-700/80 hover:bg-blue-800 text-white rounded-lg text-xs font-medium transition shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Clock className="w-3 h-3 text-blue-200" />
+                <span>Để sau</span>
+              </button>
+            </div>
           </div>
         ) : null}
 

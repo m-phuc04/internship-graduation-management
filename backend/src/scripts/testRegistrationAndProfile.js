@@ -39,6 +39,7 @@ const runTests = async () => {
       user1 &&
       student1 &&
       user1.role === "STUDENT" &&
+      user1.mustChangePassword === true &&
       student1.isProfileCompleted === false &&
       student1.registrationEmailSent === true;
 
@@ -46,7 +47,7 @@ const runTests = async () => {
       case: 1,
       name: "Đăng ký hợp lệ",
       passed: Boolean(case1Pass),
-      details: `User role: ${user1?.role}, isProfileCompleted: ${student1?.isProfileCompleted}, emailSent: ${student1?.registrationEmailSent}`,
+      details: `User role: ${user1?.role}, mustChangePassword: ${user1?.mustChangePassword}, isProfileCompleted: ${student1?.isProfileCompleted}, emailSent: ${student1?.registrationEmailSent}`,
     });
   } catch (err) {
     results.push({ case: 1, name: "Đăng ký hợp lệ", passed: false, error: err.message });
