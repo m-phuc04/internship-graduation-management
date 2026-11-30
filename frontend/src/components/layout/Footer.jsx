@@ -33,6 +33,13 @@ const Footer = ({ className = '', dark = false }) => {
                 KHOA CÔNG NGHỆ THÔNG TIN
               </span>
               <span
+                className={`text-[11px] sm:text-xs font-semibold tracking-normal mt-0.5 leading-snug ${
+                  dark ? 'text-blue-400' : 'text-[#123891]'
+                }`}
+              >
+                BỘ MÔN IT
+              </span>
+              <span
                 className={`text-[11px] sm:text-xs font-medium tracking-normal mt-0.5 leading-snug ${
                   dark ? 'text-slate-400' : 'text-slate-500'
                 }`}
