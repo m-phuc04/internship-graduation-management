@@ -39,7 +39,6 @@ const MODULE_OPTIONS = [
   { value: 'INTERNSHIP_REPORT', label: 'Báo cáo thực tập' },
   { value: 'THESIS', label: 'Khóa luận tốt nghiệp' },
   { value: 'THESIS_PROGRESS', label: 'Tiến độ khóa luận' },
-  { value: 'AI_ANALYSIS', label: 'Phân tích AI' },
   { value: 'EVALUATION', label: 'Đánh giá & Điểm số' },
   { value: 'NOTIFICATION', label: 'Thông báo & Tin tức' },
   { value: 'SCHEDULE', label: 'Lịch trình & Học kỳ' },
