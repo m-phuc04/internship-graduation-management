@@ -994,12 +994,12 @@ const ProfilePage = () => {
 
           {/* Các trường dành riêng cho Sinh viên */}
           {user?.role === 'STUDENT' && student && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 items-start">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.15fr)] gap-4 items-start">
               {/* 1. MSSV (Read-only) */}
-              <div>
-                <div className="flex items-center justify-between min-h-[22px] mb-1.5">
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                   <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Mã số sinh viên (MSSV)</span>
-                  <span className="text-[10px] text-slate-400 font-normal shrink-0">Hệ thống</span>
+                  <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Hệ thống</span>
                 </div>
                 <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-[#102d7d] font-mono flex items-center justify-between min-h-[38px]">
                   <span>{student.studentCode}</span>
@@ -1008,10 +1008,10 @@ const ProfilePage = () => {
               </div>
 
               {/* 2. Lớp danh nghĩa (Editable) */}
-              <div>
+              <div className="min-w-0">
                 {isEditing ? (
                   <div>
-                    <label className="flex items-center justify-between min-h-[22px] mb-1.5">
+                    <label className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
                         Lớp danh nghĩa <span className="text-rose-500 ml-0.5">*</span>
                       </span>
@@ -1055,9 +1055,9 @@ const ProfilePage = () => {
                   </div>
                 ) : (
                   <div>
-                    <div className="flex items-center justify-between min-h-[22px] mb-1.5">
+                    <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Lớp danh nghĩa</span>
-                      <span className="text-[10px] text-slate-400 font-normal shrink-0">Hồ sơ</span>
+                      <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Hồ sơ</span>
                     </div>
                     <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-between min-h-[38px]">
                       <span>{student.className}</span>
@@ -1067,10 +1067,10 @@ const ProfilePage = () => {
               </div>
 
               {/* 3. Điểm trung bình (GPA) (Editable) */}
-              <div>
+              <div className="min-w-0">
                 {isEditing ? (
                   <div>
-                    <label className="flex items-center justify-between min-h-[22px] mb-1.5">
+                    <label className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
                         Điểm trung bình (GPA) <span className="text-rose-500 ml-0.5">*</span>
                       </span>
@@ -1117,9 +1117,9 @@ const ProfilePage = () => {
                   </div>
                 ) : (
                   <div>
-                    <div className="flex items-center justify-between min-h-[22px] mb-1.5">
+                    <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Điểm trung bình (GPA)</span>
-                      <span className="text-[10px] text-slate-400 font-normal shrink-0">Hồ sơ</span>
+                      <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Hồ sơ</span>
                     </div>
                     <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-emerald-700 flex items-center justify-between min-h-[38px]">
                       <span>{student.gpa !== undefined && student.gpa !== null && student.gpa !== '' ? Number(student.gpa).toFixed(2) : 'Chưa cập nhật'} / 4.0</span>
@@ -1129,10 +1129,10 @@ const ProfilePage = () => {
               </div>
 
               {/* 4. Tín chỉ tích lũy (Editable) */}
-              <div>
+              <div className="min-w-0">
                 {isEditing ? (
                   <div>
-                    <label className="flex items-center justify-between min-h-[22px] mb-1.5">
+                    <label className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
                         Tín chỉ tích lũy (≥ 110) <span className="text-rose-500 ml-0.5">*</span>
                       </span>
@@ -1178,9 +1178,9 @@ const ProfilePage = () => {
                   </div>
                 ) : (
                   <div>
-                    <div className="flex items-center justify-between min-h-[22px] mb-1.5">
+                    <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Tín chỉ tích lũy</span>
-                      <span className="text-[10px] text-slate-400 font-normal shrink-0">Hồ sơ</span>
+                      <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Hồ sơ</span>
                     </div>
                     <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-between min-h-[38px]">
                       <span>{student.accumulatedCredits !== undefined && student.accumulatedCredits !== null && student.accumulatedCredits !== '' ? student.accumulatedCredits : 'Chưa cập nhật'} tín chỉ</span>
@@ -1190,10 +1190,10 @@ const ProfilePage = () => {
               </div>
 
               {/* 5. Điều kiện tiên quyết (Read-only) */}
-              <div>
-                <div className="flex items-center justify-between min-h-[22px] mb-1.5">
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                   <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Điều kiện tiên quyết</span>
-                  <span className="text-[10px] text-slate-400 font-normal shrink-0">Tự động xét</span>
+                  <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Tự động xét</span>
                 </div>
                 <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold flex items-center justify-between min-h-[38px]">
                   <span className={student.prerequisiteCompleted ? 'text-emerald-700' : 'text-amber-700'}>
@@ -1204,10 +1204,10 @@ const ProfilePage = () => {
               </div>
 
               {/* 6. Trạng thái đăng ký môn (Read-only) */}
-              <div>
-                <div className="flex items-center justify-between min-h-[22px] mb-1.5">
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                   <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Trạng thái đăng ký môn</span>
-                  <span className="text-[10px] text-slate-400 font-normal shrink-0">Học phần</span>
+                  <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Học phần</span>
                 </div>
                 <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center justify-between min-h-[38px]">
                   <span>
