@@ -34,12 +34,6 @@ const studentSchema = new mongoose.Schema(
       default: null,
     },
 
-    gender: {
-      type: String,
-      enum: ["Nam", "Nữ", "Khác", null],
-      default: null,
-    },
-
     gpa: {
       type: Number,
       min: [0, "GPA không được nhỏ hơn 0"],

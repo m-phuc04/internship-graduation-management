@@ -5033,7 +5033,6 @@ const searchStudentsForGroup = async (query, requestingUserId = null) => {
       className: s.className || "—",
       major: s.major || (s.className?.startsWith("DHCNTT") ? "Công nghệ Thông tin" : s.className?.startsWith("DHKTPM") ? "Kỹ thuật Phần mềm" : s.className?.startsWith("DHKHDL") ? "Khoa học Dữ liệu" : "Công nghệ Thông tin"),
       dateOfBirth: s.dateOfBirth || null,
-      gender: s.gender || null,
       gpa: s.gpa || null,
       isInActiveThesis: Boolean(active),
       activeThesisTitle: active?.thesisTitle || null,
