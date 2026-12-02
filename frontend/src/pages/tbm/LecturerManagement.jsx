@@ -21,7 +21,7 @@ import {
   CheckCircle2,
   XCircle,
   UserCheck,
-  UserX,
+  Trash2,
   Clock,
   Sparkles,
   Check,
@@ -746,7 +746,7 @@ const LecturerManagement = () => {
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
                                 title="Vô hiệu hóa tài khoản"
                               >
-                                <UserX className="w-4 h-4" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             ) : (
                               <button
@@ -876,7 +876,7 @@ const LecturerManagement = () => {
                           className="p-2 text-rose-500 hover:bg-rose-50 border border-rose-200 rounded-xl transition active:scale-95 cursor-pointer"
                           title="Vô hiệu hóa tài khoản"
                         >
-                          <UserX className="w-4 h-4" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       ) : (
                         <button

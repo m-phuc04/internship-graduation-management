@@ -245,7 +245,6 @@ const LecturerFormModal = ({
               name="fullName"
               value={formData.fullName}
               onChange={handleChange}
-              placeholder="VD: TS. Nguyễn Văn A"
               className={`w-full px-3.5 py-2 text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
                 errors.fullName ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200'
               }`}
@@ -264,7 +263,6 @@ const LecturerFormModal = ({
               name="lecturerCode"
               value={formData.lecturerCode}
               onChange={handleChange}
-              placeholder="VD: GV0001"
               className={`w-full px-3.5 py-2 text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
                 errors.lecturerCode ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200'
               }`}
@@ -286,7 +284,6 @@ const LecturerFormModal = ({
               name="email"
               value={formData.email}
               onChange={handleChange}
-              placeholder="VD: lecturer@iuh.edu.vn"
               className={`w-full px-3.5 py-2 text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
                 errors.email ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200'
               }`}
@@ -305,7 +302,6 @@ const LecturerFormModal = ({
               name="phone"
               value={formData.phone}
               onChange={handleChange}
-              placeholder="VD: 0912345678"
               className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition"
             />
           </div>
@@ -490,7 +486,6 @@ const LecturerFormModal = ({
                         handleCreateNewField();
                       }
                     }}
-                    placeholder="Nhập tên lĩnh vực mới (VD: Điện toán đám mây, Blockchain...)"
                     className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition"
                     autoFocus
                   />
@@ -526,7 +521,6 @@ const LecturerFormModal = ({
                   name="password"
                   value={formData.password}
                   onChange={handleChange}
-                  placeholder="Mật khẩu khởi tạo"
                   className={`w-full pl-3.5 pr-16 py-2 text-sm bg-slate-50 border rounded-xl font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition ${
                     errors.password ? 'border-rose-300 bg-rose-50/50' : 'border-slate-200'
                   }`}
