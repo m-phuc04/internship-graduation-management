@@ -631,7 +631,9 @@ const MyInternshipPage = () => {
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Xem file</span>
                     </a>
-                    {!Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) && (
+                    {['APPROVED', 'INTERNING', 'PENDING_SUPERVISOR_ACCEPTANCE'].includes(internship?.status) &&
+                      !internship?.rejectedAt &&
+                      !Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) && (
                       <button
                         type="button"
                         onClick={() => setDeleteConfirmOpen(true)}
@@ -645,9 +647,16 @@ const MyInternshipPage = () => {
                   </div>
                 </div>
               </div>
-            ) : Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) ? (
+            ) : Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) || internship?.status === 'COMPLETED' ? (
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500 text-center">
                 Chưa có tệp báo cáo thực tập được nộp.
+              </div>
+            ) : !['APPROVED', 'INTERNING', 'PENDING_SUPERVISOR_ACCEPTANCE'].includes(internship?.status) || internship?.rejectedAt ? (
+              <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span className="leading-relaxed font-medium">
+                  Hồ sơ thực tập của bạn chưa được duyệt. Bạn chỉ có thể nộp báo cáo sau khi hồ sơ được chấp thuận.
+                </span>
               </div>
             ) : (
               <form onSubmit={handleUploadReportFile} className="space-y-4">

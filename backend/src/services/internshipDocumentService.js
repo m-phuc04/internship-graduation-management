@@ -1107,6 +1107,7 @@ export const createStudentSubmission = async ({
     !internship.rejectedAt;
 
   if (!isApproved) {
+    unlinkFileSafe(uploadedFileUrl);
     if (internship.status === "PENDING") {
       throw new AppError(
         "Hồ sơ thực tập của bạn đang chờ phê duyệt. Bạn chỉ có thể nộp tài liệu sau khi hồ sơ được duyệt thành công.",

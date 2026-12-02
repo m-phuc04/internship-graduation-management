@@ -62,6 +62,48 @@ const unlinkFileSafe = (fileUrl) => {
 // Hồ sơ thực tập đang hoạt động Statuses
 // ====================
 const ACTIVE_STATUSES = ["PENDING", "PENDING_SUPERVISOR_ACCEPTANCE", "APPROVED", "INTERNING"];
+const REPORT_UPLOAD_ALLOWED_STATUSES = ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE"];
+
+export const assertInternshipApprovedForReportFile = (internship) => {
+  if (!internship) {
+    throw new AppError("Không tìm thấy hồ sơ thực tập của bạn", 404);
+  }
+  if (internship.status === "PENDING") {
+    throw new AppError(
+      "Hồ sơ thực tập của bạn chưa được duyệt. Bạn chỉ có thể nộp báo cáo sau khi hồ sơ được chấp thuận.",
+      403,
+      "INTERNSHIP_NOT_APPROVED",
+    );
+  }
+  if (internship.status === "REJECTED" || internship.rejectedAt) {
+    throw new AppError(
+      "Hồ sơ thực tập đã bị từ chối. Không thể thực hiện thao tác với báo cáo thực tập.",
+      403,
+      "INTERNSHIP_REJECTED",
+    );
+  }
+  if (internship.status === "CANCELLED") {
+    throw new AppError(
+      "Hồ sơ thực tập đã bị hủy. Không thể thực hiện thao tác với báo cáo thực tập.",
+      403,
+      "INTERNSHIP_CANCELLED",
+    );
+  }
+  if (internship.status === "COMPLETED") {
+    throw new AppError(
+      "Hồ sơ thực tập đã hoàn thành và chốt kết quả. Không thể nộp hoặc thay đổi báo cáo thực tập.",
+      403,
+      "ACTIVITY_LOCKED",
+    );
+  }
+  if (!REPORT_UPLOAD_ALLOWED_STATUSES.includes(internship.status)) {
+    throw new AppError(
+      "Hồ sơ thực tập của bạn chưa được duyệt. Bạn chỉ có thể nộp báo cáo sau khi hồ sơ được chấp thuận.",
+      403,
+      "INTERNSHIP_NOT_APPROVED",
+    );
+  }
+};
 
 // ====================
 // Hàm bổ trợ: Đảm bảo học kỳ chưa kết thúc (CLOSED) cho các thao tác ghi dữ liệu thực tập
@@ -1517,9 +1559,10 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
     throw new AppError("Bạn không có quyền nộp file báo cáo cho hồ sơ thực tập này", 403);
   }
 
-  // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+  // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành & công bố kết quả hoặc chưa được duyệt
   try {
     await assertInternshipEditableByStudent(internship);
+    assertInternshipApprovedForReportFile(internship);
   } catch (err) {
     if (file.filename) {
       unlinkFileSafe(`/uploads/internship-reports/${file.filename}`);
@@ -1734,8 +1777,9 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     if (!isOwner) {
       throw new AppError("Bạn không có quyền gỡ file báo cáo của hồ sơ thực tập này", 403);
     }
-    // Chặn thao tác đối với sinh viên nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+    // Chặn thao tác đối với sinh viên nếu hồ sơ TTDN đã hoàn thành & công bố kết quả hoặc chưa được duyệt
     await assertInternshipEditableByStudent(internship);
+    assertInternshipApprovedForReportFile(internship);
     if (!finalReason) {
       finalReason = "Sinh viên tự gỡ file báo cáo để nộp lại";
     }
