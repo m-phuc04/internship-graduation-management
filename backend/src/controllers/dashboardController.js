@@ -23,7 +23,7 @@ const getStudentDashboard = async (req, res, next) => {
 const getTbmDashboard = async (req, res, next) => {
   try {
     const { academicTermId } = req.query;
-    const data = await dashboardService.getTbmDashboard(academicTermId);
+    const data = await dashboardService.getTbmDashboard(academicTermId, req.user?.role);
 
     res.status(200).json({
       success: true,
@@ -42,6 +42,7 @@ const getLecturerDashboard = async (req, res, next) => {
     const data = await dashboardService.getLecturerDashboard(
       req.user.userId,
       academicTermId,
+      req.user?.role,
     );
 
     res.status(200).json({

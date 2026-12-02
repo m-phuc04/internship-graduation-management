@@ -1,6 +1,14 @@
 import nodemailer from "nodemailer";
 import emailSettingService from "./emailSettingService.js";
 
+const escapeHtml = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 /**
  * Cấu hình Email Transporter
  * Tự động nhận diện SMTP từ biến môi trường (.env)
@@ -30,7 +38,7 @@ const getTransporter = () => {
           pass: SMTP_PASS,
         },
         tls: {
-          rejectUnauthorized: false,
+          rejectUnauthorized: process.env.SMTP_REJECT_UNAUTHORIZED !== "false",
         },
       });
       console.log(`[EmailService] SMTP Transporter configured for: ${SMTP_USER}@${SMTP_HOST}`);
@@ -110,12 +118,41 @@ export const sendNotificationEmail = async ({
     return { success: false, disabled: true, error: "Hệ thống đang tạm tắt toàn bộ email theo cấu hình của Quản trị viên." };
   }
 
+  const sanitizeActionUrl = (rawLink, baseUrl) => {
+    const cleanBase = String(baseUrl || "http://localhost:5173").replace(/\/+$/, "");
+    if (!rawLink || typeof rawLink !== "string") return cleanBase;
+    const trimmed = rawLink.trim();
+    if (!trimmed) return cleanBase;
+    // Chỉ cho phép đường dẫn tương đối nội bộ (không phải protocol-relative //)
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+      return `${cleanBase}${trimmed}`;
+    }
+    // Hoặc URL tuyệt đối có đúng origin với frontendBaseUrl
+    try {
+      const baseOrigin = new URL(cleanBase).origin;
+      const parsed = new URL(trimmed);
+      if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin === baseOrigin) {
+        return parsed.toString();
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return cleanBase;
+  };
+
   const targetEmail = to.trim();
   const frontendBaseUrl = process.env.APP_FRONTEND_URL || "http://localhost:5173";
-  const actionUrl = link ? (link.startsWith("http") ? link : `${frontendBaseUrl}${link.startsWith("/") ? "" : "/"}${link}`) : frontendBaseUrl;
+  const actionUrl = sanitizeActionUrl(link, frontendBaseUrl);
   const sentTimeStr = formatVietnameseDateTime(new Date());
   const typeLabel = getTypeLabel(type);
   const fromAddress = process.env.SMTP_FROM || `"Hệ Thống KLTN & TTDN - IUH" <${process.env.SMTP_USER || "no-reply@iuh.edu.vn"}>`;
+
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const safeRecipientName = escapeHtml(recipientName);
+  const safeTypeLabel = escapeHtml(typeLabel);
+  const safeSentTimeStr = escapeHtml(sentTimeStr);
+  const safeActionUrl = escapeHtml(actionUrl);
 
   // HTML Template chuyên nghiệp chuẩn giao diện IUH
   const htmlContent = `
@@ -124,7 +161,7 @@ export const sendNotificationEmail = async ({
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title}</title>
+  <title>${safeTitle}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }
     .container { max-width: 600px; margin: 24px auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
@@ -149,30 +186,30 @@ export const sendNotificationEmail = async ({
     <div class="header">
       <h1>KHOA CÔNG NGHỆ THÔNG TIN - ĐH CÔNG NGHIỆP TP.HCM</h1>
       <p>CỔNG QUẢN LÝ THỰC TẬP DOANH NGHIỆP & KHÓA LUẬN TỐT NGHIỆP</p>
-      <div class="badge">${typeLabel}</div>
+      <div class="badge">${safeTypeLabel}</div>
     </div>
     
     <div class="content">
-      <div class="greeting">Xin chào ${recipientName},</div>
+      <div class="greeting">Xin chào ${safeRecipientName},</div>
       <p style="font-size: 14px; color: #475569; margin: 0 0 12px 0;">
         Hệ thống vừa ghi nhận một thông báo mới liên quan đến tài khoản của bạn:
       </p>
       
       <div class="notification-box">
-        <div class="notif-title">${title}</div>
-        <div class="notif-message">${message}</div>
-        <div class="notif-time">🕒 Thời gian: ${sentTimeStr}</div>
+        <div class="notif-title">${safeTitle}</div>
+        <div class="notif-message">${safeMessage}</div>
+        <div class="notif-time">🕒 Thời gian: ${safeSentTimeStr}</div>
       </div>
 
       <div class="btn-container">
-        <a href="${actionUrl}" target="_blank" class="btn">
+        <a href="${safeActionUrl}" target="_blank" class="btn">
           Truy cập Hệ thống để xem chi tiết &rarr;
         </a>
       </div>
 
       <p style="font-size: 12px; color: #64748b; text-align: center; margin: 0;">
         Nếu nút bấm trên không hoạt động, bạn có thể truy cập qua liên kết: <br/>
-        <a href="${actionUrl}" style="color: #123891; word-break: break-all;">${actionUrl}</a>
+        <a href="${safeActionUrl}" style="color: #123891; word-break: break-all;">${safeActionUrl}</a>
       </p>
     </div>
 
@@ -277,7 +314,7 @@ export const sendPasswordResetEmail = async ({
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <title>Đặt lại mật khẩu tài khoản ${userTypeTitle}</title>
+  <title>Đặt lại mật khẩu tài khoản ${escapeHtml(userTypeTitle)}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }
     .container { max-width: 600px; margin: 24px auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
@@ -300,17 +337,17 @@ export const sendPasswordResetEmail = async ({
       <p style="margin: 6px 0 0 0; font-size: 12px; color: #cbd5e1;">CỔNG QUẢN LÝ THỰC TẬP & KHÓA LUẬN TỐT NGHIỆP</p>
     </div>
     <div class="content">
-      <div class="greeting">Xin chào ${recipientName},</div>
+      <div class="greeting">Xin chào ${escapeHtml(recipientName)},</div>
       <p style="font-size: 14px; color: #475569;">
-        Quản trị viên hệ thống đã đặt lại mật khẩu cho tài khoản ${userTypeTitle.toLowerCase()} của bạn. Dưới đây là thông tin đăng nhập mới:
+        Quản trị viên hệ thống đã đặt lại mật khẩu cho tài khoản ${escapeHtml(userTypeTitle.toLowerCase())} của bạn. Dưới đây là thông tin đăng nhập mới:
       </p>
 
       <div class="credential-box">
-        <p style="margin: 4px 0; font-size: 14px;"><strong>${codeTitle}:</strong> <span style="font-family: monospace;">${codeDisplay}</span></p>
-        <p style="margin: 4px 0; font-size: 14px;"><strong>Email:</strong> ${targetEmail}</p>
+        <p style="margin: 4px 0; font-size: 14px;"><strong>${escapeHtml(codeTitle)}:</strong> <span style="font-family: monospace;">${escapeHtml(codeDisplay)}</span></p>
+        <p style="margin: 4px 0; font-size: 14px;"><strong>Email:</strong> ${escapeHtml(targetEmail)}</p>
         <div style="margin-top: 12px;">
           <strong style="font-size: 14px; display: block; margin-bottom: 6px;">Mật khẩu mới:</strong>
-          <span class="password-badge">${newPassword}</span>
+          <span class="password-badge">${escapeHtml(newPassword)}</span>
         </div>
       </div>
 
@@ -379,8 +416,7 @@ Thời gian: ${sentTimeStr}
     console.log(`To: ${targetEmail} (${recipientName})`);
     console.log(`Role: ${userTypeTitle}`);
     console.log(`Account Code: ${codeDisplay}`);
-    console.log(`New Password: ${newPassword}`);
-    console.log(`Status: SIMULATED (SMTP not configured)`);
+    console.log(`Status: SIMULATED (SMTP not configured; password redacted from logs)`);
     console.log(`======================================================================\n`);
     return { success: true, simulated: true };
   }
@@ -442,14 +478,14 @@ export const sendAccountCreationEmail = async ({
       <p style="margin: 6px 0 0 0; font-size: 12px; color: #cbd5e1;">CỔNG QUẢN LÝ THỰC TẬP & KHÓA LUẬN TỐT NGHIỆP</p>
     </div>
     <div class="content">
-      <p>${greeting}</p>
-      <p>Tài khoản ${roleTitle.toLowerCase()} của bạn đã được khởi tạo trên Hệ thống Quản lý TTDN & KLTN:</p>
+      <p>${escapeHtml(greeting)}</p>
+      <p>Tài khoản ${escapeHtml(roleTitle.toLowerCase())} của bạn đã được khởi tạo trên Hệ thống Quản lý TTDN & KLTN:</p>
       <div class="credential-box">
-        <p style="margin: 4px 0;"><strong>${codeLabel}:</strong> <span style="font-family: monospace;">${codeValue}</span></p>
-        ${!isStaff && className ? `<p style="margin: 4px 0;"><strong>Lớp học:</strong> ${className}</p>` : ''}
-        <p style="margin: 4px 0;"><strong>Email đăng nhập:</strong> ${targetEmail}</p>
+        <p style="margin: 4px 0;"><strong>${escapeHtml(codeLabel)}:</strong> <span style="font-family: monospace;">${escapeHtml(codeValue)}</span></p>
+        ${!isStaff && className ? `<p style="margin: 4px 0;"><strong>Lớp học:</strong> ${escapeHtml(className)}</p>` : ''}
+        <p style="margin: 4px 0;"><strong>Email đăng nhập:</strong> ${escapeHtml(targetEmail)}</p>
         <div style="margin-top: 10px;">
-          <strong>Mật khẩu khởi tạo:</strong> <span class="password-badge">${password}</span>
+          <strong>Mật khẩu khởi tạo:</strong> <span class="password-badge">${escapeHtml(password)}</span>
         </div>
       </div>
       <p style="font-size: 13px; color: #b45309; background: #fffbeb; padding: 10px; border-radius: 8px;">
@@ -492,7 +528,7 @@ Thời gian: ${sentTimeStr}
       console.log(`[EmailService] Account creation email accepted by SMTP for ${targetEmail} (MessageId: ${info?.messageId})`);
       return { success: true, messageId: info?.messageId };
     } else {
-      console.log(`[EmailService Simulated] Account creation email sent to ${targetEmail} (${codeLabel}: ${codeValue}, Pass: ${password})`);
+      console.log(`[EmailService Simulated] Account creation email skipped (SMTP not configured) for ${targetEmail} (${codeLabel}: ${codeValue})`);
       return { success: true, simulated: true };
     }
   } catch (err) {
@@ -561,17 +597,17 @@ export const sendStudentRegistrationEmail = async ({
       <p>CỔNG QUẢN LÝ THỰC TẬP DOANH NGHIỆP & KHÓA LUẬN TỐT NGHIỆP</p>
     </div>
     <div class="content">
-      <div class="greeting">Xin chào Tân Sinh viên (MSSV: ${studentCode}),</div>
+      <div class="greeting">Xin chào Tân Sinh viên (MSSV: ${escapeHtml(studentCode)}),</div>
       <p style="font-size: 14px; color: #334155;">
         Chúc mừng bạn đã đăng ký tài khoản thành công trên Hệ thống Quản lý Thực tập Doanh nghiệp và Khóa luận Tốt nghiệp (TTDN/KLTN) IUH.
       </p>
 
       <div class="credential-box">
-        <p style="margin: 4px 0; font-size: 14px;"><strong>Tên đăng nhập (Username):</strong> <span style="font-family: monospace; font-weight: bold; color: #0d2a75;">${studentCode}</span></p>
-        <p style="margin: 4px 0; font-size: 14px;"><strong>Email sinh viên:</strong> ${targetEmail}</p>
+        <p style="margin: 4px 0; font-size: 14px;"><strong>Tên đăng nhập (Username):</strong> <span style="font-family: monospace; font-weight: bold; color: #0d2a75;">${escapeHtml(studentCode)}</span></p>
+        <p style="margin: 4px 0; font-size: 14px;"><strong>Email sinh viên:</strong> ${escapeHtml(targetEmail)}</p>
         <div style="margin-top: 12px;">
           <strong style="font-size: 14px; display: block; margin-bottom: 6px;">Mật khẩu ban đầu:</strong>
-          <span class="password-badge">${password}</span>
+          <span class="password-badge">${escapeHtml(password)}</span>
         </div>
       </div>
 

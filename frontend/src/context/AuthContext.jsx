@@ -3,6 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import authApi from '../api/authApi';
 import { useToast } from './ToastContext';
 
+const clearAcademicTermKeys = () => {
+  ['selectedAcademicTermId', 'lastKnownActiveTermId', 'selectedTermIsManual'].forEach((k) =>
+    localStorage.removeItem(k),
+  );
+};
+
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 phút không hoạt động -> tự động logout
 const ACTIVITY_THROTTLE_MS = 2000; // Throttle 2 giây để tránh ghi localStorage quá nhiều
 const LAST_ACTIVITY_KEY = 'lastActivityAt';
@@ -26,6 +32,7 @@ export const AuthProvider = ({ children }) => {
           localStorage.removeItem('accessToken');
           localStorage.removeItem('refreshToken');
           localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
           return null;
         }
         return JSON.parse(savedUser);
@@ -64,6 +71,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
         localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
         showToast(IDLE_MESSAGE, 'error', 6000);
         navigate('/login', { replace: true });
       } else {
@@ -80,6 +88,7 @@ export const AuthProvider = ({ children }) => {
           localStorage.removeItem('accessToken');
           localStorage.removeItem('refreshToken');
           localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
         }
       }
     }
@@ -103,6 +112,7 @@ export const AuthProvider = ({ children }) => {
     if (res.success && res.data) {
       const { user: userData, accessToken, refreshToken } = res.data;
       const now = Date.now();
+      clearAcademicTermKeys();
       setUser(userData);
       setToken(accessToken);
       localStorage.setItem('user', JSON.stringify(userData));
@@ -133,6 +143,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
       localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
     }
   }, [user]);
 
@@ -164,6 +175,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
       localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
 
       showToast(IDLE_MESSAGE, 'error', 6000);
       navigate('/login', { replace: true });
@@ -285,6 +297,46 @@ export const AuthProvider = ({ children }) => {
       }
     };
   }, [user, token, handleIdleLogout, recordActivity]);
+
+  // Đồng bộ trạng thái React khi axiosClient làm mới token hoặc báo hết phiên (HF-003)
+  useEffect(() => {
+    const handleSessionExpired = (event) => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      setUser(null);
+      setToken(null);
+      localStorage.removeItem('user');
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('refreshToken');
+      localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
+
+      if (window.location.pathname !== '/login') {
+        const msg =
+          event?.detail?.message ||
+          'Phiên đăng nhập đã hết hạn hoặc tài khoản bị thay đổi quyền. Vui lòng đăng nhập lại.';
+        showToast(msg, 'error', 5000);
+        navigate('/login', { replace: true });
+      }
+    };
+
+    const handleTokenRefreshed = (event) => {
+      const nextToken = event?.detail?.accessToken || localStorage.getItem('accessToken');
+      if (nextToken) {
+        setToken(nextToken);
+      }
+    };
+
+    window.addEventListener("auth:session-expired", handleSessionExpired);
+    window.addEventListener("auth:token-refreshed", handleTokenRefreshed);
+
+    return () => {
+      window.removeEventListener("auth:session-expired", handleSessionExpired);
+      window.removeEventListener("auth:token-refreshed", handleTokenRefreshed);
+    };
+  }, [navigate, showToast]);
 
   const updateUser = useCallback((updatedUserData) => {
     setUser((prev) => {

@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import User from "../models/User.js";
 import Student from "../models/Student.js";
 import Lecturer from "../models/Lecturer.js";
@@ -6,12 +7,33 @@ import Permission from "../models/Permission.js";
 import Thesis from "../models/Thesis.js";
 import captchaService from "./captchaService.js";
 import emailService from "./emailService.js";
+import {
+  checkInternshipEligibility,
+  checkThesisEligibility,
+} from "./eligibilityService.js";
 
 import {
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
 } from "../utils/token.js";
+
+const hashRefreshToken = (rawToken) =>
+  `sha256:${crypto.createHash("sha256").update(String(rawToken)).digest("hex")}`;
+
+const verifyStoredRefreshToken = (storedValue, incomingRawToken) => {
+  if (!storedValue || !incomingRawToken) return false;
+  if (storedValue.startsWith("sha256:")) {
+    const incomingHash = hashRefreshToken(incomingRawToken);
+    const a = Buffer.from(storedValue, "utf8");
+    const b = Buffer.from(incomingHash, "utf8");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  // Tương thích ngược với phiên cũ đang lưu plaintext cho đến lần refresh tiếp theo
+  const a = Buffer.from(storedValue, "utf8");
+  const b = Buffer.from(String(incomingRawToken), "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
 
 // Khóa chống đăng ký đồng thời trong bộ nhớ cho cùng MSSV
 const inFlightRegistrations = new Set();
@@ -21,25 +43,30 @@ const inFlightRegistrations = new Set();
  * Bao gồm chữ hoa, chữ thường, số và ký tự đặc biệt
  */
 const generateRandomPassword = (length = 8) => {
+  const safeLength = Math.max(8, length);
   const uppercase = "ABCDEFGHJKLMNPQRSTUVWXYZ";
   const lowercase = "abcdefghijkmnpqrstuvwxyz";
   const numbers = "23456789";
   const special = "@#$%&*!";
 
   const passwordArr = [
-    uppercase[Math.floor(Math.random() * uppercase.length)],
-    lowercase[Math.floor(Math.random() * lowercase.length)],
-    numbers[Math.floor(Math.random() * numbers.length)],
-    special[Math.floor(Math.random() * special.length)],
+    uppercase[crypto.randomInt(0, uppercase.length)],
+    lowercase[crypto.randomInt(0, lowercase.length)],
+    numbers[crypto.randomInt(0, numbers.length)],
+    special[crypto.randomInt(0, special.length)],
   ];
 
   const allChars = uppercase + lowercase + numbers + special;
-  for (let i = passwordArr.length; i < length; i++) {
-    passwordArr.push(allChars[Math.floor(Math.random() * allChars.length)]);
+  for (let i = passwordArr.length; i < safeLength; i++) {
+    passwordArr.push(allChars[crypto.randomInt(0, allChars.length)]);
   }
 
-  // Xáo trộn ngẫu nhiên các ký tự
-  return passwordArr.sort(() => Math.random() - 0.5).join("");
+  // Xáo trộn Fisher-Yates an toàn bằng crypto.randomInt (BUG-025)
+  for (let i = passwordArr.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [passwordArr[i], passwordArr[j]] = [passwordArr[j], passwordArr[i]];
+  }
+  return passwordArr.join("");
 };
 
 /**
@@ -545,12 +572,12 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
     }
   }
 
-  // 5. Cấp Access Token và Refresh Token như hiện tại
+  // 5. Cấp Access Token và Refresh Token
   const accessToken = generateAccessToken(user);
   const refreshToken = generateRefreshToken(user);
 
-  // Lưu Refresh Token vào database
-  user.refreshToken = refreshToken;
+  // Lưu Refresh Token dạng hash SHA-256 vào database (BUG-009)
+  user.refreshToken = hashRefreshToken(refreshToken);
   await user.save();
 
   // Thông tin user trả về client
@@ -570,15 +597,13 @@ const login = async ({ accountCode, username, code, email, password, captchaId, 
 };
 
 // ====================
-// Làm mới Access Token
+// Làm mới Access Token (có Rotation & kiểm tra hash SHA-256)
 // ====================
 
 const refreshAccessToken = async (refreshToken) => {
   if (!refreshToken) {
     const error = new Error("Refresh token không được cung cấp");
-
     error.statusCode = 401;
-
     throw error;
   }
 
@@ -588,9 +613,7 @@ const refreshAccessToken = async (refreshToken) => {
     payload = verifyRefreshToken(refreshToken);
   } catch (error) {
     const newError = new Error("Refresh token không hợp lệ hoặc đã hết hạn");
-
     newError.statusCode = 401;
-
     throw newError;
   }
 
@@ -598,26 +621,27 @@ const refreshAccessToken = async (refreshToken) => {
 
   if (!user || !user.isActive) {
     const error = new Error("Tài khoản không tồn tại hoặc đã bị khóa");
-
     error.statusCode = 401;
-
     throw error;
   }
 
-  // Kiểm tra Refresh Token có đúng token
-  // đang được lưu trong database hay không
-  if (user.refreshToken !== refreshToken) {
-    const error = new Error("Refresh token không hợp lệ");
-
+  // Kiểm tra Refresh Token có khớp token đang lưu trong DB không (hỗ trợ cả sha256 và phiên cũ chuyển tiếp)
+  if (!verifyStoredRefreshToken(user.refreshToken, refreshToken)) {
+    const error = new Error("Refresh token không hợp lệ hoặc đã bị thu hồi");
     error.statusCode = 401;
-
     throw error;
   }
 
-  // Tạo Access Token mới
-  const accessToken = generateAccessToken(user);
+  // Cấp Access Token mới và xoay vòng Refresh Token mới (Token Rotation)
+  const newAccessToken = generateAccessToken(user);
+  const newRefreshToken = generateRefreshToken(user);
+  user.refreshToken = hashRefreshToken(newRefreshToken);
+  await user.save();
 
-  return accessToken;
+  return {
+    accessToken: newAccessToken,
+    refreshToken: newRefreshToken,
+  };
 };
 
 // ====================
@@ -668,6 +692,13 @@ const getProfile = async (userId) => {
       user.isProfileCompleted = completeness.isComplete;
       roleDetails.student.isProfileCompleted = completeness.isComplete;
       roleDetails.profileCompleteness = completeness;
+
+      const [internshipEligibility, thesisEligibility] = await Promise.all([
+        checkInternshipEligibility(student._id),
+        checkThesisEligibility(student._id),
+      ]);
+      roleDetails.internshipEligibility = internshipEligibility;
+      roleDetails.thesisEligibility = thesisEligibility;
     }
   } else if (user.role === "LECTURER" || user.role === "TBM") {
     const lecturer = await Lecturer.findOne({ userId }).lean();

@@ -7,6 +7,7 @@ import Pagination from '../../components/common/Pagination';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
 import LecturerInternshipDetailModal from '../../components/lecturers/LecturerInternshipDetailModal';
+import { getFileUrl, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import {
   FileText,
   ExternalLink,
@@ -254,9 +255,12 @@ const LecturerInternshipDossiersPage = () => {
                               <span className="text-slate-400 font-normal shrink-0">({formatFileSize(file.fileSize)})</span>
                             </div>
                             <a
-                              href={file.fileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              href={getFileUrl(file.fileUrl)}
+                              onClick={(e) =>
+                                handleSecuredFileClick(e, file.fileUrl, file.originalName || file.fileName).catch(
+                                  (err) => showToast(err.message || 'Không thể mở file báo cáo', 'error'),
+                                )
+                              }
                               className="p-1.5 text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition border border-emerald-200 cursor-pointer shrink-0 inline-flex items-center justify-center"
                               title="Mở hoặc tải file báo cáo để kiểm tra"
                             >
@@ -375,9 +379,12 @@ const LecturerInternshipDossiersPage = () => {
                           <span className="text-slate-400 font-normal shrink-0">({formatFileSize(file.fileSize)})</span>
                         </div>
                         <a
-                          href={file.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={getFileUrl(file.fileUrl)}
+                          onClick={(e) =>
+                            handleSecuredFileClick(e, file.fileUrl, file.originalName || file.fileName).catch(
+                              (err) => showToast(err.message || 'Không thể mở file báo cáo', 'error'),
+                            )
+                          }
                           className="p-1.5 text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition border border-emerald-200 cursor-pointer shrink-0 inline-flex items-center justify-center"
                           title="Mở hoặc tải file báo cáo để kiểm tra"
                         >

@@ -132,7 +132,7 @@ const StudentSidebar = ({ onCloseMobile, onToggleCollapse }) => {
       {/* Tiêu đề thương hiệu hệ thống */}
       <div className="h-16 flex items-center justify-between px-3.5 border-b border-[#0e2c73] bg-[#0e2c73] shrink-0">
         <Link
-          to="/"
+          to="/student/dashboard"
           onClick={onCloseMobile}
           className="flex items-center gap-3 cursor-pointer group transition min-w-0"
         >

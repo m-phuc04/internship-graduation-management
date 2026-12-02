@@ -4,7 +4,16 @@ import Thesis from "../models/Thesis.js";
 import Lecturer from "../models/Lecturer.js";
 import Notification from "../models/Notification.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import notificationService from "./notificationService.js";
+import {
+  resolveTargetTerm,
+  resolveStudentActiveTerm,
+  termFilter,
+  assertTermIsWritable,
+  assertDocTermWritable,
+  sameTerm,
+} from "../utils/termGuard.js";
 
 /**
  * Kiểm tra xem thời gian bảo vệ của hội đồng đã kết thúc chưa
@@ -68,20 +77,13 @@ const isCouncilReportTimeExpired = (council) => {
 // ====================
 // 1. Get Councils List
 // ====================
-const getCouncils = async ({ academicTermId, search } = {}) => {
-  const query = {};
+const getCouncils = async ({ academicTermId, search, userRole = null } = {}) => {
+  const normalizedTermId = academicTermId === "default" ? "" : academicTermId;
+  const scope = await resolveTargetTerm(normalizedTermId, { userRole });
+  const query = { ...termFilter(scope) };
 
-  if (
-    academicTermId &&
-    academicTermId !== "ALL" &&
-    academicTermId !== "default" &&
-    mongoose.Types.ObjectId.isValid(academicTermId)
-  ) {
-    query.academicTermId = academicTermId;
-  }
-
-  if (search && search.trim()) {
-    const regex = new RegExp(search.trim(), "i");
+  if (typeof search === "string" && search.trim()) {
+    const regex = new RegExp(escapeRegex(search.trim()), "i");
     query.$or = [{ name: regex }, { room: regex }, { description: regex }];
   }
 
@@ -103,7 +105,7 @@ const getCouncils = async ({ academicTermId, search } = {}) => {
 // ====================
 // 2. Get Council by ID
 // ====================
-const getCouncilById = async (id) => {
+const getCouncilById = async (id, requestingUser = null) => {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError("ID phòng hội đồng không hợp lệ", 400);
   }
@@ -121,6 +123,10 @@ const getCouncilById = async (id) => {
 
   if (!council) {
     throw new AppError("Không tìm thấy phòng hội đồng", 404);
+  }
+
+  if (requestingUser?.role === "STUDENT") {
+    await resolveStudentActiveTerm(council.academicTermId, { required: true });
   }
 
   return council;
@@ -155,13 +161,14 @@ const createCouncil = async (data, userId) => {
     }))
     .filter((l) => Boolean(l.lecturerId) && mongoose.Types.ObjectId.isValid(l.lecturerId));
 
-  const validTermId =
-    academicTermId &&
-    academicTermId !== "default" &&
-    academicTermId !== "ALL" &&
-    mongoose.Types.ObjectId.isValid(academicTermId)
-      ? academicTermId
-      : null;
+  const normalizedTermId = academicTermId === "default" ? "" : academicTermId;
+  const scope = await resolveTargetTerm(normalizedTermId, {
+    allowAll: false,
+    allowDefaultActive: true,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "tạo phòng hội đồng");
+  const validTermId = scope.termId;
 
   let parsedReportDate = null;
   if (reportDate) {
@@ -225,6 +232,8 @@ const updateCouncil = async (id, data, userId) => {
     throw new AppError("Không tìm thấy phòng hội đồng", 404);
   }
 
+  await assertDocTermWritable(council, "cập nhật phòng hội đồng");
+
   if (isCouncilReportTimeExpired(council)) {
     throw new AppError("Phòng hội đồng đã kết thúc thời gian báo cáo, không thể chỉnh sửa hoặc thay đổi phân công", 400);
   }
@@ -234,14 +243,16 @@ const updateCouncil = async (id, data, userId) => {
   if (data.name !== undefined) council.name = data.name.trim();
   if (data.room !== undefined) council.room = (data.room || "").trim();
   if (data.type !== undefined) council.type = data.type;
-  if (data.academicTermId !== undefined) {
-    council.academicTermId =
-      data.academicTermId &&
-      data.academicTermId !== "default" &&
-      data.academicTermId !== "ALL" &&
-      mongoose.Types.ObjectId.isValid(data.academicTermId)
-        ? data.academicTermId
-        : null;
+  if (data.academicTermId !== undefined && data.academicTermId !== "default" && data.academicTermId !== "ALL") {
+    if (data.academicTermId && !sameTerm(data.academicTermId, council.academicTermId)) {
+      const targetScope = await resolveTargetTerm(data.academicTermId, {
+        allowAll: false,
+        allowDefaultActive: false,
+        required: true,
+      });
+      await assertTermIsWritable(targetScope.termId, "chuyển học kỳ phòng hội đồng");
+      council.academicTermId = targetScope.termId;
+    }
   }
   if (data.reportDate !== undefined) {
     if (data.reportDate) {
@@ -269,22 +280,15 @@ const updateCouncil = async (id, data, userId) => {
 
     const currentLecturerIds = formattedLecturers.map((l) => String(l.lecturerId));
 
-    // 1. Detect removed lecturers to delete old assignment notifications
+    // 1. Detect removed lecturers to delete old assignment notifications (chỉ theo referenceId của chính hội đồng này)
     const removedLecturerIds = oldLecturerIds.filter((lId) => !currentLecturerIds.includes(lId));
     for (const lId of removedLecturerIds) {
       try {
         const lec = await Lecturer.findById(lId).populate("userId");
         if (lec?.userId?._id) {
-          const escapedName = council.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           await Notification.deleteMany({
             recipientId: lec.userId._id,
-            $or: [
-              { referenceId: council._id },
-              {
-                title: "Phân công Hội đồng đánh giá Khóa luận",
-                message: { $regex: escapedName, $options: "i" },
-              },
-            ],
+            referenceId: council._id,
           });
         }
       } catch (err) {
@@ -329,27 +333,24 @@ const deleteCouncil = async (id) => {
     throw new AppError("Không tìm thấy phòng hội đồng", 404);
   }
 
+  await assertDocTermWritable(council, "xóa phòng hội đồng");
+
   if (isCouncilReportTimeExpired(council)) {
     throw new AppError("Phòng hội đồng đã kết thúc thời gian báo cáo, không thể xóa", 400);
   }
 
-  const escapedName = council.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-  // Xóa toàn bộ thông báo liên quan đến hội đồng này
+  // CHỈ xóa thông báo có referenceId thuộc chính hội đồng này (không xóa theo regex tên hội đồng)
   await Notification.deleteMany({
-    $or: [
-      { referenceId: council._id },
-      {
-        title: "Phân công Hội đồng đánh giá Khóa luận",
-        message: { $regex: escapedName, $options: "i" },
-      },
-    ],
+    referenceId: council._id,
   });
 
   await Council.findByIdAndDelete(id);
 
   // Gỡ liên kết councilId ở các đề tài thuộc hội đồng này
-  await Thesis.updateMany({ councilId: id }, { $set: { councilId: null } });
+  await Thesis.updateMany(
+    { councilId: id, academicTermId: council.academicTermId },
+    { $set: { councilId: null } },
+  );
 
   return { message: "Xóa phòng hội đồng thành công" };
 };
@@ -357,16 +358,104 @@ const deleteCouncil = async (id) => {
 // ====================
 // 6. Gán hội đồng cho đề tài KLTN
 // ====================
+const toValidScore = (val) =>
+  val !== null && val !== undefined && !isNaN(Number(val)) ? Number(val) : null;
+
+const computeStudentAvgPB = (pb1Raw, pb2Raw, revRaw) => {
+  const pb1 = toValidScore(pb1Raw);
+  const pb2 = toValidScore(pb2Raw);
+  if (pb1 !== null && pb2 !== null) return (pb1 + pb2) / 2;
+  if (pb1 !== null) return pb1;
+  if (pb2 !== null) return pb2;
+  return toValidScore(revRaw);
+};
+
+const evaluateStudentCouncilEligibility = ({ supScore, pb1, pb2, revAvg, isFailed }) => {
+  if (isFailed) return { eligible: false, reason: "đã bị đánh rớt" };
+  const hd = toValidScore(supScore);
+  if (hd !== null && hd < 4.0) {
+    return { eligible: false, reason: "có điểm GVHD < 4.0 (Không đạt)" };
+  }
+  const avgPB = computeStudentAvgPB(pb1, pb2, revAvg);
+  if (avgPB !== null && avgPB === 0) {
+    return { eligible: false, reason: "có điểm phản biện kín bằng 0 (Không đạt)" };
+  }
+  return { eligible: true, reason: null };
+};
+
+const assertThesisEligibleForCouncil = (thesis, council) => {
+  if (thesis.supervisorId) {
+    const supId = String(thesis.supervisorId);
+    const hasConflict = (council.lecturers || []).some(
+      (l) => String(l.lecturerId) === supId
+    );
+    if (hasConflict) {
+      throw new AppError(
+        `Đề tài "${thesis.thesisTitle}" có GVHD là thành viên hội đồng ${council.name}, không thể phân công!`,
+        400
+      );
+    }
+  }
+
+  const sc = thesis.scores || {};
+  const isTwoStudentGroup = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
+
+  if (isTwoStudentGroup) {
+    // Đánh giá độc lập SV1 và SV2 — KHÔNG dùng điểm trung bình nhóm (BUG-022)
+    const sv1 = evaluateStudentCouncilEligibility({
+      supScore: sc.student1SupervisorScore,
+      pb1: sc.student1Reviewer1Score,
+      pb2: sc.student1Reviewer2Score,
+      revAvg: sc.student1ReviewerScore,
+      isFailed: Boolean(sc.isStudent1Failed),
+    });
+    const sv2 = evaluateStudentCouncilEligibility({
+      supScore: sc.student2SupervisorScore,
+      pb1: sc.student2Reviewer1Score,
+      pb2: sc.student2Reviewer2Score,
+      revAvg: sc.student2ReviewerScore,
+      isFailed: Boolean(sc.isStudent2Failed),
+    });
+
+    if (!sv1.eligible && !sv2.eligible) {
+      throw new AppError(
+        `Đề tài "${thesis.thesisTitle}" không còn sinh viên nào đủ điều kiện bảo vệ hội đồng (SV1 ${sv1.reason}, SV2 ${sv2.reason}).`,
+        400
+      );
+    }
+    return;
+  }
+
+  const sv1 = evaluateStudentCouncilEligibility({
+    supScore: sc.student1SupervisorScore ?? sc.supervisorScore,
+    pb1: sc.student1Reviewer1Score ?? sc.reviewer1Score,
+    pb2: sc.student1Reviewer2Score ?? sc.reviewer2Score,
+    revAvg: sc.student1ReviewerScore ?? sc.reviewerScore,
+    isFailed: Boolean(sc.isStudent1Failed),
+  });
+  if (!sv1.eligible) {
+    throw new AppError(
+      `Đề tài "${thesis.thesisTitle}" ${sv1.reason}, không thể phân công vào hội đồng.`,
+      400
+    );
+  }
+};
+
 const assignCouncilToThesis = async ({ thesisId, councilId }) => {
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  await assertDocTermWritable(thesis, "phân công hội đồng cho đề tài");
+
   if (thesis.councilId) {
     const currentCouncil = await Council.findById(thesis.councilId);
-    if (isCouncilReportTimeExpired(currentCouncil)) {
-      throw new AppError("Phòng hội đồng hiện tại đã kết thúc thời gian báo cáo, không thể thay đổi phân công", 400);
+    if (currentCouncil) {
+      await assertDocTermWritable(currentCouncil, "thay đổi phân công hội đồng");
+      if (isCouncilReportTimeExpired(currentCouncil)) {
+        throw new AppError("Phòng hội đồng hiện tại đã kết thúc thời gian báo cáo, không thể thay đổi phân công", 400);
+      }
     }
   }
 
@@ -375,30 +464,27 @@ const assignCouncilToThesis = async ({ thesisId, councilId }) => {
     if (!council) {
       throw new AppError("Không tìm thấy phòng hội đồng để gán", 404);
     }
+    await assertDocTermWritable(council, "phân công đề tài vào hội đồng");
+    if (!sameTerm(thesis.academicTermId, council.academicTermId)) {
+      throw new AppError(
+        "Không thể gán đề tài vào phòng hội đồng thuộc học kỳ khác.",
+        400,
+        "TERM_MISMATCH",
+      );
+    }
     if (isCouncilReportTimeExpired(council)) {
       throw new AppError("Phòng hội đồng đã kết thúc thời gian báo cáo, không thể phân công đề tài", 400);
     }
 
-    const scoreHD = thesis.scores?.supervisorScore ?? thesis.scores?.student1SupervisorScore;
-    if (scoreHD !== null && scoreHD !== undefined && !isNaN(scoreHD) && Number(scoreHD) < 4.0) {
-      throw new AppError("Đề tài có điểm GVHD < 4.0 (Không đạt), không thể phân công vào hội đồng.", 400);
+    const currentCount = await Thesis.countDocuments({
+      councilId: council._id,
+      _id: { $ne: thesis._id },
+    });
+    if (currentCount >= 5) {
+      throw new AppError("Mỗi phòng hội đồng chỉ được phép chứa tối đa 5 đề tài!", 400);
     }
 
-    const s1 = thesis.scores?.reviewer1Score ?? thesis.scores?.student1Reviewer1Score;
-    const s2 = thesis.scores?.reviewer2Score ?? thesis.scores?.student1Reviewer2Score;
-    const hasS1 = s1 !== null && s1 !== undefined && !isNaN(s1);
-    const hasS2 = s2 !== null && s2 !== undefined && !isNaN(s2);
-    let avgPB = null;
-    if (hasS1 && hasS2) avgPB = (Number(s1) + Number(s2)) / 2;
-    else if (hasS1) avgPB = Number(s1);
-    else if (hasS2) avgPB = Number(s2);
-    else if (thesis.scores?.reviewerScore !== null && thesis.scores?.reviewerScore !== undefined) {
-      avgPB = Number(thesis.scores.reviewerScore);
-    }
-
-    if (avgPB !== null && Number(avgPB) === 0) {
-      throw new AppError("Đề tài có điểm phản biện kín bằng 0 (Không đạt), không thể phân công vào hội đồng.", 400);
-    }
+    assertThesisEligibleForCouncil(thesis, council);
 
     thesis.councilId = council._id;
   } else {
@@ -410,35 +496,41 @@ const assignCouncilToThesis = async ({ thesisId, councilId }) => {
 };
 
 // ====================
-// 7. Clear All Councils (Term / Global)
+// 7. Clear All Councils (BẮT BUỘC theo học kỳ cụ thể, KHÔNG cho phép xóa toàn DB)
 // ====================
 const clearAllCouncils = async ({ academicTermId } = {}) => {
-  const query = {};
-  if (academicTermId && academicTermId !== "ALL" && academicTermId !== "default") {
-    query.academicTermId = academicTermId;
-  }
+  const normalizedTermId = academicTermId === "default" ? "" : academicTermId;
+  const scope = await resolveTargetTerm(normalizedTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "xóa toàn bộ phòng hội đồng của học kỳ");
 
+  const query = { academicTermId: scope.termId };
   const councilIds = await Council.find(query).distinct("_id");
 
-  // Xóa toàn bộ thông báo của các hội đồng
-  await Notification.deleteMany({
-    $or: [
-      { referenceId: { $in: councilIds } },
-      { title: "Phân công Hội đồng đánh giá Khóa luận" },
-    ],
-  });
+  if (councilIds.length > 0) {
+    // CHỈ xóa thông báo có referenceId thuộc các hội đồng thực sự bị xóa trong học kỳ này
+    await Notification.deleteMany({
+      referenceId: { $in: councilIds },
+    });
 
-  await Council.deleteMany(query);
-  await Thesis.updateMany(
-    { councilId: { $in: councilIds } },
-    { $set: { councilId: null } }
-  );
+    await Council.deleteMany({ _id: { $in: councilIds }, academicTermId: scope.termId });
+    await Thesis.updateMany(
+      { councilId: { $in: councilIds }, academicTermId: scope.termId },
+      { $set: { councilId: null } },
+    );
+  }
 
-  return { message: "Đã xóa toàn bộ dữ liệu phòng hội đồng thành công" };
+  return {
+    message: "Đã xóa toàn bộ dữ liệu phòng hội đồng của học kỳ thành công",
+    deletedCount: councilIds.length,
+  };
 };
 
 // ====================
-// 8. Bulk Update Report Date for All Councils
+// 8. Bulk Update Report Date for All Councils (BẮT BUỘC theo học kỳ cụ thể)
 // ====================
 const bulkUpdateReportDate = async (
   { academicTermId, reportDate, reportStartTime, reportEndTime, reportTime },
@@ -448,15 +540,15 @@ const bulkUpdateReportDate = async (
     throw new AppError("Ngày báo cáo là bắt buộc", 400);
   }
 
-  const query = {};
-  if (
-    academicTermId &&
-    academicTermId !== "ALL" &&
-    academicTermId !== "default" &&
-    mongoose.Types.ObjectId.isValid(academicTermId)
-  ) {
-    query.academicTermId = academicTermId;
-  }
+  const normalizedTermId = academicTermId === "default" ? "" : academicTermId;
+  const scope = await resolveTargetTerm(normalizedTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "cập nhật lịch bảo vệ hội đồng hàng loạt");
+
+  const query = { academicTermId: scope.termId };
 
   const dateObj = new Date(reportDate);
   if (isNaN(dateObj.getTime())) {
@@ -483,11 +575,11 @@ const bulkUpdateReportDate = async (
     await c.save();
   }
 
-  return getCouncils({ academicTermId });
+  return getCouncils({ academicTermId: scope.termId });
 };
 
 // ====================
-// 9. Batch Assign Theses to Council (Max 5 theses rule)
+// 9. Batch Assign Theses to Council (Max 5 theses rule + kiểm tra cùng học kỳ & CLOSED)
 // ====================
 const batchAssignTheses = async ({ councilId, thesisIds = [] }, userId) => {
   if (!mongoose.Types.ObjectId.isValid(councilId)) {
@@ -499,6 +591,8 @@ const batchAssignTheses = async ({ councilId, thesisIds = [] }, userId) => {
     throw new AppError("Không tìm thấy phòng hội đồng", 404);
   }
 
+  await assertDocTermWritable(council, "phân công đề tài vào hội đồng");
+
   if (isCouncilReportTimeExpired(council)) {
     throw new AppError(
       "Phòng hội đồng đã kết thúc thời gian báo cáo, không thể thay đổi phân công",
@@ -506,57 +600,54 @@ const batchAssignTheses = async ({ councilId, thesisIds = [] }, userId) => {
     );
   }
 
+  const uniqueThesisIds = [...new Set((thesisIds || []).map((id) => String(id)).filter((id) => mongoose.Types.ObjectId.isValid(id)))];
+
   // Ràng buộc 1: Giới hạn tối đa 5 đề tài / phòng
-  if (thesisIds.length > 5) {
+  if (uniqueThesisIds.length > 5) {
     throw new AppError(
       "Mỗi phòng hội đồng chỉ được phép chứa tối đa 5 đề tài!",
       400
     );
   }
 
-  // 1. Unassign all theses currently assigned to this council that are not in the new thesisIds list
-  await Thesis.updateMany(
-    { councilId: council._id, _id: { $nin: thesisIds } },
-    { $set: { councilId: null } }
-  );
-
-  // 2. Validate and assign each thesis in thesisIds
-  for (const tid of thesisIds) {
-    if (!mongoose.Types.ObjectId.isValid(tid)) continue;
+  // Kiểm tra trước toàn bộ đề tài trước khi thay đổi DB
+  const thesesToAssign = [];
+  for (const tid of uniqueThesisIds) {
     const thesis = await Thesis.findById(tid);
     if (!thesis) continue;
 
-    // Ràng buộc 2: Khớp hình thức báo cáo
-    // (Oral room chỉ gán đề tài Oral, Poster room chỉ gán đề tài Poster)
-    // Sẽ được validate từ frontend map và kiểm tra nếu có reportFormat trên thesis
-
-    // Ràng buộc 3: Kiểm tra xung đột lợi ích (GVHD không được là thành viên hội đồng)
-    const supId = String(thesis.supervisorId);
-    const hasConflict = (council.lecturers || []).some(
-      (l) => String(l.lecturerId) === supId
-    );
-    if (hasConflict) {
+    await assertDocTermWritable(thesis, "phân công đề tài vào hội đồng");
+    if (!sameTerm(thesis.academicTermId, council.academicTermId)) {
       throw new AppError(
-        `Đề tài "${thesis.thesisTitle}" có GVHD là thành viên hội đồng ${council.name}, không thể phân công!`,
-        400
+        `Đề tài "${thesis.thesisTitle}" không thuộc cùng học kỳ với phòng hội đồng ${council.name}.`,
+        400,
+        "TERM_MISMATCH",
       );
     }
 
-    // Kiểm tra điểm đạt điều kiện
-    const scoreHD =
-      thesis.scores?.supervisorScore ?? thesis.scores?.student1SupervisorScore;
-    if (
-      scoreHD !== null &&
-      scoreHD !== undefined &&
-      !isNaN(scoreHD) &&
-      Number(scoreHD) < 4.0
-    ) {
-      throw new AppError(
-        `Đề tài "${thesis.thesisTitle}" có điểm GVHD < 4.0 (Không đạt), không thể phân công vào hội đồng.`,
-        400
-      );
+    if (thesis.councilId && String(thesis.councilId) !== String(council._id)) {
+      const existingCouncil = await Council.findById(thesis.councilId);
+      if (existingCouncil && isCouncilReportTimeExpired(existingCouncil)) {
+        throw new AppError(
+          `Đề tài "${thesis.thesisTitle}" đang thuộc phòng hội đồng đã kết thúc thời gian báo cáo, không thể điều chuyển.`,
+          400,
+        );
+      }
     }
 
+    assertThesisEligibleForCouncil(thesis, council);
+
+    thesesToAssign.push(thesis);
+  }
+
+  // 1. Unassign all theses currently assigned to this council in the same term that are not in the new list
+  await Thesis.updateMany(
+    { councilId: council._id, academicTermId: council.academicTermId, _id: { $nin: uniqueThesisIds } },
+    { $set: { councilId: null } }
+  );
+
+  // 2. Save validated theses
+  for (const thesis of thesesToAssign) {
     thesis.councilId = council._id;
     await thesis.save();
   }

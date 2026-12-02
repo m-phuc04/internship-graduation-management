@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import studentApi from '../../api/studentApi';
 import { useToast } from '../../context/ToastContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
 import StatusBadge from '../../components/common/StatusBadge';
 import Pagination from '../../components/common/Pagination';
@@ -20,6 +21,8 @@ import {
   Trash2,
   CheckCircle2,
   XCircle,
+  Check,
+  X,
   FileSpreadsheet,
 } from 'lucide-react';
 
@@ -49,8 +52,14 @@ const StudentManagement = () => {
   const [actionLoading, setActionLoading] = useState(false);
 
   const { showToast } = useToast();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
 
   const fetchStudents = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await studentApi.getAll({
@@ -61,6 +70,7 @@ const StudentManagement = () => {
         prerequisiteCompleted,
         internshipRegistered,
         thesisRegistered,
+        academicTermId: currentTerm._id,
       });
 
       if (res.success) {
@@ -75,7 +85,7 @@ const StudentManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, search, className, prerequisiteCompleted, internshipRegistered, thesisRegistered, showToast]);
+  }, [page, search, className, prerequisiteCompleted, internshipRegistered, thesisRegistered, termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchStudents();
@@ -282,10 +292,10 @@ const StudentManagement = () => {
                     <th className="py-3.5 px-4 min-w-[200px]">Sinh viên</th>
                     <th className="py-3.5 px-4 min-w-[110px]">Lớp</th>
                     <th className="py-3.5 px-4 min-w-[110px]">GPA / Tín chỉ</th>
-                    <th className="py-3.5 px-4 min-w-[130px]">ĐK Tiên quyết</th>
+                    <th className="py-3.5 px-4 text-center">ĐK Tiên quyết</th>
                     <th className="py-3.5 px-4 min-w-[80px]">TTDN</th>
                     <th className="py-3.5 px-4 min-w-[80px]">KLTN</th>
-                    <th className="py-3.5 px-4 min-w-[130px]">Trạng thái</th>
+                    <th className="py-3.5 px-4">Trạng thái</th>
                     <th className="py-3.5 px-4 pr-6 text-right min-w-[110px]">Thao tác</th>
                   </tr>
                 </thead>
@@ -332,14 +342,22 @@ const StudentManagement = () => {
                         </td>
 
                         {/* Điều kiện tiên quyết */}
-                        <td className="py-3.5 px-4">
+                        <td className="py-3.5 px-4 text-center">
                           {st.prerequisiteCompleted ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/60">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Đủ điều kiện
+                            <span
+                              title="Đủ điều kiện"
+                              aria-label="Đủ điều kiện"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200/80"
+                            >
+                              <Check className="w-4 h-4 stroke-[2.5]" />
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200/60">
-                              <XCircle className="w-3 h-3 text-rose-600" /> Chưa đạt
+                            <span
+                              title="Chưa đạt"
+                              aria-label="Chưa đạt"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-rose-50 text-rose-600 border border-rose-200/80"
+                            >
+                              <X className="w-4 h-4 stroke-[2.5]" />
                             </span>
                           )}
                         </td>
@@ -365,14 +383,14 @@ const StudentManagement = () => {
                         {/* Trạng thái hoạt động của tài khoản người dùng */}
                         <td className="py-3.5 px-4">
                           {isStudentActive ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 whitespace-nowrap">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              Đang hoạt động
+                              Active
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-300">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-300 whitespace-nowrap">
                               <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                              Không hoạt động
+                              Inactive
                             </span>
                           )}
                         </td>
@@ -458,13 +476,14 @@ const StudentManagement = () => {
                       </div>
 
                       {isStudentActive ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 whitespace-nowrap">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Hoạt động
+                          Active
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-300 shrink-0">
-                          Khóa
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-300 shrink-0 whitespace-nowrap">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                          Inactive
                         </span>
                       )}
                     </div>
@@ -478,14 +497,22 @@ const StudentManagement = () => {
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-400 text-[10px] block">Điều kiện:</span>
+                        <span className="text-slate-400 text-[10px] block">ĐK tiên quyết:</span>
                         {st.prerequisiteCompleted ? (
-                          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-emerald-700">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Đủ ĐK
+                          <span
+                            title="Đủ điều kiện"
+                            aria-label="Đủ điều kiện"
+                            className="inline-flex items-center justify-center w-5 h-5 mt-0.5 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200"
+                          >
+                            <Check className="w-3 h-3 stroke-[2.5]" />
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600">
-                            <XCircle className="w-3 h-3" /> Chưa đạt
+                          <span
+                            title="Chưa đạt"
+                            aria-label="Chưa đạt"
+                            className="inline-flex items-center justify-center w-5 h-5 mt-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200"
+                          >
+                            <X className="w-3 h-3 stroke-[2.5]" />
                           </span>
                         )}
                       </div>

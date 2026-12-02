@@ -116,8 +116,10 @@ const confirmStudent2 = async (req, res, next) => {
 // ====================
 const getMyReports = async (req, res, next) => {
   try {
+    const { academicTermId } = req.query;
     const result = await internshipReportService.getReportsForStudent(
       req.user.userId,
+      { academicTermId },
     );
 
     res.status(200).json({
@@ -126,6 +128,7 @@ const getMyReports = async (req, res, next) => {
       data: result.reports,
       student: result.student,
       internship: result.internship,
+      isReadOnlyLocked: Boolean(result.isReadOnlyLocked),
     });
   } catch (error) {
     next(error);
@@ -137,7 +140,7 @@ const getMyReports = async (req, res, next) => {
 // ====================
 const getReportsForLecturer = async (req, res, next) => {
   try {
-    const { page, limit, search, status, reportType, fileCategory, category } = req.query;
+    const { page, limit, search, status, reportType, fileCategory, category, academicTermId } = req.query;
 
     const result = await internshipReportService.getReportsForLecturer(
       req.user.userId,
@@ -148,6 +151,7 @@ const getReportsForLecturer = async (req, res, next) => {
         status: status || "",
         reportType: reportType || "",
         fileCategory: (fileCategory || category || "").trim(),
+        academicTermId: academicTermId || "",
       },
     );
 
@@ -168,7 +172,7 @@ const getReportsForLecturer = async (req, res, next) => {
 // ====================
 const getAllReportsForTbm = async (req, res, next) => {
   try {
-    const { page, limit, search, status, reportType } = req.query;
+    const { page, limit, search, status, reportType, academicTermId } = req.query;
 
     const result = await internshipReportService.getAllReportsForTbm({
       page: page ? parseInt(page, 10) : 1,
@@ -176,6 +180,7 @@ const getAllReportsForTbm = async (req, res, next) => {
       search: search || "",
       status: status || "",
       reportType: reportType || "",
+      academicTermId: academicTermId || "",
     });
 
     res.status(200).json({

@@ -1,6 +1,8 @@
 import Company from "../models/Company.js";
 import Internship from "../models/Internship.js";
+import mongoose from "mongoose";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 
 // ====================
 // Lấy danh sách doanh nghiệp kèm tìm kiếm, lọc và phân trang
@@ -17,12 +19,12 @@ const getAllCompanies = async ({
 
   const companyQuery = {};
 
-  if (status) {
-    companyQuery.status = status.toUpperCase();
+  if (typeof status === "string" && status.trim()) {
+    companyQuery.status = status.trim().toUpperCase();
   }
 
-  if (search && search.trim() !== "") {
-    const searchRegex = new RegExp(search.trim(), "i");
+  if (typeof search === "string" && search.trim() !== "") {
+    const searchRegex = new RegExp(escapeRegex(search.trim()), "i");
     companyQuery.$or = [
       { name: searchRegex },
       { code: searchRegex },
@@ -79,6 +81,9 @@ const getAllCompanies = async ({
 // Lấy thông tin doanh nghiệp theo ID
 // ====================
 const getCompanyById = async (id) => {
+  if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError("ID doanh nghiệp không hợp lệ", 400);
+  }
   const company = await Company.findById(id);
 
   if (!company) {

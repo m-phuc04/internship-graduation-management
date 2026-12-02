@@ -97,7 +97,7 @@ const LecturerSidebar = ({ onCloseMobile, onToggleCollapse }) => {
       {/* Tiêu đề thương hiệu hệ thống */}
       <div className="h-16 flex items-center justify-between px-4 border-b border-[#0e2c73] bg-[#0e2c73]">
         <Link
-          to="/"
+          to={isAdmin ? '/admin/permissions' : isTbm ? '/tbm/dashboard' : '/lecturer/dashboard'}
           onClick={onCloseMobile}
           className="flex items-center gap-3 cursor-pointer group transition min-w-0"
         >

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import notificationApi from '../../api/notificationApi';
 import LecturerSidebar from './LecturerSidebar';
 import NotificationDropdown from '../common/NotificationDropdown';
+import AcademicTermSelector from '../common/AcademicTermSelector';
 import EmailNotificationModal from '../common/EmailNotificationModal';
 import Footer from './Footer';
 
@@ -24,7 +24,6 @@ const LecturerLayout = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -36,31 +35,6 @@ const LecturerLayout = () => {
       window.removeEventListener('app:refresh-page-data', handleRefresh);
     };
   }, []);
-
-  const fetchUnreadNotifications = async () => {
-    if (!user) {
-      setUnreadCount(0);
-      return;
-    }
-    try {
-      const res = await notificationApi.getUnreadCount();
-      if (res?.success && res.data) {
-        setUnreadCount(res.data.unreadCount || 0);
-      }
-    } catch {
-      // Bỏ qua thông báo lỗi
-    }
-  };
-
-  useEffect(() => {
-    if (user) {
-      fetchUnreadNotifications();
-      const interval = setInterval(fetchUnreadNotifications, 30000);
-      return () => clearInterval(interval);
-    } else {
-      setUnreadCount(0);
-    }
-  }, [user]);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     return localStorage.getItem('sidebar_collapsed') === 'true';
@@ -108,7 +82,6 @@ const LecturerLayout = () => {
       >
         <LecturerSidebar
           onToggleCollapse={toggleSidebar}
-          unreadCount={unreadCount}
           onOpenNotifications={() => {}}
         />
       </div>
@@ -124,7 +97,6 @@ const LecturerLayout = () => {
           <div className="relative w-72 sm:w-80 max-w-[85vw] bg-[#123891] h-full shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200">
             <LecturerSidebar
               onCloseMobile={() => setMobileOpen(false)}
-              unreadCount={unreadCount}
             />
           </div>
         </div>
@@ -171,6 +143,7 @@ const LecturerLayout = () => {
           {/* Bên phải: Thao tác nhanh, thông báo và menu người dùng */}
           <div className="flex items-center gap-3">
             {/* Menu chuông thông báo */}
+            <AcademicTermSelector />
             <NotificationDropdown />
 
             {/* Menu người dùng */}
@@ -262,7 +235,7 @@ const LecturerLayout = () => {
                     </button>
 
                     <Link
-                      to="/"
+                      to={user?.role === 'ADMIN' ? '/admin/permissions' : user?.role === 'TBM' ? '/tbm/dashboard' : '/lecturer/dashboard'}
                       onClick={() => setUserMenuOpen(false)}
                       className="flex items-center gap-2.5 px-3.5 py-2 text-xs text-slate-700 hover:bg-slate-50 transition"
                     >

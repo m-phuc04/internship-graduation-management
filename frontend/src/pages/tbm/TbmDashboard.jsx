@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import dashboardApi from '../../api/dashboardApi';
 import { useToast } from '../../context/ToastContext';
@@ -18,25 +18,33 @@ import {
 
 const TbmDashboard = () => {
   const { showToast } = useToast();
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const fetchSeqRef = useRef(0);
 
   const fetchDashboard = useCallback(async () => {
+    if (termLoading) return;
+    const reqId = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const res = await dashboardApi.getTbmDashboard({
         academicTermId: currentTerm?._id || '',
       });
+      if (reqId !== fetchSeqRef.current) return;
       if (res.success) {
         setData(res.data);
       }
     } catch (err) {
-      showToast(err.message || 'Không thể tải dashboard Trưởng Bộ Môn', 'error');
+      if (reqId === fetchSeqRef.current) {
+        showToast(err.message || 'Không thể tải dashboard Trưởng Bộ Môn', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [showToast, currentTerm?._id]);
+  }, [showToast, currentTerm?._id, termLoading]);
 
   useEffect(() => {
     fetchDashboard();

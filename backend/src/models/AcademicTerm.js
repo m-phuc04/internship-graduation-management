@@ -152,6 +152,15 @@ academicTermSchema.pre("validate", function () {
 
 academicTermSchema.index({ status: 1 });
 academicTermSchema.index({ academicYear: 1 });
+// Đảm bảo ở mức MongoDB chỉ tồn tại duy nhất 1 học kỳ ở trạng thái ACTIVE (BUG-020)
+academicTermSchema.index(
+  { status: 1 },
+  {
+    name: "unique_active_academic_term",
+    unique: true,
+    partialFilterExpression: { status: "ACTIVE" },
+  },
+);
 
 const AcademicTerm = mongoose.model("AcademicTerm", academicTermSchema);
 

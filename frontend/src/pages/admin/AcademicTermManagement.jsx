@@ -171,7 +171,7 @@ const AcademicTermManagement = () => {
       setActionLoading(true);
       await academicTermApi.activateTerm(term._id);
       showSuccess(`Đã kích hoạt học kỳ ${term.code} thành công.`);
-      setCurrentTerm(term);
+      setCurrentTerm({ ...term, status: 'ACTIVE' });
       await refreshTerms();
     } catch (err) {
       showError(err.response?.data?.message || err.message || 'Lỗi khi kích hoạt học kỳ');

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import News from "../models/News.js";
 import User from "../models/User.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import notificationService from "./notificationService.js";
 
 // ====================
@@ -19,11 +20,12 @@ const getPublicNews = async ({
     query.category = category.trim().toUpperCase();
   }
 
-  if (search && search.trim()) {
+  if (typeof search === "string" && search.trim()) {
+    const safeSearch = escapeRegex(search.trim());
     query.$or = [
-      { title: { $regex: search.trim(), $options: "i" } },
-      { summary: { $regex: search.trim(), $options: "i" } },
-      { content: { $regex: search.trim(), $options: "i" } },
+      { title: { $regex: safeSearch, $options: "i" } },
+      { summary: { $regex: safeSearch, $options: "i" } },
+      { content: { $regex: safeSearch, $options: "i" } },
     ];
   }
 
@@ -58,8 +60,8 @@ const getNewsById = async (id) => {
     throw new AppError("Không tìm thấy tin tức", 404);
   }
 
-  const news = await News.findByIdAndUpdate(
-    id,
+  const news = await News.findOneAndUpdate(
+    { _id: id, isPublished: true },
     { $inc: { views: 1 } },
     { new: true }
   ).populate("authorId", "fullName role avatar");
@@ -168,10 +170,11 @@ const getLecturerNews = async (
     query.isPublished = false;
   }
 
-  if (search && search.trim()) {
+  if (typeof search === "string" && search.trim()) {
+    const safeSearch = escapeRegex(search.trim());
     query.$or = [
-      { title: { $regex: search.trim(), $options: "i" } },
-      { summary: { $regex: search.trim(), $options: "i" } },
+      { title: { $regex: safeSearch, $options: "i" } },
+      { summary: { $regex: safeSearch, $options: "i" } },
     ];
   }
 

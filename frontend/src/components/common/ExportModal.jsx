@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -31,6 +31,10 @@ const ExportModal = ({
   const [selectedCompanyId, setSelectedCompanyId] = useState(currentFilters.companyId || '');
   const [selectedLecturerId, setSelectedLecturerId] = useState(currentFilters.lecturerId || '');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setSelectedTermId(currentFilters.academicTermId || currentTerm?._id || '');
+  }, [currentFilters.academicTermId, currentTerm?._id, isOpen]);
 
   if (!isOpen) return null;
 

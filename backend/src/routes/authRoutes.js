@@ -18,8 +18,8 @@ router.post("/login", authController.login);
 // Làm mới access token
 router.post("/refresh", authController.refresh);
 
-// Đăng xuất hệ thống
-router.post("/logout", authController.logout);
+// Đăng xuất hệ thống (bắt buộc xác thực, không tin req.body.userId)
+router.post("/logout", authMiddleware, authController.logout);
 
 // Lấy thông tin tài khoản đang đăng nhập
 router.get("/me", authMiddleware, (req, res) => {

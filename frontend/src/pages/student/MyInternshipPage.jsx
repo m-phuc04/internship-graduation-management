@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import internshipApi from '../../api/internshipApi';
 import dashboardApi from '../../api/dashboardApi';
@@ -9,6 +9,8 @@ import StatusBadge from '../../components/common/StatusBadge';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import InternshipConfirmationDoc from '../../components/documents/InternshipConfirmationDoc';
 import DocumentViewerModal from '../../components/documents/DocumentViewerModal';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
+import { getFileUrl, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import {
   Briefcase,
   Building2,
@@ -40,13 +42,14 @@ const formatFileSize = (bytes) => {
 };
 
 const MyInternshipPage = () => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
   const location = useLocation();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [docModalOpen, setDocModalOpen] = useState(false);
   const [evalData, setEvalData] = useState(null);
   const { showToast } = useToast();
+  const fetchSeqRef = useRef(0);
 
   // Trạng thái tải lên và gỡ file báo cáo
   const [reportFileToUpload, setReportFileToUpload] = useState(null);
@@ -55,79 +58,57 @@ const MyInternshipPage = () => {
   const [deletingReport, setDeletingReport] = useState(false);
 
   const fetchMyInternship = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setData(null);
+      setEvalData(null);
+      setLoading(false);
+      return;
+    }
+
+    const reqId = ++fetchSeqRef.current;
     setLoading(true);
     try {
-      // 1. Thử tải dữ liệu với bộ lọc học kỳ hiện tại
-      let res = await internshipApi.getMyInternship({
-        academicTermId: currentTerm?._id || '',
+      // Chỉ tải dữ liệu theo học kỳ ACTIVE hiện tại (không fallback sang học kỳ cũ)
+      const res = await internshipApi.getMyInternship({
+        academicTermId: currentTerm._id,
       });
 
-      // 2. Dự phòng: Tải dữ liệu không ràng buộc học kỳ
-      if ((!res?.success || !res?.data?.internship) && currentTerm?._id) {
-        const fallbackRes = await internshipApi.getMyInternship();
-        if (fallbackRes?.success && fallbackRes?.data?.internship) {
-          res = fallbackRes;
-        }
-      }
-
-      // 3. Dự phòng: Tải dữ liệu từ API dashboard sinh viên
-      let resolvedInternship = res?.data?.internship || (res?.data?._id ? res.data : null);
-      let resolvedStudent = res?.data?.student || resolvedInternship?.studentId;
-
-      if (!resolvedInternship) {
-        try {
-          const dashRes = await dashboardApi.getStudentDashboard();
-          if (dashRes?.success && dashRes.data?.internship) {
-            resolvedInternship = dashRes.data.internship;
-            resolvedStudent = dashRes.data.student || resolvedStudent;
-          }
-        } catch {
-          // Bỏ qua lỗi
-        }
-      }
-
+      if (reqId !== fetchSeqRef.current) return;
       if (res?.success && res.data) {
-        setData({
-          ...res.data,
-          student: resolvedStudent || res.data.student,
-          internship: resolvedInternship,
-        });
-      } else if (resolvedInternship) {
-        setData({
-          student: resolvedStudent,
-          internship: resolvedInternship,
-          hasActiveInternship: true,
-          canRegisterNew: false,
-        });
+        setData(res.data);
+      } else {
+        setData(null);
       }
 
-      // Tải dữ liệu yêu cầu đánh giá / chấm điểm nếu có API
+      // Tải dữ liệu yêu cầu đánh giá / chấm điểm trong học kỳ hiện tại nếu có API
       if (typeof evaluationApi?.getStudentEvaluationRequest === 'function') {
         try {
-          let evalRes = await evaluationApi.getStudentEvaluationRequest({
-            academicTermId: currentTerm?._id || '',
+          const evalRes = await evaluationApi.getStudentEvaluationRequest({
+            academicTermId: currentTerm._id,
           });
-
-          if (!evalRes?.success || !evalRes?.data?.hasInternship || !evalRes?.data?.evaluation) {
-            const evalFallback = await evaluationApi.getStudentEvaluationRequest();
-            if (evalFallback?.success && (evalFallback.data?.hasInternship || evalFallback.data?.evaluation)) {
-              evalRes = evalFallback;
-            }
-          }
-
+          if (reqId !== fetchSeqRef.current) return;
           if (evalRes?.success && evalRes.data) {
             setEvalData(evalRes.data);
+          } else {
+            setEvalData(null);
           }
         } catch {
-          // Bỏ qua an toàn
+          if (reqId === fetchSeqRef.current) {
+            setEvalData(null);
+          }
         }
       }
     } catch (err) {
-      showToast(err.message || 'Không thể tải thông tin thực tập của bạn', 'error');
+      if (reqId === fetchSeqRef.current) {
+        showToast(err.message || 'Không thể tải thông tin thực tập của bạn', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [currentTerm?._id, showToast]);
+  }, [currentTerm?._id, termLoading, showToast]);
 
   useEffect(() => {
     fetchMyInternship();
@@ -158,12 +139,15 @@ const MyInternshipPage = () => {
   const rawInternship = data?.internship !== undefined ? data.internship : (data?._id ? data : null);
   const student = data?.student || rawInternship?.studentId;
   const internship = rawInternship;
+  const eligibility = data?.eligibility || null;
 
   const isRejected = internship?.status === 'REJECTED';
   const hasActiveInternship = Boolean(
-    internship && !isRejected && internship.status !== 'INACTIVE'
+    internship && !isRejected && internship.status !== 'INACTIVE' && internship.status !== 'CANCELLED'
   );
-  const canRegisterNew = !hasActiveInternship;
+  const canRegisterNew = Boolean(
+    eligibility ? eligibility.canRegister : (data?.canRegisterNew ?? !hasActiveInternship)
+  );
 
   // Dữ liệu đánh giá hiện tại
   const activeEvaluation = evalData?.evaluation ||
@@ -335,14 +319,44 @@ const MyInternshipPage = () => {
   };
 
   if (!hasActiveInternship) {
+    const isPassed = eligibility?.status === 'PASSED';
+    const isPendingPrev = eligibility?.status === 'PENDING_PREVIOUS_RESULT';
+    const isFailedPrev = eligibility?.status === 'FAILED';
+
     return (
       <div className="space-y-6">
         <div className="p-8 sm:p-12 rounded-3xl bg-white border border-slate-200/80 shadow-2xs text-center flex flex-col items-center justify-center">
-          <div className={`w-16 h-16 rounded-3xl ${isRejected ? 'bg-rose-50 text-rose-600' : 'bg-blue-50 text-[#123891]'} flex items-center justify-center mb-4`}>
-            {isRejected ? <AlertCircle className="w-8 h-8" /> : <Briefcase className="w-8 h-8" />}
+          <div
+            className={`w-16 h-16 rounded-3xl flex items-center justify-center mb-4 ${
+              isPassed
+                ? 'bg-emerald-50 text-emerald-600'
+                : isPendingPrev
+                ? 'bg-amber-50 text-amber-600'
+                : isRejected
+                ? 'bg-rose-50 text-rose-600'
+                : 'bg-blue-50 text-[#123891]'
+            }`}
+          >
+            {isPassed ? (
+              <CheckCircle2 className="w-8 h-8" />
+            ) : isPendingPrev ? (
+              <Clock className="w-8 h-8" />
+            ) : isRejected ? (
+              <AlertCircle className="w-8 h-8" />
+            ) : (
+              <Briefcase className="w-8 h-8" />
+            )}
           </div>
           <h3 className="text-lg font-bold text-slate-800 mb-2">
-            {isRejected ? 'Hồ sơ Thực tập của bạn đã bị từ chối' : 'Bạn chưa đăng ký hồ sơ Thực tập Doanh nghiệp'}
+            {isPassed
+              ? 'Bạn đã hoàn thành và đạt Thực tập Doanh nghiệp'
+              : isPendingPrev
+              ? 'Hồ sơ Thực tập học kỳ trước chưa có kết quả cuối cùng'
+              : isRejected
+              ? 'Hồ sơ Thực tập của bạn đã bị từ chối'
+              : isFailedPrev
+              ? 'Bạn đủ điều kiện đăng ký lại Thực tập Doanh nghiệp'
+              : 'Bạn chưa đăng ký hồ sơ Thực tập Doanh nghiệp'}
           </h3>
           {isRejected && internship?.rejectionReason && (
             <div className="p-3 mb-4 max-w-md w-full rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
@@ -350,18 +364,22 @@ const MyInternshipPage = () => {
             </div>
           )}
           <p className="text-sm text-slate-500 max-w-md mb-8 leading-relaxed">
-            {isRejected
+            {isPassed || isPendingPrev || isFailedPrev
+              ? eligibility?.reason
+              : isRejected
               ? 'Hồ sơ đăng ký trước đó của bạn đã bị từ chối. Bạn có thể tiến hành đăng ký lại hồ sơ thực tập mới.'
               : 'Hãy nộp đơn đăng ký thực tập để được Trưởng Bộ Môn xét duyệt và phân công Giảng viên Giám sát trong kỳ này.'}
           </p>
 
-          <Link
-            to="/student/internship/register"
-            className="inline-flex items-center gap-2 px-6 py-3 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-sm rounded-2xl shadow-sm transition"
-          >
-            <span>{isRejected ? 'Đăng ký lại Thực tập' : 'Đăng ký Thực tập ngay'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+          {canRegisterNew && (
+            <Link
+              to="/student/internship/register"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-sm rounded-2xl shadow-sm transition"
+            >
+              <span>{isRejected || isFailedPrev ? 'Đăng ký lại Thực tập' : 'Đăng ký Thực tập ngay'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          )}
         </div>
       </div>
     );
@@ -391,6 +409,11 @@ const MyInternshipPage = () => {
         </div>
 
       </div>
+
+      {/* Thông báo chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
+      {Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) && (
+        <ReadOnlyLockedBanner />
+      )}
 
       {/* Lưới chính: Chi tiết thông tin */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
@@ -595,25 +618,45 @@ const MyInternshipPage = () => {
 
                   <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
                     <a
-                      href={internship.reportFile.fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={getFileUrl(internship.reportFile.fileUrl)}
+                      onClick={(e) =>
+                        handleSecuredFileClick(
+                          e,
+                          internship.reportFile.fileUrl,
+                          internship.reportFile.originalName || internship.reportFile.fileName,
+                        ).catch((err) => showToast(err.message || 'Không thể mở file báo cáo', 'error'))
+                      }
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-emerald-700 bg-white hover:bg-emerald-100 rounded-xl transition border border-emerald-200 shadow-2xs cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Xem file</span>
                     </a>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteConfirmOpen(true)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-white hover:bg-rose-50 rounded-xl transition border border-rose-200 cursor-pointer shadow-2xs"
-                      title="Gỡ file báo cáo hiện tại"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Gỡ file</span>
-                    </button>
+                    {['APPROVED', 'INTERNING', 'PENDING_SUPERVISOR_ACCEPTANCE'].includes(internship?.status) &&
+                      !internship?.rejectedAt &&
+                      !Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirmOpen(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-white hover:bg-rose-50 rounded-xl transition border border-rose-200 cursor-pointer shadow-2xs"
+                        title="Gỡ file báo cáo hiện tại"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Gỡ file</span>
+                      </button>
+                    )}
                   </div>
                 </div>
+              </div>
+            ) : Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) || internship?.status === 'COMPLETED' ? (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500 text-center">
+                Chưa có tệp báo cáo thực tập được nộp.
+              </div>
+            ) : !['APPROVED', 'INTERNING', 'PENDING_SUPERVISOR_ACCEPTANCE'].includes(internship?.status) || internship?.rejectedAt ? (
+              <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span className="leading-relaxed font-medium">
+                  Hồ sơ thực tập của bạn chưa được duyệt. Bạn chỉ có thể nộp báo cáo sau khi hồ sơ được chấp thuận.
+                </span>
               </div>
             ) : (
               <form onSubmit={handleUploadReportFile} className="space-y-4">

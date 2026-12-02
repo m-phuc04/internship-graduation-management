@@ -184,17 +184,17 @@ router.patch(
   internshipController.completeInternship,
 );
 
-// GVGS / TBM / Admin: Cập nhật chu kỳ báo cáo cho toàn bộ học kỳ
+// TBM / Admin: Cập nhật chu kỳ báo cáo cho toàn bộ học kỳ (BUG-019: không cho LECTURER ghi đè toàn học kỳ)
 router.put(
   "/report-cycle",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM", "ADMIN"),
   internshipController.updateTermReportCycle,
 );
 router.patch(
   "/report-cycle",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM", "ADMIN"),
   internshipController.updateTermReportCycle,
 );
 

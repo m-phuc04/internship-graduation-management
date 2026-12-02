@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams, useLocation } from 'react-router-dom';
 import internshipDocumentApi from '../../api/internshipDocumentApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
@@ -6,6 +6,8 @@ import { useToast } from '../../context/ToastContext';
 import SearchInput from '../../components/common/SearchInput';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
+import { downloadSecuredFile } from '../../utils/fileUrlHelper';
 import {
   FileText,
   Plus,
@@ -119,7 +121,8 @@ const renderSubmissionStatus = (status) => {
 };
 
 const StudentInternshipDocumentsPage = () => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading, isReadOnly } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -166,12 +169,14 @@ const StudentInternshipDocumentsPage = () => {
   const [deleting, setDeleting] = useState(false);
 
   // Lấy danh sách tài liệu hướng dẫn from supervisor
-  const fetchGuides = useCallback(async () => {
+  const fetchGuides = useCallback(async (reqId) => {
+    if (!currentTerm?._id) return;
     try {
       const res = await internshipDocumentApi.getStudentGuides({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
         search,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
         setGuidesData(
           res.data || {
@@ -185,35 +190,61 @@ const StudentInternshipDocumentsPage = () => {
         );
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải tài liệu hướng dẫn thực tập', 'error');
     }
   }, [currentTerm?._id, search, showToast]);
 
   // Lấy danh sách tài liệu sinh viên đã nộp
-  const fetchSubmissions = useCallback(async () => {
+  const fetchSubmissions = useCallback(async (reqId) => {
+    if (!currentTerm?._id) return;
     try {
       const res = await internshipDocumentApi.getStudentSubmissions({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
         setSubmissions(res.data || []);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách file đã nộp', 'error');
     }
   }, [currentTerm?._id, showToast]);
 
+  useEffect(() => {
+    setGuidesData({
+      hasInternship: false,
+      internship: null,
+      supervisor: null,
+      documents: [],
+      canSubmit: false,
+      submitBlockReason: '',
+    });
+    setSubmissions([]);
+  }, [currentTerm?._id]);
+
   const loadData = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
-    await Promise.all([fetchGuides(), fetchSubmissions()]);
-    setLoading(false);
-  }, [fetchGuides, fetchSubmissions]);
+    await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
+    if (reqId === fetchReqRef.current) setLoading(false);
+  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const handleOpenSubmitModal = () => {
+    if (isReadOnly) {
+      showToast('Học kỳ đã đóng (chế độ chỉ xem). Không thể nộp thêm tài liệu.', 'warning');
+      return;
+    }
     if (!guidesData.canSubmit) {
       showToast(
         guidesData.submitBlockReason ||
@@ -302,6 +333,12 @@ const StudentInternshipDocumentsPage = () => {
       formData.append('file', selectedFile);
       formData.append('title', safeTitle);
       formData.append('category', safeCategory);
+      if (currentTerm?._id) {
+        formData.append('academicTermId', currentTerm._id);
+      }
+      if (guidesData?.internship?._id) {
+        formData.append('internshipId', guidesData.internship._id);
+      }
       if (safeDescription) {
         formData.append('description', safeDescription);
       }
@@ -342,17 +379,12 @@ const StudentInternshipDocumentsPage = () => {
     }
   };
 
-  const handleDownload = (doc) => {
-    const fileUrl = doc.fileUrl.startsWith('http')
-      ? doc.fileUrl
-      : `${window.location.origin}${doc.fileUrl.startsWith('/') ? '' : '/'}${doc.fileUrl}`;
-    const link = document.createElement('a');
-    link.href = fileUrl;
-    link.setAttribute('download', doc.fileName || doc.title || 'tai-lieu-thuc-tap');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownload = async (doc) => {
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || doc.title || 'tai-lieu-thuc-tap');
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Không thể tải tài liệu', 'error');
+    }
   };
 
   return (
@@ -414,6 +446,9 @@ const StudentInternshipDocumentsPage = () => {
           </span>
         </div>
       )}
+
+      {/* Banner thông báo chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
+      {Boolean(guidesData?.isReadOnlyLocked) && <ReadOnlyLockedBanner />}
 
       {/* Thanh chuyển tab */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
@@ -679,8 +714,8 @@ const StudentInternshipDocumentsPage = () => {
         {/* ================= TAB 2: NỘP FILE ================= */}
         {activeTab === 'SUBMISSIONS' && (
           <div className="space-y-4">
-            {/* Banner cảnh báo (nếu chưa đủ điều kiện nộp) */}
-            {!guidesData.canSubmit && (
+            {/* Banner cảnh báo (nếu chưa đủ điều kiện nộp và không phải do đã khóa hoàn thành) */}
+            {!guidesData.canSubmit && !guidesData.isReadOnlyLocked && (
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
@@ -713,24 +748,28 @@ const StudentInternshipDocumentsPage = () => {
 
             {/* Thanh thao tác phía trên */}
             <div className="flex items-center justify-between gap-2.5">
-              <button
-                type="button"
-                onClick={handleOpenSubmitModal}
-                disabled={!guidesData.canSubmit}
-                title={
-                  !guidesData.canSubmit
-                    ? guidesData.submitBlockReason || 'Chưa đủ điều kiện nộp file'
-                    : 'Nộp file mới'
-                }
-                className={`inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 text-xs font-bold rounded-xl shadow-xs transition ${
-                  guidesData.canSubmit
-                    ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                    : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-75'
-                }`}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Nộp file mới</span>
-              </button>
+              {!guidesData.isReadOnlyLocked ? (
+                <button
+                  type="button"
+                  onClick={handleOpenSubmitModal}
+                  disabled={!guidesData.canSubmit}
+                  title={
+                    !guidesData.canSubmit
+                      ? guidesData.submitBlockReason || 'Chưa đủ điều kiện nộp file'
+                      : 'Nộp file mới'
+                  }
+                  className={`inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 text-xs font-bold rounded-xl shadow-xs transition ${
+                    guidesData.canSubmit
+                      ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-75'
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Nộp file mới</span>
+                </button>
+              ) : (
+                <div />
+              )}
 
               <button
                 type="button"
@@ -752,7 +791,11 @@ const StudentInternshipDocumentsPage = () => {
                 <EmptyState
                   icon={FileCheck}
                   title="Chưa có file nào được nộp"
-                  description="Hãy nhấn nút '+ Nộp file mới' để gửi tài liệu, báo cáo cho Giảng viên giám sát."
+                  description={
+                    guidesData.isReadOnlyLocked
+                      ? 'Không có tài liệu nào được nộp trong đợt thực tập này.'
+                      : "Hãy nhấn nút '+ Nộp file mới' để gửi tài liệu, báo cáo cho Giảng viên giám sát."
+                  }
                 />
               ) : (
                 <>
@@ -824,15 +867,17 @@ const StudentInternshipDocumentsPage = () => {
                               <Download className="w-3.5 h-3.5" />
                               <span>Tải về</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDelete(sub)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold rounded-xl transition text-xs cursor-pointer active:scale-95"
-                              title="Gỡ file này"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Gỡ</span>
-                            </button>
+                            {!guidesData.isReadOnlyLocked && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDelete(sub)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold rounded-xl transition text-xs cursor-pointer active:scale-95"
+                                title="Gỡ file này"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Gỡ</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -924,14 +969,16 @@ const StudentInternshipDocumentsPage = () => {
                                 >
                                   <Download className="w-4 h-4" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenDelete(sub)}
-                                  className="p-2 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                                  title="Gỡ file này"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                {!guidesData.isReadOnlyLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenDelete(sub)}
+                                    className="p-2 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                                    title="Gỡ file này"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>

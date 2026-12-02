@@ -11,8 +11,8 @@ export const thesisProgressApi = {
     return axiosClient.post('/thesis-progress', data);
   },
 
-  // Student gets own thesis progress history
-  getMyProgress: () => axiosClient.get('/thesis-progress/my'),
+  // Student gets own thesis progress history (scoped by academicTermId)
+  getMyProgress: (params = {}) => axiosClient.get('/thesis-progress/my', { params }),
 
   // Student updates a progress report (when DRAFT or NEEDS_REVISION)
   update: (id, data) => {

@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import evaluationApi from '../../api/evaluationApi';
 import internshipApi from '../../api/internshipApi';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
-import StatusBadge from '../../components/common/StatusBadge';
 import Pagination from '../../components/common/Pagination';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
@@ -20,8 +19,9 @@ import {
   CheckSquare,
   Square,
   AlertCircle,
+  Check,
   X,
-  Eye,
+  FileText,
   EyeOff,
   Lock,
   FileSpreadsheet,
@@ -38,8 +38,9 @@ const EVAL_STATUS_FILTERS = [
 ];
 
 const TbmEvaluationManagement = () => {
-  const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
+  const { currentTerm, terms, setCurrentTerm, loading: termLoading } = useAcademicTerm();
   const isTermActive = currentTerm?.status === 'ACTIVE';
+  const fetchReqRef = useRef(0);
 
   // Trạng thái danh sách đánh giá
   const [evaluations, setEvaluations] = useState([]);
@@ -124,30 +125,32 @@ const TbmEvaluationManagement = () => {
     }
   };
 
+  useEffect(() => {
+    setPage(1);
+    setEvaluations([]);
+    setPagination(null);
+  }, [currentTerm?._id]);
+
   const fetchEvaluations = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
       let filterStatus = status;
 
-      let res = await evaluationApi.getForTbm({
+      const res = await evaluationApi.getForTbm({
         page,
         limit: 10,
         search,
         status: filterStatus,
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
 
-      if ((!res?.success || !res?.data?.length) && currentTerm?._id && !search && !filterStatus) {
-        const fallbackRes = await evaluationApi.getForTbm({
-          page,
-          limit: 10,
-          search,
-          status: filterStatus,
-        });
-        if (fallbackRes?.success && fallbackRes?.data?.length) {
-          res = fallbackRes;
-        }
-      }
+      if (reqId !== fetchReqRef.current) return;
 
       if (res?.success) {
         let list = res.data || [];
@@ -162,11 +165,12 @@ const TbmEvaluationManagement = () => {
         setPagination(res.pagination || null);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách phiếu đánh giá', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [page, search, status, currentTerm?._id, showToast]);
+  }, [page, search, status, termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchEvaluations();
@@ -588,7 +592,7 @@ const TbmEvaluationManagement = () => {
 
         const isItemPass = hasValidScore && Number(item.evaluation.score) >= 4.0;
         const isItemFail = hasValidScore && Number(item.evaluation.score) < 4.0;
-        const resultStr = isItemPass ? 'Đạt (PASS)' : isItemFail ? 'Rớt (FAIL)' : 'Đang thực hiện';
+        const resultStr = isItemPass ? 'Đạt' : isItemFail ? 'Không đạt' : 'Đang thực hiện';
 
         const isHidden = item.scorePublishStatus === 'HIDDEN';
         const isPublished = item.scorePublishStatus === 'PUBLISHED' || (!item.scorePublishStatus && item.isScorePublished);
@@ -822,7 +826,7 @@ const TbmEvaluationManagement = () => {
                     <th className="py-3.5 px-4 pl-6">Sinh viên</th>
                     <th className="py-3.5 px-4">Doanh nghiệp tiếp nhận</th>
                     <th className="py-3.5 px-4">Giảng viên Giám sát</th>
-                    <th className="py-3.5 px-4">Trạng thái</th>
+                    <th className="py-3.5 px-4 text-center">Trạng thái</th>
                     <th className="py-3.5 px-4">Điểm số</th>
                     <th className="py-3.5 px-4 text-center">Kết quả</th>
                     <th className="py-3.5 px-4 text-center">Công bố điểm</th>
@@ -887,8 +891,24 @@ const TbmEvaluationManagement = () => {
                         </td>
 
                         {/* Trạng thái */}
-                        <td className="py-3.5 px-4">
-                          <StatusBadge status={item.status} size="sm" />
+                        <td className="py-3.5 px-4 text-center">
+                          {item.status === 'COMPLETED' ? (
+                            <span
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200"
+                              title="Hoàn thành"
+                              aria-label="Hoàn thành"
+                            >
+                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-rose-100 text-rose-600 border border-rose-200"
+                              title="Chưa hoàn thành"
+                              aria-label="Chưa hoàn thành"
+                            >
+                              <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </span>
+                          )}
                         </td>
 
                         {/* Điểm số */}
@@ -912,11 +932,11 @@ const TbmEvaluationManagement = () => {
                           {isItemPass ? (
                             <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                              <span>PASS (Đạt)</span>
+                              <span>Đạt</span>
                             </span>
                           ) : isItemFail ? (
                             <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                              FAIL (Rớt)
+                              Không đạt
                             </span>
                           ) : (
                             <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
@@ -964,10 +984,10 @@ const TbmEvaluationManagement = () => {
                                 setDetailItem(item);
                                 setDetailModalOpen(true);
                               }}
-                              className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
+                              className="p-1.5 hover:bg-blue-50 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
                               title="Xem chi tiết phiếu đánh giá"
                             >
-                              <Eye className="w-4 h-4" />
+                              <FileText className="w-4 h-4" />
                             </button>
 
                             {/* Các thao tác khác chỉ cho phép khi học kỳ đang mở (isTermActive) */}
@@ -1076,15 +1096,15 @@ const TbmEvaluationManagement = () => {
                         </div>
                       </div>
 
-                      {/* Single Unified Result Badge: PASS (Đạt) / FAIL (Rớt) / Đang thực hiện */}
+                      {/* Huy hiệu kết quả: Đạt / Không đạt / Đang thực hiện */}
                       {isItemPass ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1 shrink-0">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>PASS (Đạt)</span>
+                          <span>Đạt</span>
                         </span>
                       ) : isItemFail ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-100 text-rose-800 border border-rose-300 shrink-0">
-                          FAIL (Rớt)
+                          Không đạt
                         </span>
                       ) : (
                         <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
@@ -1145,10 +1165,10 @@ const TbmEvaluationManagement = () => {
                             setDetailItem(item);
                             setDetailModalOpen(true);
                           }}
-                          className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                          className="p-1.5 text-slate-600 hover:text-[#123891] hover:bg-blue-50 rounded-lg transition cursor-pointer"
                           title="Xem chi tiết phiếu đánh giá"
                         >
-                          <Eye className="w-4 h-4" />
+                          <FileText className="w-4 h-4" />
                         </button>
 
                         {isTermActive ? (

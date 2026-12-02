@@ -297,10 +297,6 @@ const ProfilePage = () => {
 
   // Hủy bỏ chỉnh sửa
   const handleCancelEdit = () => {
-    if (isProfileIncomplete || missingFields.length > 0) {
-      showToast('Vui lòng bổ sung đầy đủ các thông tin bắt buộc còn thiếu trước khi tiếp tục.', 'warning');
-      return;
-    }
     if (profileData?.user) {
       setFullName(profileData.user.fullName || '');
       setEmail(profileData.user.email || '');
@@ -587,6 +583,36 @@ const ProfilePage = () => {
 
   const roleInfo = getRoleBadge(user?.role);
 
+  const getCourseRegistrationStatus = (eligibility, fallbackRegistered) => {
+    switch (eligibility?.status) {
+      case 'PASSED':
+        return { label: 'Đã đạt', className: 'text-emerald-700' };
+      case 'ACTIVE_IN_TERM':
+        return { label: 'Đã ĐK', className: 'text-[#123891]' };
+      case 'PENDING_PREVIOUS_RESULT':
+        return { label: 'Chờ KQ kỳ trước', className: 'text-amber-700' };
+      case 'FAILED':
+        return { label: 'Chưa đạt (ĐK lại)', className: 'text-rose-700' };
+      case 'ELIGIBLE':
+      case 'TERM_NOT_OPEN':
+      case 'INVALID_STUDENT':
+        return { label: 'Chưa ĐK', className: 'text-slate-600' };
+      default:
+        return fallbackRegistered
+          ? { label: 'Đã ĐK', className: 'text-[#123891]' }
+          : { label: 'Chưa ĐK', className: 'text-slate-600' };
+    }
+  };
+
+  const internshipRegStatus = getCourseRegistrationStatus(
+    profileData?.internshipEligibility,
+    student?.internshipRegistered
+  );
+  const thesisRegStatus = getCourseRegistrationStatus(
+    profileData?.thesisEligibility,
+    student?.thesisRegistered
+  );
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-12">
       {/* Thẻ banner trên cùng */}
@@ -785,7 +811,6 @@ const ProfilePage = () => {
                         setFullName(e.target.value);
                         if (formErrors.fullName) setFormErrors((prev) => ({ ...prev, fullName: null }));
                       }}
-                      placeholder="ví dụ: Nguyễn Văn A"
                       className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
                         formErrors.fullName
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -846,7 +871,6 @@ const ProfilePage = () => {
                         setEmail(e.target.value);
                         if (formErrors.email) setFormErrors((prev) => ({ ...prev, email: null }));
                       }}
-                      placeholder="ví dụ: student@gmail.com"
                       className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
                         formErrors.email
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -907,7 +931,6 @@ const ProfilePage = () => {
                         setPhone(e.target.value);
                         if (formErrors.phone) setFormErrors((prev) => ({ ...prev, phone: null }));
                       }}
-                      placeholder="ví dụ: 0901234567"
                       className={`w-full pl-10 pr-3.5 py-2.5 bg-white border rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition ${
                         formErrors.phone
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -1032,7 +1055,6 @@ const ProfilePage = () => {
                         setClassName(e.target.value);
                         if (formErrors.className) setFormErrors((prev) => ({ ...prev, className: null }));
                       }}
-                      placeholder="ví dụ: DHKTPM18A"
                       className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 min-h-[38px] transition ${
                         formErrors.className
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -1072,7 +1094,7 @@ const ProfilePage = () => {
                   <div>
                     <label className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
-                        Điểm trung bình (GPA) <span className="text-rose-500 ml-0.5">*</span>
+                        Điểm trung bình GPA hệ 4 <span className="text-rose-500 ml-0.5">*</span>
                       </span>
                       {missingFields.includes('gpa') ? (
                         <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
@@ -1094,7 +1116,6 @@ const ProfilePage = () => {
                         setGpa(e.target.value);
                         if (formErrors.gpa) setFormErrors((prev) => ({ ...prev, gpa: null }));
                       }}
-                      placeholder="Ví dụ: 3.25 (Thang điểm 0.0 - 4.0)"
                       className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-emerald-700 placeholder-slate-400 focus:outline-none focus:ring-2 min-h-[38px] transition ${
                         formErrors.gpa
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -1118,7 +1139,7 @@ const ProfilePage = () => {
                 ) : (
                   <div>
                     <div className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
-                      <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Điểm trung bình (GPA)</span>
+                      <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Điểm trung bình GPA hệ 4</span>
                       <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Hồ sơ</span>
                     </div>
                     <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-bold text-emerald-700 flex items-center justify-between min-h-[38px]">
@@ -1134,7 +1155,7 @@ const ProfilePage = () => {
                   <div>
                     <label className="flex items-center justify-between gap-2 min-h-[22px] mb-1.5">
                       <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
-                        Tín chỉ tích lũy (≥ 110) <span className="text-rose-500 ml-0.5">*</span>
+                        Tín chỉ tích lũy <span className="text-rose-500 ml-0.5">*</span>
                       </span>
                       {missingFields.includes('accumulatedCredits') ? (
                         <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
@@ -1155,7 +1176,6 @@ const ProfilePage = () => {
                         setAccumulatedCredits(e.target.value);
                         if (formErrors.accumulatedCredits) setFormErrors((prev) => ({ ...prev, accumulatedCredits: null }));
                       }}
-                      placeholder="Ví dụ: 120 (Tối thiểu 110)"
                       className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 min-h-[38px] transition ${
                         formErrors.accumulatedCredits
                           ? 'border-rose-400 bg-rose-50/30 focus:ring-rose-200 focus:border-rose-500'
@@ -1209,11 +1229,24 @@ const ProfilePage = () => {
                   <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Trạng thái đăng ký môn</span>
                   <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Học phần</span>
                 </div>
-                <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center justify-between min-h-[38px]">
-                  <span>
-                    TTDN: <strong>{student.internshipRegistered ? 'Đã ĐK' : 'Chưa'}</strong> • KLTN: <strong>{student.thesisRegistered ? 'Đã ĐK' : 'Chưa'}</strong>
+                <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center justify-between gap-2 min-h-[38px]">
+                  <span className="min-w-0">
+                    TTDN:{' '}
+                    <strong
+                      className={internshipRegStatus.className}
+                      title={profileData?.internshipEligibility?.reason || undefined}
+                    >
+                      {internshipRegStatus.label}
+                    </strong>{' '}
+                    • KLTN:{' '}
+                    <strong
+                      className={thesisRegStatus.className}
+                      title={profileData?.thesisEligibility?.reason || undefined}
+                    >
+                      {thesisRegStatus.label}
+                    </strong>
                   </span>
-                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </div>
               </div>
             </div>

@@ -37,9 +37,12 @@ const createThesis = async (req, res, next) => {
 const lookupStudent = async (req, res, next) => {
   try {
     const { studentCode } = req.params;
+    const { academicTermId } = req.query;
     const result = await thesisService.lookupStudentByCode(
       studentCode,
       req.user?.userId,
+      academicTermId || null,
+      req.user?.role || null,
     );
 
     res.status(200).json({
@@ -57,10 +60,12 @@ const lookupStudent = async (req, res, next) => {
 // ====================
 const searchStudents = async (req, res, next) => {
   try {
-    const { query } = req.query;
+    const { query, academicTermId } = req.query;
     const result = await thesisService.searchStudentsForGroup(
       query,
       req.user?.userId,
+      academicTermId || null,
+      req.user?.role || null,
     );
 
     res.status(200).json({
@@ -78,7 +83,11 @@ const searchStudents = async (req, res, next) => {
 // ====================
 const getAvailableSupervisors = async (req, res, next) => {
   try {
-    const supervisors = await thesisService.getAvailableSupervisors();
+    const { academicTermId } = req.query;
+    const supervisors = await thesisService.getAvailableSupervisors(
+      academicTermId || null,
+      req.user?.role,
+    );
 
     res.status(200).json({
       success: true,
@@ -107,6 +116,9 @@ const getMyThesis = async (req, res, next) => {
       data: result.thesis,
       student: result.student,
       canRegisterNew: result.canRegisterNew,
+      hasPassedThesis: result.hasPassedThesis,
+      isReadOnlyLocked: Boolean(result.isReadOnlyLocked),
+      eligibility: result.eligibility,
     });
   } catch (error) {
     next(error);
@@ -118,7 +130,11 @@ const getMyThesis = async (req, res, next) => {
 // ====================
 const getThesisByStudent = async (req, res, next) => {
   try {
-    const thesis = await thesisService.getThesisByStudent(req.params.studentId);
+    const thesis = await thesisService.getThesisByStudent(
+      req.params.studentId,
+      req.query.academicTermId || null,
+      req.user,
+    );
 
     res.status(200).json({
       success: true,
@@ -135,7 +151,7 @@ const getThesisByStudent = async (req, res, next) => {
 // ====================
 const getThesisById = async (req, res, next) => {
   try {
-    const thesis = await thesisService.getThesisById(req.params.id);
+    const thesis = await thesisService.getThesisById(req.params.id, req.user);
     res.status(200).json({
       success: true,
       message: "Lấy thông tin chi tiết đề tài khóa luận thành công",
@@ -887,6 +903,7 @@ const getApprovedTopicsForStudent = async (req, res, next) => {
       academicTermId,
       search,
       userId: req.user?.userId || req.user?._id,
+      userRole: req.user?.role || null,
     });
 
     res.status(200).json({
@@ -929,6 +946,7 @@ const getThesisEvaluationCriteria = async (req, res, next) => {
     const criteria = await thesisService.getThesisEvaluationCriteria({
       academicTermId,
       includeInactive: includeInactive === "true",
+      userRole: req.user?.role,
     });
 
     res.status(200).json({
@@ -994,7 +1012,10 @@ const deleteThesisEvaluationCriteria = async (req, res, next) => {
 const getThesisGradingPeriods = async (req, res, next) => {
   try {
     const { academicTermId } = req.query;
-    const periods = await thesisService.getThesisGradingPeriods({ academicTermId });
+    const periods = await thesisService.getThesisGradingPeriods({
+      academicTermId,
+      userRole: req.user?.role,
+    });
 
     res.status(200).json({
       success: true,

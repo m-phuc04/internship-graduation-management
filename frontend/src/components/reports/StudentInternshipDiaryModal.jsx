@@ -4,7 +4,7 @@ import StatusBadge from '../common/StatusBadge';
 import LoadingSkeleton from '../common/LoadingSkeleton';
 import StudentReportDetailModal from './StudentReportDetailModal';
 import reportApi from '../../api/reportApi';
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
 
 import {
@@ -63,8 +63,6 @@ const StudentInternshipDiaryModal = ({ isOpen, onClose, internship }) => {
     }
   }, [isOpen, internship, fetchReports]);
 
-  if (!internship) return null;
-
   const formatDate = (d) => {
     if (!d) return '—';
     return new Date(d).toLocaleDateString('vi-VN', {
@@ -100,7 +98,7 @@ const StudentInternshipDiaryModal = ({ isOpen, onClose, internship }) => {
   const totalWeeks = getDurationWeeks(activeInternship);
   const cycle = Number(activeInternship?.reportCycle) || 1;
 
-  // Tính toán danh sách tuần đầy đủ theo chu kỳ
+  // Tính toán danh sách tuần đầy đủ theo chu kỳ (đặt hooks trước early return)
   const allWeeks = React.useMemo(() => {
     if (!activeInternship || totalWeeks === 0) return [];
     const result = [];
@@ -141,6 +139,8 @@ const StudentInternshipDiaryModal = ({ isOpen, onClose, internship }) => {
     });
     return map;
   }, [reports]);
+
+  if (!internship) return null;
 
   const unlockedWeeksList = activeInternship?.unlockedWeeks || [];
 
@@ -369,9 +369,8 @@ const StudentInternshipDiaryModal = ({ isOpen, onClose, internship }) => {
                               fileUrl ? (
                                 <a
                                   href={fileUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1.5 text-xs text-[#102d7d] hover:underline font-semibold max-w-[150px] truncate"
+                                  onClick={(e) => handleSecuredFileClick(e, report?.file?.fileUrl, fileName)}
+                                  className="inline-flex items-center gap-1.5 text-xs text-[#102d7d] hover:underline font-semibold max-w-[150px] truncate cursor-pointer"
                                   title={`Xem/tải file: ${fileName}`}
                                 >
                                   <Paperclip className="w-3.5 h-3.5 text-blue-600 shrink-0" />

@@ -14,10 +14,29 @@ import { logActivity } from "./logService.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
+import {
+  resolveTargetTerm,
+  resolveStudentActiveTerm,
+  termFilter,
+  assertTermIsWritable,
+  assertDocTermWritable,
+} from "../utils/termGuard.js";
+import { checkInternshipEligibility } from "./eligibilityService.js";
+import { normalizeEndBoundaryVN } from "../utils/vnDateUtils.js";
+import {
+  isInternshipScorePublished,
+  sanitizeInternshipEvaluationForStudent,
+  sanitizeEligibilityForStudent,
+} from "../utils/scoreSanitizer.js";
 import {
   calculateInternshipWeeks,
   checkInternshipDiaryCompletion,
 } from "../utils/internshipDateUtils.js";
+import {
+  assertInternshipEditableByStudent,
+  isInternshipReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,26 +62,55 @@ const unlinkFileSafe = (fileUrl) => {
 // Hồ sơ thực tập đang hoạt động Statuses
 // ====================
 const ACTIVE_STATUSES = ["PENDING", "PENDING_SUPERVISOR_ACCEPTANCE", "APPROVED", "INTERNING"];
+const REPORT_UPLOAD_ALLOWED_STATUSES = ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE"];
+
+export const assertInternshipApprovedForReportFile = (internship) => {
+  if (!internship) {
+    throw new AppError("Không tìm thấy hồ sơ thực tập của bạn", 404);
+  }
+  if (internship.status === "PENDING") {
+    throw new AppError(
+      "Hồ sơ thực tập của bạn chưa được duyệt. Bạn chỉ có thể nộp báo cáo sau khi hồ sơ được chấp thuận.",
+      403,
+      "INTERNSHIP_NOT_APPROVED",
+    );
+  }
+  if (internship.status === "REJECTED" || internship.rejectedAt) {
+    throw new AppError(
+      "Hồ sơ thực tập đã bị từ chối. Không thể thực hiện thao tác với báo cáo thực tập.",
+      403,
+      "INTERNSHIP_REJECTED",
+    );
+  }
+  if (internship.status === "CANCELLED") {
+    throw new AppError(
+      "Hồ sơ thực tập đã bị hủy. Không thể thực hiện thao tác với báo cáo thực tập.",
+      403,
+      "INTERNSHIP_CANCELLED",
+    );
+  }
+  if (internship.status === "COMPLETED") {
+    throw new AppError(
+      "Hồ sơ thực tập đã hoàn thành và chốt kết quả. Không thể nộp hoặc thay đổi báo cáo thực tập.",
+      403,
+      "ACTIVITY_LOCKED",
+    );
+  }
+  if (!REPORT_UPLOAD_ALLOWED_STATUSES.includes(internship.status)) {
+    throw new AppError(
+      "Hồ sơ thực tập của bạn chưa được duyệt. Bạn chỉ có thể nộp báo cáo sau khi hồ sơ được chấp thuận.",
+      403,
+      "INTERNSHIP_NOT_APPROVED",
+    );
+  }
+};
 
 // ====================
 // Hàm bổ trợ: Đảm bảo học kỳ chưa kết thúc (CLOSED) cho các thao tác ghi dữ liệu thực tập
 // ====================
 const ensureInternshipTermNotClosed = async (internship, actionName = "thao tác này") => {
   if (!internship) return;
-  let term = null;
-  const termId = internship.academicTermId?._id || internship.academicTermId;
-  if (termId) {
-    term = await AcademicTerm.findById(termId).lean();
-  }
-  if (!term && internship.startDate) {
-    term = await AcademicTerm.findOne({
-      startDate: { $lte: internship.startDate },
-      endDate: { $gte: internship.startDate },
-    }).lean();
-  }
-  if (term && term.status === "CLOSED") {
-    throw new AppError(`Học kỳ đã kết thúc (CLOSED). Không thể thực hiện ${actionName}.`, 400);
-  }
+  await assertDocTermWritable(internship, actionName);
 };
 
 // ====================
@@ -130,81 +178,45 @@ const createInternship = async ({
     );
   }
 
-  // 3. Tự động xác định học kỳ hiện tại (theo ID cụ thể, ngày hiện tại hoặc trạng thái ACTIVE)
-  let activeTerm = null;
-  if (academicTermId) {
-    activeTerm = await AcademicTerm.findById(academicTermId).lean();
-    if (!activeTerm) {
-      throw new AppError("Không tìm thấy học kỳ được chỉ định", 404);
-    }
-  } else {
-    activeTerm = await academicTermService.getCurrentAcademicTerm(new Date());
-  }
+  // 3. Bắt buộc xác định học kỳ ACTIVE cho sinh viên (từ chối nếu gửi học kỳ không ACTIVE)
+  const termScope = await resolveStudentActiveTerm(academicTermId, { required: true });
+  const activeTerm = termScope.term;
 
-  if (!activeTerm) {
-    throw new AppError("Không tìm thấy học kỳ hoạt động", 404);
-  }
-
-  if (activeTerm.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể đăng ký thực tập.", 400);
-  }
+  await assertTermIsWritable(activeTerm._id, {
+    requireActive: true,
+    actionName: "đăng ký thực tập",
+  });
 
   // Kiểm tra thời gian mở cổng đăng ký (nếu có cấu hình)
   const now = new Date();
   if (activeTerm.internship?.registrationStart) {
     const regStart = new Date(activeTerm.internship.registrationStart);
     if (now < regStart) {
-      throw new AppError("Chưa đến thời gian mở cổng đăng ký Thực tập Doanh nghiệp cho học kỳ này.", 400);
+      throw new AppError(
+        "Chưa đến thời gian mở cổng đăng ký Thực tập Doanh nghiệp cho học kỳ này.",
+        400,
+        "TERM_NOT_OPEN",
+      );
     }
   }
   if (activeTerm.internship?.registrationEnd) {
-    const regEnd = new Date(activeTerm.internship.registrationEnd);
-    if (regEnd.getUTCHours() === 0 && regEnd.getUTCMinutes() === 0 && regEnd.getUTCSeconds() === 0) {
-      regEnd.setUTCHours(23, 59, 59, 999);
-    }
-    if (now > regEnd) {
-      throw new AppError("Đã hết thời gian đăng ký Thực tập Doanh nghiệp cho học kỳ này.", 400);
-    }
-  }
-
-  // 4. Kiểm tra quy tắc 1 MSSV: không được đăng ký mới nếu đã có hồ sơ trong kỳ (ngoại trừ bị từ chối hoặc hủy)
-  const existingInternshipInTerm = await Internship.findOne({
-    studentId: student._id,
-    academicTermId: activeTerm._id,
-    status: { $nin: ["REJECTED", "CANCELLED"] },
-  });
-
-  if (existingInternshipInTerm) {
-    if (existingInternshipInTerm.status === "COMPLETED") {
+    const regEnd = normalizeEndBoundaryVN(activeTerm.internship.registrationEnd);
+    if (regEnd && now > regEnd) {
       throw new AppError(
-        `Sinh viên đã hoàn thành hồ sơ thực tập trong học kỳ ${activeTerm.code}. Không thể đăng ký thêm hồ sơ mới.`,
-        409,
+        "Đã hết thời gian đăng ký Thực tập Doanh nghiệp cho học kỳ này.",
+        400,
+        "TERM_NOT_OPEN",
       );
     }
-    throw new AppError(
-      `Sinh viên đang có một hồ sơ thực tập ở trạng thái (${existingInternshipInTerm.status}) trong học kỳ ${activeTerm.code}. Không thể đăng ký thêm hồ sơ mới.`,
-      409,
-    );
   }
 
-  // Kiểm tra nếu sinh viên đã từng hoàn thành thực tập và đã được công bố điểm ở bất kỳ học kỳ nào
-  const completedInternshipWithScore = await Internship.findOne({
-    $and: [
-      { $or: [{ studentId: student._id }, { secondStudentId: student._id }] },
-      { status: "COMPLETED" },
-      {
-        $or: [
-          { isScorePublished: true },
-          { scorePublishStatus: "PUBLISHED" },
-        ],
-      },
-    ],
-  });
-
-  if (completedInternshipWithScore) {
+  // 4. Kiểm tra điều kiện đăng ký TTDN xuyên suốt lịch sử học kỳ (nguồn chân lý Backend)
+  const eligibility = await checkInternshipEligibility(student._id, activeTerm._id);
+  if (!eligibility.canRegister) {
     throw new AppError(
-      "Sinh viên đã hoàn thành học phần Thực tập Doanh nghiệp và đã được công bố điểm. Không thể đăng ký thực tập mới.",
+      eligibility.reason || "Sinh viên không đủ điều kiện đăng ký Thực tập Doanh nghiệp.",
       409,
+      eligibility.code || "INTERNSHIP_NOT_ELIGIBLE",
     );
   }
 
@@ -220,7 +232,7 @@ const createInternship = async ({
     }
     if (!companyDoc && newCompany.name && newCompany.name.trim()) {
       companyDoc = await Company.findOne({
-        name: { $regex: new RegExp("^" + newCompany.name.trim() + "$", "i") },
+        name: { $regex: new RegExp("^" + escapeRegex(newCompany.name.trim()) + "$", "i") },
       });
     }
 
@@ -332,12 +344,8 @@ const getAllInternships = async ({
   status = "",
   academicTermId = "",
 }) => {
-  const query = {};
-
-  // Bộ lọc theo học kỳ
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
+  const query = { ...termFilter(scope) };
 
   // Bộ lọc theo trạng thái
   if (status && status !== "ALL") {
@@ -346,7 +354,7 @@ const getAllInternships = async ({
 
   // Bộ lọc tìm kiếm theo sinh viên, doanh nghiệp, vị trí
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
 
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
@@ -460,9 +468,9 @@ const assignLecturer = async (internshipId, lecturerId, tbmUserId = null) => {
 
   await ensureInternshipTermNotClosed(internship, "phân công giảng viên");
 
-  if (internship.status === "COMPLETED") {
+  if (["COMPLETED", "REJECTED", "CANCELLED"].includes(internship.status)) {
     throw new AppError(
-      "Hồ sơ thực tập đã hoàn thành (COMPLETED) và bị khóa, không thể phân công lại giảng viên",
+      `Hồ sơ thực tập đang ở trạng thái ${internship.status} và bị khóa, không thể phân công lại giảng viên`,
       400,
     );
   }
@@ -838,6 +846,13 @@ const completeInternship = async (internshipId, requestingUser) => {
 
   await ensureInternshipTermNotClosed(internship, "hoàn thành kỳ thực tập");
 
+  if (!["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE"].includes(internship.status)) {
+    throw new AppError(
+      `Không thể hoàn thành hồ sơ thực tập đang ở trạng thái "${internship.status}".`,
+      400,
+    );
+  }
+
   if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
     if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {
@@ -850,8 +865,13 @@ const completeInternship = async (internshipId, requestingUser) => {
     targetId: internship._id,
   });
 
-  if (!evaluation || evaluation.score === null || evaluation.score === undefined) {
-    throw new AppError("Sinh viên chưa có điểm đánh giá từ doanh nghiệp. Không thể hoàn thành thực tập.", 400);
+  if (
+    !evaluation ||
+    evaluation.score === null ||
+    evaluation.score === undefined ||
+    isNaN(Number(evaluation.score))
+  ) {
+    throw new AppError("Sinh viên chưa có điểm đánh giá hợp lệ. Không thể hoàn thành thực tập.", 400);
   }
 
   internship.status = "COMPLETED";
@@ -862,18 +882,26 @@ const completeInternship = async (internshipId, requestingUser) => {
   evaluation.confirmedAt = new Date();
   await evaluation.save();
 
-  // Gửi thông báo cho sinh viên
-  const student = await Student.findById(internship.studentId).populate("userId");
-  if (student?.userId?._id) {
-    await notificationService.createNotification({
-      recipientId: student.userId._id,
-      type: "INTERNSHIP",
-      title: "Kỳ thực tập đã hoàn thành",
-      message: `Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Điểm đánh giá: ${evaluation.score}/10.`,
-      referenceId: internship._id,
-      referenceModel: "Internship",
-      link: "/student/internship",
-    });
+  // Gửi thông báo cho sinh viên (cả SV1 và SV2 nếu có, không lộ điểm nếu chưa công bố)
+  const scorePublished = isInternshipScorePublished(evaluation, internship);
+  const completionMessage = scorePublished
+    ? `Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Điểm đánh giá: ${evaluation.score}/10.`
+    : "Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Kết quả đánh giá sẽ được hiển thị sau khi Bộ môn công bố điểm.";
+
+  const studentIdsToNotify = [internship.studentId, internship.secondStudentId].filter(Boolean);
+  for (const sId of studentIdsToNotify) {
+    const student = await Student.findById(sId).populate("userId");
+    if (student?.userId?._id) {
+      await notificationService.createNotification({
+        recipientId: student.userId._id,
+        type: "INTERNSHIP",
+        title: "Kỳ thực tập đã hoàn thành",
+        message: completionMessage,
+        referenceId: internship._id,
+        referenceModel: "Internship",
+        link: "/student/internship",
+      });
+    }
   }
 
   return await Internship.findById(internship._id)
@@ -886,6 +914,7 @@ const completeInternship = async (internshipId, requestingUser) => {
 // Lấy thông tin hồ sơ thực tập của sinh viên đăng nhập (theo học kỳ)
 // ====================
 const getMyInternship = async (userId, academicTermId = null) => {
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const student = await Student.findOne({ userId }).populate({
     path: "userId",
     select: "fullName email phone",
@@ -895,12 +924,27 @@ const getMyInternship = async (userId, academicTermId = null) => {
     throw new AppError("Không tìm thấy thông tin hồ sơ sinh viên", 404);
   }
 
+  const eligibility = await checkInternshipEligibility(student._id, scope.termId);
+
+  if (scope.empty) {
+    return {
+      student,
+      internship: null,
+      evaluation: null,
+      hasActiveInternship: false,
+      isCompleted: eligibility.status === "PASSED",
+      hasPassedInternship: eligibility.status === "PASSED",
+      isScorePublished: false,
+      canRegisterNew: false,
+      eligibility: sanitizeEligibilityForStudent(eligibility),
+      diaryStatus: null,
+    };
+  }
+
   const query = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+    ...termFilter(scope),
   };
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   const internship = await Internship.findOne(query)
     .sort({ createdAt: -1 })
@@ -920,36 +964,18 @@ const getMyInternship = async (userId, academicTermId = null) => {
     .populate("academicTermId")
     .lean();
 
-  // Kiểm tra xem sinh viên đã từng hoàn thành thực tập và được công bố điểm ở bất kỳ học kỳ nào chưa
-  const completedAnyTerm = await Internship.findOne({
-    $and: [
-      { $or: [{ studentId: student._id }, { secondStudentId: student._id }] },
-      { status: "COMPLETED" },
-      {
-        $or: [
-          { isScorePublished: true },
-          { scorePublishStatus: "PUBLISHED" },
-        ],
-      },
-    ],
-  }).lean();
-
   const isRejected = internship?.status === "REJECTED";
   const isCancelled = internship?.status === "CANCELLED";
   const isCompleted = Boolean(
-    internship?.status === "COMPLETED" || completedAnyTerm
+    eligibility.status === "PASSED" || internship?.status === "COMPLETED",
   );
 
-  // hasActiveInternship: true nếu sinh viên đang có hồ sơ thực tập hợp lệ (chưa bị hủy hoặc từ chối)
+  // hasActiveInternship: true nếu sinh viên đang có hồ sơ thực tập hợp lệ trong học kỳ ACTIVE
   const hasActiveInternship = Boolean(
-    internship && !isRejected && !isCancelled
+    internship && !isRejected && !isCancelled,
   );
 
-  // canRegisterNew: chỉ cho phép đăng ký mới khi chưa có hồ sơ hoặc hồ sơ đã bị từ chối/hủy,
-  // và chưa từng hoàn thành thực tập đã công bố điểm
-  const canRegisterNew = Boolean(
-    !completedAnyTerm && (!internship || isRejected || isCancelled)
-  );
+  const canRegisterNew = Boolean(eligibility.canRegister);
 
   if (internship && internship.academicTermId) {
     const termDoc = await AcademicTerm.findById(
@@ -963,6 +989,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
   let diaryStatus = null;
   let evaluation = null;
   let isPublished = false;
+  let isReadOnlyLocked = false;
   if (internship) {
     const reports = await InternshipReport.find({ internshipId: internship._id }).lean();
     diaryStatus = checkInternshipDiaryCompletion(internship, reports);
@@ -973,12 +1000,8 @@ const getMyInternship = async (userId, academicTermId = null) => {
     }).lean();
 
     if (evalDoc) {
-      isPublished = Boolean(
-        internship.isScorePublished ||
-        internship.scorePublishStatus === "PUBLISHED" ||
-        evalDoc.isScorePublished ||
-        evalDoc.scorePublishStatus === "PUBLISHED"
-      );
+      isPublished = isInternshipScorePublished(evalDoc, internship);
+      isReadOnlyLocked = isInternshipReadOnlyForStudent(internship, evalDoc);
 
       if (isPublished) {
         evaluation = evalDoc;
@@ -995,6 +1018,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
         internship.finalScore = null;
       }
     }
+    internship.isReadOnlyLocked = isReadOnlyLocked;
   }
 
   return {
@@ -1003,12 +1027,11 @@ const getMyInternship = async (userId, academicTermId = null) => {
     evaluation,
     hasActiveInternship: Boolean(hasActiveInternship),
     isCompleted: Boolean(isCompleted),
-    isScorePublished: Boolean(
-      isPublished ||
-      completedAnyTerm?.isScorePublished ||
-      completedAnyTerm?.scorePublishStatus === "PUBLISHED"
-    ),
+    hasPassedInternship: eligibility.status === "PASSED",
+    isScorePublished: Boolean(isPublished),
+    isReadOnlyLocked: Boolean(isReadOnlyLocked),
     canRegisterNew: Boolean(canRegisterNew),
+    eligibility: sanitizeEligibilityForStudent(eligibility),
     diaryStatus,
   };
 };
@@ -1048,15 +1071,12 @@ const getSupervisedInternships = async (
     throw new AppError("Không tìm thấy thông tin hồ sơ giảng viên của tài khoản này", 404);
   }
 
-  const query = { lecturerId: lecturer._id };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId);
+  const query = { lecturerId: lecturer._id, ...termFilter(scope) };
 
   // Tìm kiếm theo MSSV, tên sinh viên, tên doanh nghiệp
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
 
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
@@ -1119,25 +1139,13 @@ const getSupervisedInternships = async (
     reportMap.get(key).push(rep);
   });
 
-  let currentAcademicTerm = null;
-  if (academicTermId && academicTermId !== "ALL") {
-    currentAcademicTerm = await AcademicTerm.findById(academicTermId).lean();
-  } else {
-    currentAcademicTerm = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
-  }
+  const currentAcademicTerm = scope.term || null;
   const commonReportCycle = currentAcademicTerm?.internship?.reportCycle || 1;
 
-  // Lấy danh sách tài liệu Báo cáo thực tập từ InternshipDocument để đồng bộ trạng thái nộp
-  const studentIds = internships
-    .map((i) => i.studentId?._id || i.studentId)
-    .filter(Boolean);
-
+  // Lấy danh sách tài liệu Báo cáo thực tập từ InternshipDocument CHỈ theo internshipId (không fallback theo studentId để tránh rò rỉ file giữa các kỳ)
   const reportDocs = await InternshipDocument.find({
     documentType: "SUBMISSION",
-    $or: [
-      { internshipId: { $in: internshipIds } },
-      { studentId: { $in: studentIds } },
-    ],
+    internshipId: { $in: internshipIds },
     category: { $regex: /báo cáo/i },
   })
     .sort({ createdAt: -1 })
@@ -1149,10 +1157,6 @@ const getSupervisedInternships = async (
       const key = d.internshipId.toString();
       if (!docMap.has(key)) docMap.set(key, d);
     }
-    if (d.studentId) {
-      const sKey = d.studentId.toString();
-      if (!docMap.has(sKey)) docMap.set(sKey, d);
-    }
   });
 
   const enrichedInternships = internships.map((item) => {
@@ -1161,11 +1165,9 @@ const getSupervisedInternships = async (
     const diaryStatus = checkInternshipDiaryCompletion(itemWithCycle, reports);
     const pretestPassed = Boolean(item.pretest?.isPassed);
 
-    // Chuẩn hóa và fallback file báo cáo nếu chưa có trong internship.reportFile
+    // Chuẩn hóa file báo cáo theo đúng internshipId
     let reportFile = item.reportFile;
-    const fallbackDoc =
-      docMap.get(item._id.toString()) ||
-      (item.studentId?._id ? docMap.get(item.studentId._id.toString()) : null);
+    const fallbackDoc = docMap.get(item._id.toString()) || null;
 
     if ((!reportFile || !reportFile.fileUrl) && fallbackDoc?.fileUrl) {
       reportFile = {
@@ -1216,10 +1218,8 @@ const getSupervisedInternships = async (
   const activeQuery = {
     lecturerId: lecturer._id,
     status: { $in: ["PENDING_SUPERVISOR_ACCEPTANCE", "APPROVED", "INTERNING", "COMPLETED"] },
+    ...termFilter(scope),
   };
-  if (academicTermId && academicTermId !== "ALL") {
-    activeQuery.academicTermId = academicTermId;
-  }
 
   const activeCount = await Internship.countDocuments(activeQuery);
 
@@ -1264,12 +1264,18 @@ const getInternshipById = async (internshipId, requestingUser) => {
     throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
   }
 
-  // Kiểm soát quyền truy cập: If requester is STUDENT, they can ONLY view their own internship
+  // Kiểm soát quyền truy cập: If requester is STUDENT, they can ONLY view their own internship in ACTIVE term
   if (requestingUser && requestingUser.role === "STUDENT") {
     const student = await Student.findOne({ userId: requestingUser.userId });
-    if (!student || internship.studentId._id.toString() !== student._id.toString()) {
+    const isSV1 = internship.studentId?._id?.toString() === student?._id?.toString();
+    const isSV2 =
+      internship.secondStudentId &&
+      (internship.secondStudentId?._id?.toString() || internship.secondStudentId?.toString()) ===
+        student?._id?.toString();
+    if (!student || (!isSV1 && !isSV2)) {
       throw new AppError("Bạn không có quyền xem hồ sơ thực tập của sinh viên khác", 403);
     }
+    await resolveStudentActiveTerm(internship.academicTermId, { required: true });
   }
 
   // Kiểm soát quyền truy cập: If requester is LECTURER, they can ONLY view internships assigned to them
@@ -1288,11 +1294,16 @@ const getInternshipById = async (internshipId, requestingUser) => {
   }
 
   const evalDoc = await Evaluation.findOne({
-    targetId: internship.studentId._id,
+    evaluationType: "INTERNSHIP",
+    targetId: internship._id,
   }).lean();
 
   const internshipObj = internship.toObject ? internship.toObject() : internship;
-  internshipObj.evaluation = evalDoc || null;
+  if (requestingUser && requestingUser.role === "STUDENT") {
+    internshipObj.evaluation = sanitizeInternshipEvaluationForStudent(evalDoc, internshipObj);
+  } else {
+    internshipObj.evaluation = evalDoc || null;
+  }
 
   return internshipObj;
 };
@@ -1333,14 +1344,12 @@ const getSupervisionConfirmationDocument = async ({
     throw new AppError("Không tìm thấy thông tin giảng viên yêu cầu", 404);
   }
 
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: false, userRole });
   const query = {
     lecturerId: lecturer._id,
     status: { $in: ["APPROVED", "INTERNING", "COMPLETED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   if (companyId) {
     query.companyId = companyId;
@@ -1422,32 +1431,18 @@ const updateAcademicTermReportCycle = async (termId, requestingUser, reportCycle
     throw new AppError("Chu kỳ nộp nhật ký chỉ được phép là 1, 2 hoặc 3 tuần/lần", 400);
   }
 
-  // Kiểm tra quyền truy cập: Giảng viên, TBM, Admin
-  if (requestingUser.role === "LECTURER") {
-    const lecturer = await Lecturer.findOne({
-      userId: requestingUser.userId || requestingUser._id || requestingUser.id,
-    });
-    if (!lecturer) {
-      throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
-    }
-  } else if (!["TBM", "ADMIN"].includes(requestingUser.role)) {
-    throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
+  // Chỉ TBM và ADMIN được phép thay đổi chu kỳ nộp nhật ký của toàn bộ học kỳ (BUG-019)
+  if (!["TBM", "ADMIN"].includes(requestingUser?.role)) {
+    throw new AppError("Chỉ Trưởng bộ môn hoặc Quản trị viên mới có quyền thiết lập chu kỳ nộp nhật ký toàn học kỳ", 403);
   }
 
-  let term = null;
-  if (termId && termId !== "ALL") {
-    term = await AcademicTerm.findById(termId);
-  }
-  if (!term) {
-    term = await AcademicTerm.findOne({ status: "ACTIVE" });
-  }
+  const scope = await resolveTargetTerm(termId, { allowDefaultActive: true, required: true });
+  const term = await AcademicTerm.findById(scope.termId);
   if (!term) {
     throw new AppError("Không tìm thấy học kỳ hợp lệ để thiết lập chu kỳ nộp nhật ký", 404);
   }
 
-  if (term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể thiết lập chu kỳ nộp nhật ký.", 400);
-  }
+  await assertTermIsWritable(term._id, { actionName: "thiết lập chu kỳ nộp nhật ký" });
 
   if (!term.internship) {
     term.internship = {};
@@ -1489,21 +1484,24 @@ const updateReportCycle = async (internshipId, requestingUser, reportCycle) => {
     const lecturer = await Lecturer.findOne({
       userId: requestingUser.userId || requestingUser._id || requestingUser.id,
     });
-    if (!lecturer) {
-      throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
+    if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {
+      throw new AppError("Bạn không phải Giảng viên Giám sát của hồ sơ thực tập này", 403);
     }
-  } else if (!["TBM", "ADMIN"].includes(requestingUser.role)) {
+    // GVGS chỉ cập nhật chu kỳ cho hồ sơ thực tập được phân công, không ghi đè toàn bộ học kỳ
+    internship.reportCycle = cycle;
+    await internship.save();
+  } else if (["TBM", "ADMIN"].includes(requestingUser.role)) {
+    const termId = internship.academicTermId?._id || internship.academicTermId;
+    const termResult = await updateAcademicTermReportCycle(termId, requestingUser, cycle);
+
+    internship.reportCycle = cycle;
+    if (!internship.academicTermId && termResult?.academicTermId) {
+      internship.academicTermId = termResult.academicTermId;
+    }
+    await internship.save();
+  } else {
     throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
   }
-
-  const termId = internship.academicTermId?._id || internship.academicTermId;
-  const termResult = await updateAcademicTermReportCycle(termId, requestingUser, cycle);
-
-  internship.reportCycle = cycle;
-  if (!internship.academicTermId && termResult?.academicTermId) {
-    internship.academicTermId = termResult.academicTermId;
-  }
-  await internship.save();
 
   return await Internship.findById(internship._id)
     .populate({
@@ -1535,9 +1533,11 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
   if (internshipId) {
     internship = await Internship.findById(internshipId);
   } else {
+    const scope = await resolveTargetTerm(null, { allowDefaultActive: true, required: true });
     internship = await Internship.findOne({
-      studentId: student._id,
+      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
       status: { $ne: "CANCELLED" },
+      ...termFilter(scope),
     }).sort({ createdAt: -1 });
   }
 
@@ -1553,7 +1553,21 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
     (internship.secondStudentId &&
       internship.secondStudentId.toString() === student._id.toString());
   if (!isOwner) {
+    if (file.filename) {
+      unlinkFileSafe(`/uploads/internship-reports/${file.filename}`);
+    }
     throw new AppError("Bạn không có quyền nộp file báo cáo cho hồ sơ thực tập này", 403);
+  }
+
+  // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành & công bố kết quả hoặc chưa được duyệt
+  try {
+    await assertInternshipEditableByStudent(internship);
+    assertInternshipApprovedForReportFile(internship);
+  } catch (err) {
+    if (file.filename) {
+      unlinkFileSafe(`/uploads/internship-reports/${file.filename}`);
+    }
+    throw err;
   }
 
   // Quy tắc nộp báo cáo: Không cho phép tải thêm khi file cũ vẫn còn tồn tại.
@@ -1726,9 +1740,11 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     if (!student) {
       throw new AppError("Không tìm thấy thông tin sinh viên", 404);
     }
+    const scope = await resolveTargetTerm(null, { allowDefaultActive: true, required: true });
     internship = await Internship.findOne({
-      studentId: student._id,
+      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
       status: { $ne: "CANCELLED" },
+      ...termFilter(scope),
     })
       .populate({
         path: "studentId",
@@ -1761,6 +1777,9 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     if (!isOwner) {
       throw new AppError("Bạn không có quyền gỡ file báo cáo của hồ sơ thực tập này", 403);
     }
+    // Chặn thao tác đối với sinh viên nếu hồ sơ TTDN đã hoàn thành & công bố kết quả hoặc chưa được duyệt
+    await assertInternshipEditableByStudent(internship);
+    assertInternshipApprovedForReportFile(internship);
     if (!finalReason) {
       finalReason = "Sinh viên tự gỡ file báo cáo để nộp lại";
     }
@@ -1907,17 +1926,27 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     console.warn("[deleteReportFile] Sync InternshipReport error:", reportErr.message);
   }
 
-  // 10. Gửi thông báo đến sinh viên nếu người gỡ là GVGS
-  if (actorRole === "LECTURER" && studentTarget?.userId?._id) {
+  // 10. Gửi thông báo đến sinh viên (cả SV1 và SV2 nếu có) nếu người gỡ là GVGS
+  if (actorRole === "LECTURER") {
     try {
-      await notificationService.createNotification({
-        recipientId: studentTarget.userId._id,
-        title: "Giảng viên giám sát đã gỡ file báo cáo thực tập",
-        message: `Giảng viên giám sát (${actorName}) đã gỡ file báo cáo thực tập "${removalRecord.fileName}" của bạn. Lý do: "${finalReason}". Vui lòng kiểm tra và tải lên file báo cáo mới.`,
-        type: "WARNING",
-        module: "INTERNSHIP",
-        link: "/student/internship",
-      });
+      const targetIds = [
+        internship.studentId?._id || internship.studentId,
+        internship.secondStudentId?._id || internship.secondStudentId,
+      ].filter(Boolean);
+      for (const sId of targetIds) {
+        const st = await Student.findById(sId).populate("userId");
+        if (st?.userId?._id) {
+          await notificationService.createNotification({
+            recipientId: st.userId._id,
+            title: "Giảng viên giám sát đã gỡ file báo cáo thực tập",
+            message: `Giảng viên giám sát (${actorName}) đã gỡ file báo cáo thực tập "${removalRecord.fileName}" của bạn. Lý do: "${finalReason}". Vui lòng kiểm tra và tải lên file báo cáo mới.`,
+            type: "INTERNSHIP",
+            referenceId: internship._id,
+            referenceModel: "Internship",
+            link: "/student/internship",
+          });
+        }
+      }
     } catch (notifErr) {
       console.warn("[deleteReportFile] Failed to send notification to student:", notifErr.message);
     }
@@ -1989,6 +2018,7 @@ const getReportFile = async (internshipId, requestingUser) => {
     ) {
       throw new AppError("Bạn không có quyền truy cập file báo cáo này", 403);
     }
+    await resolveStudentActiveTerm(internship.academicTermId, { required: true });
   } else if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
     if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {

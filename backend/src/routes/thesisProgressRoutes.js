@@ -44,6 +44,14 @@ router.patch(
   thesisProgressController.confirmStudent2,
 );
 
+// Sinh viên: Nộp bản nháp báo cáo tiến độ (BUG-021)
+router.patch(
+  "/:id/submit",
+  authMiddleware,
+  authorizeRoles("STUDENT"),
+  thesisProgressController.submitDraftProgress,
+);
+
 // ==========================================
 // 2. Phía Giảng viên hướng dẫn (Giám sát tiến độ)
 // ==========================================

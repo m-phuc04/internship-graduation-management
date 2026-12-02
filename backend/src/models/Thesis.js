@@ -203,6 +203,13 @@ const thesisSchema = new mongoose.Schema(
         default: null,
       },
 
+      reviewerScore: {
+        type: Number,
+        min: 0,
+        max: 10,
+        default: null,
+      },
+
       finalScore: {
         type: Number,
         min: 0,
@@ -216,6 +223,10 @@ const thesisSchema = new mongoose.Schema(
       student2Reviewer1Score: { type: Number, min: 0, max: 10, default: null },
       student1Reviewer2Score: { type: Number, min: 0, max: 10, default: null },
       student2Reviewer2Score: { type: Number, min: 0, max: 10, default: null },
+      student1ReviewerScore: { type: Number, min: 0, max: 10, default: null },
+      student2ReviewerScore: { type: Number, min: 0, max: 10, default: null },
+      student1CouncilScore: { type: Number, min: 0, max: 10, default: null },
+      student2CouncilScore: { type: Number, min: 0, max: 10, default: null },
       student1FinalScore: { type: Number, min: 0, max: 10, default: null },
       student2FinalScore: { type: Number, min: 0, max: 10, default: null },
       councilScore: { type: Number, min: 0, max: 10, default: null },

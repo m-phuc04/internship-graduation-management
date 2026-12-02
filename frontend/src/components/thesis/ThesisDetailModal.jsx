@@ -8,7 +8,7 @@ import { useToast } from '../../context/ToastContext';
 import thesisProgressApi from '../../api/thesisProgressApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
 import councilApi from '../../api/councilApi';
-import getFileUrl from '../../utils/fileUrlHelper';
+import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { formatTopicTitle } from '../../utils/textUtils';
 import {
   BookOpen,
@@ -165,9 +165,8 @@ const ThesisDetailModal = ({
     }
 
     try {
-      const termId = thesis?.academicTermId?._id || thesis?.academicTermId || 'default';
-      const storageKey = `tbm_councils_${termId}`;
-      const raw = localStorage.getItem(storageKey) || localStorage.getItem('tbm_councils_default');
+      const termId = thesis?.academicTermId?._id || thesis?.academicTermId;
+      const raw = termId ? localStorage.getItem(`tbm_councils_${termId}`) : null;
       if (raw && cIdStr) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -241,21 +240,21 @@ const ThesisDetailModal = ({
     return <FileText className="w-4 h-4 text-slate-500" />;
   }, []);
 
-  const handleDownloadSubmissionFile = (e, doc) => {
+  const handleDownloadSubmissionFile = async (e, doc) => {
     e.stopPropagation();
-    const fullUrl = getFileUrl(doc.fileUrl);
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.setAttribute('download', doc.fileName || 'file-nop-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'file-nop-khoa-luan');
+    } catch (err) {
+      showToast(err.message || 'Không thể tải tệp tài liệu', 'error');
+    }
   };
 
-  const handlePreviewSubmissionFile = (doc) => {
-    const fullUrl = getFileUrl(doc.fileUrl);
-    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+  const handlePreviewSubmissionFile = async (doc) => {
+    try {
+      await openSecuredFile(doc.fileUrl, doc.fileName);
+    } catch (err) {
+      showToast(err.message || 'Không thể mở tệp tài liệu', 'error');
+    }
   };
 
   const handleSaveTimeline = async () => {

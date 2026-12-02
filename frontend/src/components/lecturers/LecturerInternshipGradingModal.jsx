@@ -3,7 +3,7 @@ import Modal from '../common/Modal';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import internshipApi from '../../api/internshipApi';
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import { formatDateVN, getInternshipGradingWindowStatus } from '../../utils/dateUtils';
 import {
   Award,
@@ -336,9 +336,8 @@ const LecturerInternshipGradingModal = ({
                     {isPdf && (
                       <a
                         href={getFileUrl(effectiveReport.fileUrl)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition"
+                        onClick={(e) => handleSecuredFileClick(e, effectiveReport.fileUrl, fileName)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
                         title="Mở xem file PDF trong tab trình duyệt mới"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
@@ -348,8 +347,8 @@ const LecturerInternshipGradingModal = ({
 
                     <a
                       href={getFileUrl(effectiveReport.fileUrl)}
-                      download={fileName || 'BaoCaoThucTap'}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs transition shadow-2xs ${
+                      onClick={(e) => handleSecuredFileClick(e, effectiveReport.fileUrl, fileName || 'BaoCaoThucTap', { download: true })}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs transition shadow-2xs cursor-pointer ${
                         isPdf
                           ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
                           : 'bg-[#123891] hover:bg-[#102d7d] text-white'

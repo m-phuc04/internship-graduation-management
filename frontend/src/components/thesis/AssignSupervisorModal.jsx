@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import thesisApi from '../../api/thesisApi';
 import { useToast } from '../../context/ToastContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { UserCheck, AlertCircle } from 'lucide-react';
 
 const AssignSupervisorModal = ({ isOpen, onClose, thesis, onSuccess }) => {
+  const { currentTerm } = useAcademicTerm();
   const [supervisors, setSupervisors] = useState([]);
   const [loadingSupervisors, setLoadingSupervisors] = useState(false);
   const [supervisorId, setSupervisorId] = useState('');
@@ -24,7 +26,10 @@ const AssignSupervisorModal = ({ isOpen, onClose, thesis, onSuccess }) => {
   const fetchSupervisors = async () => {
     setLoadingSupervisors(true);
     try {
-      const res = await thesisApi.getAvailableSupervisors();
+      const targetTermId = thesis?.academicTermId?._id || thesis?.academicTermId || currentTerm?._id || '';
+      const res = await thesisApi.getAvailableSupervisors(
+        targetTermId ? { academicTermId: targetTermId } : {},
+      );
       if (res.success) {
         setSupervisors(res.data || []);
       }

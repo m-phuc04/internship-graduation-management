@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import thesisProgressApi from '../../api/thesisProgressApi';
 import { useToast } from '../../context/ToastContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import Modal from '../../components/common/Modal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import getFileUrl from '../../utils/fileUrlHelper';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
+import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 
 import {
   PlusCircle,
@@ -34,10 +36,13 @@ import {
 
 const StudentThesisProgressPage = () => {
   const { user } = useAuth();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const { showToast } = useToast();
 
   const [thesis, setThesis] = useState(null);
   const [student, setStudent] = useState(null);
+  const [isReadOnlyLocked, setIsReadOnlyLocked] = useState(false);
   const [weeks, setWeeks] = useState([]);
   const [progressList, setProgressList] = useState([]);
   const [stats, setStats] = useState({
@@ -140,14 +145,31 @@ const StudentThesisProgressPage = () => {
     return { generatedWeeks: all, allGeneratedWeeks: all };
   };
 
+  useEffect(() => {
+    setThesis(null);
+    setProgressList([]);
+    setWeeks([]);
+    setAllWeeks([]);
+  }, [currentTerm?._id]);
+
   const fetchProgress = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
-      const res = await thesisProgressApi.getMyProgress();
+      const res = await thesisProgressApi.getMyProgress({
+        academicTermId: currentTerm._id,
+      });
+      if (reqId !== fetchReqRef.current) return;
       if (res.success) {
         const fetchedThesis = res.thesis || null;
         setThesis(fetchedThesis);
         setStudent(res.student || null);
+        setIsReadOnlyLocked(Boolean(res.isReadOnlyLocked || fetchedThesis?.isReadOnlyLocked));
         const pList = res.data || [];
         setProgressList(pList);
 
@@ -183,11 +205,12 @@ const StudentThesisProgressPage = () => {
         }
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải nhật ký khóa luận', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [showToast]);
+  }, [termLoading, currentTerm?._id, showToast]);
 
 
   useEffect(() => {
@@ -529,13 +552,35 @@ const StudentThesisProgressPage = () => {
                 {thesis && <StatusBadge status={thesis.status} size="md" />}
               </div>
               <div className="text-xs text-slate-500 font-medium mt-1 flex flex-wrap items-center gap-2">
-                <span>Học kỳ 1 — Năm học 2026 - 2027</span>
+                <span>
+                  {thesis?.academicTermId?.name && thesis?.academicTermId?.academicYear
+                    ? `${thesis.academicTermId.name} — Năm học ${thesis.academicTermId.academicYear}`
+                    : currentTerm?.name && currentTerm?.academicYear
+                      ? `${currentTerm.name} — Năm học ${currentTerm.academicYear}`
+                      : currentTerm?.code || 'Học kỳ hiện tại'}
+                </span>
                 <span>•</span>
                 <span>Khoa Công nghệ Thông tin (IUH)</span>
-                <span>•</span>
-                <span>Nhóm 2 SV</span>
-                <span>•</span>
-                <span>Thời gian KLTN: 01/08/2026 — 15/01/2027</span>
+                {thesis && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      {thesis.studentCount === 2 || thesis.secondStudentId ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                    </span>
+                  </>
+                )}
+                {(thesis?.startDate || thesis?.academicTermId?.startDate || currentTerm?.startDate) &&
+                  (thesis?.endDate || thesis?.academicTermId?.endDate || currentTerm?.endDate) && (
+                    <>
+                      <span>•</span>
+                      <span>
+                        Thời gian KLTN:{' '}
+                        {new Date(thesis?.startDate || thesis?.academicTermId?.startDate || currentTerm?.startDate).toLocaleDateString('vi-VN')}{' '}
+                        —{' '}
+                        {new Date(thesis?.endDate || thesis?.academicTermId?.endDate || currentTerm?.endDate).toLocaleDateString('vi-VN')}
+                      </span>
+                    </>
+                  )}
               </div>
             </div>
           </div>
@@ -685,6 +730,7 @@ const StudentThesisProgressPage = () => {
       ) : (
         /* 2. List of Generated Weeks */
         <div className="space-y-4">
+          {isReadOnlyLocked && <ReadOnlyLockedBanner />}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
@@ -857,17 +903,16 @@ const StudentThesisProgressPage = () => {
                             <div className="flex items-center gap-2 shrink-0">
                               <a
                                 href={getFileUrl(p.file.fileUrl)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 rounded-lg text-xs font-semibold text-[#102d7d] transition"
+                                onClick={(e) => handleSecuredFileClick(e, p.file.fileUrl, p.file.originalName || p.file.fileName)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 rounded-lg text-xs font-semibold text-[#102d7d] transition cursor-pointer"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Xem file</span>
                               </a>
                               <a
                                 href={getFileUrl(p.file.fileUrl)}
-                                download={p.file.originalName || p.file.fileName}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#123891] hover:bg-[#102d7d] text-white rounded-lg text-xs font-semibold transition"
+                                onClick={(e) => handleSecuredFileClick(e, p.file.fileUrl, p.file.originalName || p.file.fileName, { download: true })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#123891] hover:bg-[#102d7d] text-white rounded-lg text-xs font-semibold transition cursor-pointer"
                               >
                                 <Download className="w-3 h-3" />
                                 <span>Tải về</span>
@@ -921,7 +966,9 @@ const StudentThesisProgressPage = () => {
                       </>
                     ) : (
                       <div className="py-2 text-xs text-slate-400 italic">
-                        Chưa có nhật ký cho tuần này. Nhấn "Viết nhật ký" để cập nhật nội dung công việc thực hiện.
+                        {isReadOnlyLocked
+                          ? 'Chưa có nhật ký được ghi nhận cho tuần này.'
+                          : 'Chưa có nhật ký cho tuần này. Nhấn "Viết nhật ký" để cập nhật nội dung công việc thực hiện.'}
                       </div>
                     )}
                   </div>
@@ -939,8 +986,8 @@ const StudentThesisProgressPage = () => {
                     </div>
 
                     <div className="flex items-center gap-2 self-end sm:self-auto">
-                      {/* Action 1: Write diary / Upload report file (when no progress yet) */}
-                      {!hasProgress && (
+                      {/* Action 1: Write diary / Upload report file (when no progress yet and not locked) */}
+                      {!isReadOnlyLocked && !hasProgress && (
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -961,8 +1008,8 @@ const StudentThesisProgressPage = () => {
                         </div>
                       )}
 
-                      {/* Action 2: Update diary for any existing progress */}
-                      {hasProgress && (
+                      {/* Action 2: Update diary for any existing progress (when not locked) */}
+                      {!isReadOnlyLocked && hasProgress && (
                         <button
                           type="button"
                           onClick={() => handleOpenWriteModal(week)}
@@ -974,8 +1021,8 @@ const StudentThesisProgressPage = () => {
                         </button>
                       )}
 
-                      {/* Action 3: Partner Check & Confirm (when status is WAITING_STUDENT_2 and user is the Partner, NOT the Author) */}
-                      {hasProgress && isWaitingStudent2 && isPartner && (
+                      {/* Action 3: Partner Check & Confirm (when status is WAITING_STUDENT_2, user is Partner, and not locked) */}
+                      {!isReadOnlyLocked && hasProgress && isWaitingStudent2 && isPartner && (
                         <button
                           type="button"
                           onClick={() => handleOpenConfirmModal(p)}
@@ -1111,17 +1158,16 @@ const StudentThesisProgressPage = () => {
                   <div className="flex items-center gap-2 shrink-0">
                     <a
                       href={getFileUrl(selectedProgress.file.fileUrl)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 text-[#102d7d] rounded-xl text-xs font-semibold transition shadow-xs"
+                      onClick={(e) => handleSecuredFileClick(e, selectedProgress.file.fileUrl, selectedProgress.file.originalName || selectedProgress.file.fileName)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 text-[#102d7d] rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Xem file</span>
                     </a>
                     <a
                       href={getFileUrl(selectedProgress.file.fileUrl)}
-                      download={selectedProgress.file.originalName || selectedProgress.file.fileName}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#123891] hover:bg-[#102d7d] text-white rounded-xl text-xs font-bold transition shadow-xs"
+                      onClick={(e) => handleSecuredFileClick(e, selectedProgress.file.fileUrl, selectedProgress.file.originalName || selectedProgress.file.fileName, { download: true })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#123891] hover:bg-[#102d7d] text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Tải về</span>
@@ -1168,7 +1214,7 @@ const StudentThesisProgressPage = () => {
             )}
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              {selectedProgress && ['REJECTED', 'NEEDS_REVISION', 'DRAFT'].includes(selectedProgress.status) ? (
+              {!isReadOnlyLocked && selectedProgress && ['REJECTED', 'NEEDS_REVISION', 'DRAFT'].includes(selectedProgress.status) ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -1445,9 +1491,8 @@ const StudentThesisProgressPage = () => {
                   </div>
                   <a
                     href={getFileUrl(progressToConfirm.file.fileUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-[#123891] hover:text-[#0d2a75] font-bold shrink-0 ml-2"
+                    onClick={(e) => handleSecuredFileClick(e, progressToConfirm.file.fileUrl, progressToConfirm.file.originalName || progressToConfirm.file.fileName)}
+                    className="inline-flex items-center gap-1 text-xs text-[#123891] hover:text-[#0d2a75] font-bold shrink-0 ml-2 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Xem file</span>

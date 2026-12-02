@@ -17,7 +17,7 @@ import UserNameClickable from '../../components/common/UserNameClickable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Pagination from '../../components/common/Pagination';
 
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { downloadSecuredFile, openSecuredFile, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import { formatTopicTitle } from '../../utils/textUtils';
 
 import {
@@ -251,21 +251,21 @@ const LecturerThesesPage = () => {
     return <FileText className="w-4 h-4 text-slate-500" />;
   };
 
-  const handleDownloadSubmissionFile = (e, doc) => {
+  const handleDownloadSubmissionFile = async (e, doc) => {
     e.stopPropagation();
-    const fullUrl = getFileUrl(doc.fileUrl);
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.setAttribute('download', doc.fileName || 'file-nop-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'file-nop-khoa-luan');
+    } catch (err) {
+      showToast(err.message || 'Không thể tải tệp tài liệu', 'error');
+    }
   };
 
-  const handlePreviewSubmissionFile = (doc) => {
-    const fullUrl = getFileUrl(doc.fileUrl);
-    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+  const handlePreviewSubmissionFile = async (doc) => {
+    try {
+      await openSecuredFile(doc.fileUrl, doc.fileName);
+    } catch (err) {
+      showToast(err.message || 'Không thể mở tệp tài liệu', 'error');
+    }
   };
 
   // Student Diary / Progress Modal State
@@ -374,8 +374,15 @@ const LecturerThesesPage = () => {
   };
 
   const loadCouncilData = useCallback(async () => {
+    const termId = currentTerm?._id;
+    if (!termId) {
+      setCouncils([]);
+      setCouncilsMap({});
+      setThesisCouncilMap({});
+      setPublishedScores({});
+      return;
+    }
     try {
-      const termId = currentTerm?._id || 'default';
       const storageKey = `tbm_councils_${termId}`;
 
       let loadedCouncils = [];
@@ -383,7 +390,7 @@ const LecturerThesesPage = () => {
 
       // 1. Fetch directly from MongoDB councils collection
       try {
-        const res = await councilApi.getAll({ academicTermId: currentTerm?._id || '' });
+        const res = await councilApi.getAll({ academicTermId: termId });
         if (res.success && Array.isArray(res.data)) {
           apiSuccess = true;
           loadedCouncils = res.data.map((c) => ({
@@ -405,10 +412,8 @@ const LecturerThesesPage = () => {
               : [],
           }));
 
-          // Always synchronize local cache with authoritative MongoDB councils data
           try {
             localStorage.setItem(storageKey, JSON.stringify(loadedCouncils));
-            localStorage.setItem('tbm_councils_default', JSON.stringify(loadedCouncils));
           } catch {}
         }
       } catch (apiErr) {
@@ -432,10 +437,7 @@ const LecturerThesesPage = () => {
           return null;
         };
 
-        loadedCouncils =
-          tryParseCouncils(localStorage.getItem(storageKey)) ||
-          tryParseCouncils(localStorage.getItem('tbm_councils_default')) ||
-          [];
+        loadedCouncils = tryParseCouncils(localStorage.getItem(storageKey)) || [];
       }
 
       const finalCouncils = loadedCouncils;
@@ -449,23 +451,17 @@ const LecturerThesesPage = () => {
       setCouncils(finalCouncils);
       setCouncilsMap(map);
 
-      // 3. Load thesis-council mappings
+      // 3. Load thesis-council mappings CHỈ cho học kỳ hiện tại
       let mergedThesisCouncils = {};
-      try {
-        const defaultTc = JSON.parse(localStorage.getItem('tbm_thesis_councils_default') || '{}');
-        if (defaultTc && typeof defaultTc === 'object') {
-          mergedThesisCouncils = { ...defaultTc };
-        }
-      } catch (e) {}
       try {
         const exactTc = JSON.parse(localStorage.getItem(`tbm_thesis_councils_${termId}`) || '{}');
         if (exactTc && typeof exactTc === 'object') {
-          mergedThesisCouncils = { ...mergedThesisCouncils, ...exactTc };
+          mergedThesisCouncils = { ...exactTc };
         }
       } catch (e) {}
       setThesisCouncilMap(mergedThesisCouncils);
 
-      // 4. Load published scores
+      // 4. Load published scores CHỈ cho học kỳ hiện tại
       let mergedPub = {};
       try {
         const savedPub = JSON.parse(localStorage.getItem(`tbm_published_scores_${termId}`) || '{}');
@@ -5866,7 +5862,6 @@ const LecturerThesesPage = () => {
                 <textarea
                   value={batchTitleInput}
                   onChange={(e) => setBatchTitleInput(e.target.value)}
-                  placeholder={`Nhập tên đề tài thứ nhất...\nVí dụ:\nXây dựng hệ thống quản lý thực tập doanh nghiệp\nỨng dụng trí tuệ nhân tạo trong phân tích dữ liệu\nXây dựng website quản lý khóa luận tốt nghiệp\nPhát triển ứng dụng quản lý công việc trên nền tảng di động`}
                   required
                   className="w-full h-[165px] min-h-[150px] max-h-[220px] p-3 sm:p-3.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#123891] rounded-2xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 transition resize-y overflow-y-auto leading-relaxed"
                 />
@@ -6626,9 +6621,8 @@ const LecturerThesesPage = () => {
                               {rep.file && rep.file.fileUrl ? (
                                 <a
                                   href={getFileUrl(rep.file.fileUrl)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#102d7d] font-bold rounded-xl border border-blue-200 transition"
+                                  onClick={(e) => handleSecuredFileClick(e, rep.file.fileUrl, rep.file.originalName || rep.file.fileName)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#102d7d] font-bold rounded-xl border border-blue-200 transition cursor-pointer"
                                 >
                                   <Download className="w-3.5 h-3.5" />
                                   <span className="truncate max-w-[220px]">

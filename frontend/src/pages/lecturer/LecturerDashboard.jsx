@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import dashboardApi from '../../api/dashboardApi';
 import researchFieldApi from '../../api/researchFieldApi';
@@ -28,9 +28,10 @@ import {
 const LecturerDashboard = () => {
   const { user } = useAuth();
   const { showToast } = useToast();
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const fetchSeqRef = useRef(0);
 
   // Trạng thái yêu cầu thay đổi hướng nghiên cứu
   const [fieldRequestInfo, setFieldRequestInfo] = useState({
@@ -47,6 +48,8 @@ const LecturerDashboard = () => {
   const [loadingFields, setLoadingFields] = useState(false);
 
   const fetchDashboard = useCallback(async () => {
+    if (termLoading) return;
+    const reqId = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const [dashRes, fieldRes] = await Promise.all([
@@ -55,6 +58,7 @@ const LecturerDashboard = () => {
         }),
         researchFieldApi.getMyRequest().catch(() => null),
       ]);
+      if (reqId !== fetchSeqRef.current) return;
       if (dashRes.success) {
         setData(dashRes.data);
       }
@@ -62,11 +66,15 @@ const LecturerDashboard = () => {
         setFieldRequestInfo(fieldRes.data);
       }
     } catch (err) {
-      showToast(err.message || 'Không thể tải tổng quan giảng viên', 'error');
+      if (reqId === fetchSeqRef.current) {
+        showToast(err.message || 'Không thể tải tổng quan giảng viên', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [currentTerm?._id, showToast]);
+  }, [currentTerm?._id, termLoading, showToast]);
 
   useEffect(() => {
     fetchDashboard();

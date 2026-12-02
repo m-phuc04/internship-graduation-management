@@ -1,12 +1,14 @@
 import React from 'react';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
-import { GraduationCap } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { GraduationCap, Lock, RotateCcw } from 'lucide-react';
 
 const AcademicTermSelector = () => {
-  const { activeTerm, currentTerm, loading } = useAcademicTerm();
-  const displayTerm = activeTerm || currentTerm;
+  const { user } = useAuth();
+  const isStudent = user?.role === 'STUDENT';
+  const { terms, activeTerm, currentTerm, loading, setCurrentTerm, isReadOnly } = useAcademicTerm();
 
-  if (loading && !displayTerm) {
+  if (loading && !currentTerm) {
     return (
       <div className="h-9 px-3 bg-slate-100 rounded-xl animate-pulse flex items-center gap-2">
         <div className="w-4 h-4 rounded-full bg-slate-200" />
@@ -15,26 +17,98 @@ const AcademicTermSelector = () => {
     );
   }
 
+  // Role STUDENT: Chỉ hiển thị học kỳ ACTIVE ở dạng chỉ đọc, ẩn hoàn toàn dropdown chuyển học kỳ
+  if (isStudent) {
+    const displayTerm = activeTerm || currentTerm;
+    return (
+      <div
+        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs select-none"
+        title={displayTerm ? `Học kỳ hiện tại: ${displayTerm.code}` : 'Chưa có học kỳ hoạt động'}
+      >
+        <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center text-[#123891] border border-blue-100 shrink-0">
+          <GraduationCap className="w-4 h-4" />
+        </div>
+
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none">
+          {displayTerm ? (
+            <>
+              <span>{displayTerm.code} (hiện tại)</span>
+              <span
+                className="w-2 h-2 rounded-full bg-emerald-500 inline-block"
+                title="Học kỳ đang hoạt động (ACTIVE)"
+              />
+            </>
+          ) : (
+            <>
+              <span className="text-amber-700">Chưa có học kỳ hoạt động</span>
+              <span
+                className="w-2 h-2 rounded-full bg-amber-500 inline-block"
+                title="Hệ thống chưa có học kỳ ACTIVE"
+              />
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const differsFromActive =
+    !!currentTerm && !!activeTerm && String(currentTerm._id) !== String(activeTerm._id);
+  const canPick = Array.isArray(terms) && terms.length > 1;
+
   return (
     <div
-      className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs select-none"
-      title="Học kỳ làm việc hiện tại của hệ thống"
+      className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs"
+      title="Học kỳ đang làm việc"
     >
       <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center text-[#123891] border border-blue-100 shrink-0">
         <GraduationCap className="w-4 h-4" />
       </div>
 
-      <div className="hidden md:flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none">
-        <span>{displayTerm?.code || 'Chưa có học kỳ'}</span>
-        {displayTerm && (
+      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none">
+        {canPick ? (
+          <select
+            value={currentTerm?._id || ''}
+            onChange={(e) => setCurrentTerm(e.target.value)}
+            className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer min-w-48 max-w-64 pr-1"
+            aria-label="Chọn học kỳ"
+          >
+            {terms.map((t) => (
+              <option key={t._id} value={t._id}>
+                {t.code}
+                {t.status === 'ACTIVE' ? ' (hiện tại)' : t.status === 'CLOSED' ? ' (đã đóng)' : ''}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span>{currentTerm?.code || 'Chưa có học kỳ'}</span>
+        )}
+        {currentTerm && (
           <span
             className={`w-2 h-2 rounded-full ${
-              displayTerm.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-amber-500'
-            } inline-block animate-pulse`}
-            title={displayTerm.status === 'ACTIVE' ? 'Đang diễn ra (ACTIVE)' : displayTerm.status}
+              currentTerm.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-amber-500'
+            } inline-block`}
+            title={currentTerm.status === 'ACTIVE' ? 'Đang diễn ra (ACTIVE)' : currentTerm.status}
           />
         )}
+        {isReadOnly && (
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+            <Lock className="w-3 h-3" /> Chỉ xem
+          </span>
+        )}
       </div>
+
+      {differsFromActive && (
+        <button
+          type="button"
+          onClick={() => setCurrentTerm(activeTerm)}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#123891] text-white text-[10px] font-bold hover:bg-[#0d2a6e] transition cursor-pointer"
+          title={`Học kỳ hiện tại: ${activeTerm.code}`}
+        >
+          <RotateCcw className="w-3 h-3" />
+          <span className="hidden sm:inline">Về học kỳ hiện tại</span>
+        </button>
+      )}
     </div>
   );
 };

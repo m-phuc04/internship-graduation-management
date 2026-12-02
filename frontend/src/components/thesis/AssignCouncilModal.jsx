@@ -77,35 +77,25 @@ const AssignCouncilModal = ({
     return map;
   }, [allCouncils, council]);
 
-  // Map lecturers who are supervisors of theses assigned to THIS council
+  // Map lecturers who are supervisors of theses assigned to THIS council (Single Source of Truth từ Backend)
   const supervisorOfAssignedThesesMap = React.useMemo(() => {
     const map = new Map();
     if (!council || !Array.isArray(theses) || theses.length === 0) return map;
 
-    try {
-      // Find all localStorage keys for thesis councils
-      let thesisCouncilMap = {};
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith('tbm_thesis_councils_')) {
-          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
-          thesisCouncilMap = { ...thesisCouncilMap, ...parsed };
+    const targetCouncilId = String(council._id || council.id || '');
+    for (const t of theses) {
+      const assignedId = String(t.councilId?._id || t.councilId || '');
+      if (assignedId && assignedId === targetCouncilId) {
+        const supId = t.supervisorId?._id || t.supervisorId?.id || t.supervisorId;
+        const supCode = t.supervisorId?.lecturerCode;
+        if (supId) {
+          map.set(String(supId), t.thesisTitle || 'Đề tài đã phân công');
+        }
+        if (supCode) {
+          map.set(String(supCode), t.thesisTitle || 'Đề tài đã phân công');
         }
       }
-
-      for (const t of theses) {
-        if (thesisCouncilMap[t._id] === council.id) {
-          const supId = t.supervisorId?._id || t.supervisorId?.id || t.supervisorId;
-          const supCode = t.supervisorId?.lecturerCode;
-          if (supId) {
-            map.set(String(supId), t.thesisTitle || 'Đề tài đã phân công');
-          }
-          if (supCode) {
-            map.set(String(supCode), t.thesisTitle || 'Đề tài đã phân công');
-          }
-        }
-      }
-    } catch {}
+    }
 
     return map;
   }, [council, theses]);

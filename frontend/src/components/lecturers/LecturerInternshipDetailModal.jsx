@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Modal from '../common/Modal';
 import StatusBadge from '../common/StatusBadge';
 import StudentInternshipDiaryModal from '../reports/StudentInternshipDiaryModal';
+import { getFileUrl, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import {
   GraduationCap,
   Building2,
@@ -180,10 +181,15 @@ const LecturerInternshipDetailModal = ({ isOpen, onClose, internship }) => {
                 <span className="text-slate-400">File báo cáo thực tập:</span>
                 {internship.reportFile?.fileUrl ? (
                   <a
-                    href={internship.reportFile.fileUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-emerald-700 font-bold hover:underline inline-flex items-center gap-1 text-[11px]"
+                    href={getFileUrl(internship.reportFile.fileUrl)}
+                    onClick={(e) =>
+                      handleSecuredFileClick(
+                        e,
+                        internship.reportFile.fileUrl,
+                        internship.reportFile.originalName || internship.reportFile.fileName,
+                      )
+                    }
+                    className="text-emerald-700 font-bold hover:underline inline-flex items-center gap-1 text-[11px] cursor-pointer"
                   >
                     <span>{internship.reportFile.originalName || 'Xem file báo cáo'}</span>
                   </a>

@@ -5,6 +5,7 @@ import Permission from "../models/Permission.js";
 import Internship from "../models/Internship.js";
 import Thesis from "../models/Thesis.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 import { generateSecurePassword } from "../utils/passwordGenerator.js";
 import emailService from "./emailService.js";
 import emailSettingService from "./emailSettingService.js";
@@ -18,7 +19,9 @@ const getAllLecturers = async ({
   search = "",
   isAvailable,
   isActive,
+  academicTermId = null,
 }) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const limitNum = Math.max(1, parseInt(limit, 10) || 10);
 
@@ -122,16 +125,18 @@ const getAllLecturers = async ({
     permMap[uId].push(p.permission);
   });
 
-  // Tính số lượng sinh viên đang được giám sát bởi mỗi giảng viên
+  // Tính số lượng sinh viên đang được giám sát bởi mỗi giảng viên CHỈ trong học kỳ đang chọn
   const lecturersWithCounts = await Promise.all(
     lecturers.map(async (lec) => {
       const [internshipCount, activeTheses] = await Promise.all([
         Internship.countDocuments({
           lecturerId: lec._id,
           status: { $in: ["APPROVED", "INTERNING"] },
+          ...termFilter(scope),
         }),
         Thesis.find({
           supervisorId: lec._id,
+          ...termFilter(scope),
           status: {
             $in: [
               "PENDING_SUPERVISOR_APPROVAL",
@@ -191,7 +196,8 @@ const getAllLecturers = async ({
 // ====================
 // Lấy thông tin giảng viên theo ID
 // ====================
-const getLecturerById = async (id) => {
+const getLecturerById = async (id, academicTermId = null, requestingUser = null) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findById(id).populate({
     path: "userId",
     select: "fullName email phone isActive createdAt updatedAt",
@@ -201,9 +207,18 @@ const getLecturerById = async (id) => {
     throw new AppError("Không tìm thấy giảng viên", 404);
   }
 
-  // Lấy thông tin các đề tài khóa luận đang hoạt động
+  // Chống IDOR: LECTURER chỉ được xem hồ sơ của chính mình (BUG-023)
+  if (requestingUser?.role === "LECTURER") {
+    const ownerUserId = (lecturer.userId?._id || lecturer.userId)?.toString();
+    if (!ownerUserId || ownerUserId !== String(requestingUser.userId)) {
+      throw new AppError("Bạn chỉ có quyền xem hồ sơ giảng viên của chính mình", 403);
+    }
+  }
+
+  // Lấy thông tin các đề tài khóa luận đang hoạt động trong học kỳ đang chọn
   const activeTheses = await Thesis.find({
     supervisorId: lecturer._id,
+    ...termFilter(scope),
     status: {
       $in: [
         "PENDING_SUPERVISOR_APPROVAL",
@@ -478,7 +493,13 @@ const updateLecturer = async (id, updateData, requestingUser = null) => {
   // Cập nhật các trường thông tin User
   if (fullName !== undefined) user.fullName = fullName.trim();
   if (phone !== undefined) user.phone = phone ? phone.trim() : null;
-  if (isActive !== undefined) user.isActive = Boolean(isActive);
+  if (isActive !== undefined) {
+    const activeBool = Boolean(isActive);
+    user.isActive = activeBool;
+    if (!activeBool) {
+      user.refreshToken = null;
+    }
+  }
   await user.save();
 
   // Cập nhật các trường thông tin Giảng viên
@@ -588,7 +609,10 @@ const toggleLecturerActive = async (id, isActive) => {
   await lecturer.save();
 
   if (lecturer.userId) {
-    await User.findByIdAndUpdate(lecturer.userId, { isActive: activeBool });
+    await User.findByIdAndUpdate(
+      lecturer.userId,
+      activeBool ? { isActive: true } : { isActive: false, refreshToken: null },
+    );
   }
 
   return await Lecturer.findById(lecturer._id).populate({

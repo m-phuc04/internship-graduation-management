@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import dashboardApi from '../../api/dashboardApi';
 import notificationApi, { triggerPageRefresh } from '../../api/notificationApi';
@@ -32,48 +32,40 @@ const StudentDashboard = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { showToast } = useToast();
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const fetchSeqRef = useRef(0);
 
   const fetchDashboard = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
+
+    const reqId = ++fetchSeqRef.current;
     setLoading(true);
     try {
-      let res = await dashboardApi.getStudentDashboard({
-        academicTermId: currentTerm?._id || '',
+      const res = await dashboardApi.getStudentDashboard({
+        academicTermId: currentTerm._id,
       });
 
-      // Nếu không tìm thấy hồ sơ trong học kỳ hiện tại, dự phòng tìm theo toàn bộ học kỳ
-      if ((!res?.success || !res?.data?.internship) && currentTerm?._id) {
-        const fallbackRes = await dashboardApi.getStudentDashboard();
-        if (fallbackRes?.success && fallbackRes?.data?.internship) {
-          res = fallbackRes;
-        }
-      }
-
-      // Nếu vẫn chưa có hồ sơ, đồng bộ trực tiếp với internshipApi.getMyInternship()
-      if (!res?.data?.internship) {
-        try {
-          const internRes = await internshipApi.getMyInternship();
-          if (internRes?.success && internRes.data?.internship) {
-            if (res?.data) {
-              res.data.internship = internRes.data.internship;
-            }
-          }
-        } catch {
-          // Bỏ qua lỗi
-        }
-      }
-
+      if (reqId !== fetchSeqRef.current) return;
       if (res?.success) {
         setData(res.data);
       }
     } catch (err) {
-      showToast(err.message || 'Không thể tải bảng tổng quan', 'error');
+      if (reqId === fetchSeqRef.current) {
+        showToast(err.message || 'Không thể tải bảng tổng quan', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [currentTerm?._id, showToast]);
+  }, [currentTerm?._id, termLoading, showToast]);
 
   useEffect(() => {
     fetchDashboard();
@@ -277,6 +269,8 @@ const StudentDashboard = () => {
   const student = data?.student;
   const internship = data?.internship;
   const thesis = data?.thesis;
+  const internshipEligibility = data?.internshipEligibility || null;
+  const thesisEligibility = data?.thesisEligibility || null;
   const latestReport = data?.latestReport;
   const latestProgress = data?.latestProgress;
   const notifications = data?.notifications || [];
@@ -426,24 +420,56 @@ const StudentDashboard = () => {
                     </div>
                   )}
                 </div>
+              ) : internshipEligibility?.status === 'PASSED' ? (
+                <div className="py-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-emerald-800 text-xs">Đã hoàn thành và đạt Thực tập Doanh nghiệp</div>
+                    <div className="text-slate-500 text-[11px] mt-0.5 leading-relaxed">
+                      {internshipEligibility.reason}
+                    </div>
+                  </div>
+                </div>
+              ) : internshipEligibility?.status === 'PENDING_PREVIOUS_RESULT' ? (
+                <div className="py-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 mx-auto flex items-center justify-center">
+                    <Clock className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-amber-900 text-xs">Đang chờ kết quả học kỳ trước</div>
+                    <div className="text-slate-500 text-[11px] mt-0.5 leading-relaxed">
+                      {internshipEligibility.reason}
+                    </div>
+                  </div>
+                </div>
               ) : (
                 <div className="py-6 text-center space-y-3">
                   <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#123891] mx-auto flex items-center justify-center">
                     <Briefcase className="w-6 h-6" />
                   </div>
                   <div>
-                    <div className="font-bold text-slate-800 text-xs">Bạn chưa đăng ký Thực tập Doanh nghiệp</div>
+                    <div className="font-bold text-slate-800 text-xs">
+                      {internshipEligibility?.status === 'FAILED'
+                        ? 'Bạn đủ điều kiện đăng ký lại Thực tập Doanh nghiệp'
+                        : 'Bạn chưa đăng ký Thực tập Doanh nghiệp'}
+                    </div>
                     <div className="text-slate-400 text-[11px] mt-0.5">
-                      Vui lòng điền thông tin doanh nghiệp tiếp nhận để bắt đầu học phần thực tập.
+                      {internshipEligibility?.status === 'FAILED'
+                        ? internshipEligibility.reason
+                        : 'Vui lòng điền thông tin doanh nghiệp tiếp nhận để bắt đầu học phần thực tập.'}
                     </div>
                   </div>
-                  <Link
-                    to="/student/internship/register"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5" />
-                    <span>Đăng ký thực tập ngay</span>
-                  </Link>
+                  {internshipEligibility?.canRegister !== false && (
+                    <Link
+                      to="/student/internship/register"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>{internshipEligibility?.status === 'FAILED' ? 'Đăng ký lại thực tập' : 'Đăng ký thực tập ngay'}</span>
+                    </Link>
+                  )}
                 </div>
               )}
             </div>
@@ -534,24 +560,56 @@ const StudentDashboard = () => {
                     )}
                   </div>
                 </div>
+              ) : thesisEligibility?.status === 'PASSED' ? (
+                <div className="py-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-emerald-800 text-xs">Đã hoàn thành và đạt Khóa luận Tốt nghiệp</div>
+                    <div className="text-slate-500 text-[11px] mt-0.5 leading-relaxed">
+                      {thesisEligibility.reason}
+                    </div>
+                  </div>
+                </div>
+              ) : thesisEligibility?.status === 'PENDING_PREVIOUS_RESULT' ? (
+                <div className="py-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 mx-auto flex items-center justify-center">
+                    <Clock className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-amber-900 text-xs">Đang chờ kết quả học kỳ trước</div>
+                    <div className="text-slate-500 text-[11px] mt-0.5 leading-relaxed">
+                      {thesisEligibility.reason}
+                    </div>
+                  </div>
+                </div>
               ) : (
                 <div className="py-6 text-center space-y-3">
                   <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#123891] mx-auto flex items-center justify-center">
                     <BookOpen className="w-6 h-6" />
                   </div>
                   <div>
-                    <div className="font-bold text-slate-800 text-xs">Bạn chưa đăng ký đề tài Khóa luận Tốt nghiệp</div>
+                    <div className="font-bold text-slate-800 text-xs">
+                      {thesisEligibility?.status === 'FAILED'
+                        ? 'Bạn đủ điều kiện đăng ký lại Khóa luận Tốt nghiệp'
+                        : 'Bạn chưa đăng ký đề tài Khóa luận Tốt nghiệp'}
+                    </div>
                     <div className="text-slate-400 text-[11px] mt-0.5">
-                      Đăng ký đề tài cá nhân hoặc nhóm 2 sinh viên cùng giảng viên hướng dẫn.
+                      {thesisEligibility?.status === 'FAILED'
+                        ? thesisEligibility.reason
+                        : 'Đăng ký đề tài cá nhân hoặc nhóm 2 sinh viên cùng giảng viên hướng dẫn.'}
                     </div>
                   </div>
-                  <Link
-                    to="/student/thesis/register"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5" />
-                    <span>Đăng ký đề tài KLTN</span>
-                  </Link>
+                  {thesisEligibility?.canRegister !== false && (
+                    <Link
+                      to="/student/thesis/register"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>{thesisEligibility?.status === 'FAILED' ? 'Đăng ký lại đề tài KLTN' : 'Đăng ký đề tài KLTN'}</span>
+                    </Link>
+                  )}
                 </div>
               )}
             </div>

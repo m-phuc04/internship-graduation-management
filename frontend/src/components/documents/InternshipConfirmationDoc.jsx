@@ -62,7 +62,9 @@ const InternshipConfirmationDoc = ({ docData }) => {
           Giấy Xác Nhận Giám Sát Thực Tập Doanh Nghiệp
         </h1>
         <div className="text-xs italic text-slate-700 mt-1">
-          Học kỳ 1 — Năm học 2026 - 2027
+          {data?.academicTerm?.name && data?.academicTerm?.academicYear
+            ? `${data.academicTerm.name} — Năm học ${data.academicTerm.academicYear}`
+            : data?.termName || `Năm học ${year} - ${year + 1}`}
         </div>
       </div>
 

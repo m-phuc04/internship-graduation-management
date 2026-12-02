@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import thesisApi from '../../api/thesisApi';
 import thesisProgressApi from '../../api/thesisProgressApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
-import getFileUrl from '../../utils/fileUrlHelper';
+import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -590,21 +590,21 @@ const LecturerThesisEvaluationDetailPage = () => {
     return <FileText className="w-5 h-5 text-slate-500" />;
   };
 
-  const handleDownloadDoc = (e, doc) => {
+  const handleDownloadDoc = async (e, doc) => {
     e.stopPropagation();
-    const fullUrl = getFileUrl(doc.fileUrl);
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.setAttribute('download', doc.fileName || 'tai-lieu-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'tai-lieu-khoa-luan');
+    } catch (err) {
+      showToast(err.message || 'Không thể tải tệp tài liệu', 'error');
+    }
   };
 
-  const handlePreviewDoc = (doc) => {
-    const fullUrl = getFileUrl(doc.fileUrl);
-    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+  const handlePreviewDoc = async (doc) => {
+    try {
+      await openSecuredFile(doc.fileUrl, doc.fileName);
+    } catch (err) {
+      showToast(err.message || 'Không thể mở tệp tài liệu', 'error');
+    }
   };
 
   let roleTitle = 'Giảng viên đánh giá';

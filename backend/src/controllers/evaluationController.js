@@ -27,7 +27,7 @@ const getEvaluationById = async (req, res, next) => {
 // ====================
 const getEvaluationsForLecturer = async (req, res, next) => {
   try {
-    const { page, limit, search } = req.query;
+    const { page, limit, search, academicTermId } = req.query;
 
     const result = await evaluationService.getEvaluationsForLecturer(
       req.user.userId,
@@ -35,6 +35,7 @@ const getEvaluationsForLecturer = async (req, res, next) => {
         page: page ? parseInt(page, 10) : 1,
         limit: limit ? parseInt(limit, 10) : 10,
         search: search || "",
+        academicTermId: academicTermId || "",
       },
     );
 

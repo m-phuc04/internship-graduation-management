@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   Clock,
 } from 'lucide-react';
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 
 const StudentReportDetailModal = ({ isOpen, onClose, report }) => {
   if (!report) return null;
@@ -147,9 +147,8 @@ const StudentReportDetailModal = ({ isOpen, onClose, report }) => {
               <div className="flex items-center gap-2 shrink-0">
                 <a
                   href={fullFileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs shadow-2xs transition"
+                  onClick={(e) => handleSecuredFileClick(e, report.file?.fileUrl, report.file?.originalName || report.file?.fileName)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs shadow-2xs transition cursor-pointer"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>Xem file</span>
@@ -157,8 +156,8 @@ const StudentReportDetailModal = ({ isOpen, onClose, report }) => {
 
                 <a
                   href={fullFileUrl}
-                  download={report.file.originalName || 'NhatKyThucTap.pdf'}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition"
+                  onClick={(e) => handleSecuredFileClick(e, report.file?.fileUrl, report.file?.originalName || 'NhatKyThucTap.pdf', { download: true })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Tải file</span>

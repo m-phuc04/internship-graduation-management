@@ -1,81 +1,187 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import academicTermApi from '../api/academicTermApi';
 import { useAuth } from './AuthContext';
 
 const AcademicTermContext = createContext(null);
 
+const KEY_SELECTED = 'selectedAcademicTermId';
+const KEY_LAST_ACTIVE = 'lastKnownActiveTermId';
+const KEY_MANUAL = 'selectedTermIsManual';
+
 export const AcademicTermProvider = ({ children }) => {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const isStudent = user?.role === 'STUDENT';
   const [terms, setTerms] = useState([]);
   const [activeTerm, setActiveTerm] = useState(null);
-  const [selectedTermId, setSelectedTermId] = useState(() => {
-    return localStorage.getItem('selectedAcademicTermId') || null;
-  });
+  const [selectedTermId, setSelectedTermId] = useState(() => localStorage.getItem(KEY_SELECTED) || null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const reqRef = useRef(0);
 
-  // Lấy danh sách học kỳ từ máy chủ
-  const refreshTerms = useCallback(async () => {
+  const persistSelected = (id, manual) => {
+    if (id) localStorage.setItem(KEY_SELECTED, id);
+    else localStorage.removeItem(KEY_SELECTED);
+    if (manual) localStorage.setItem(KEY_MANUAL, '1');
+    else localStorage.removeItem(KEY_MANUAL);
+  };
+
+  const refreshTerms = useCallback(async (opts = {}) => {
+    const reqId = ++reqRef.current;
+    const silent = opts && opts.silent === true;
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
+
+      // Role STUDENT chỉ sử dụng đúng học kỳ ACTIVE từ Backend, không tự fallback sang CLOSED/UPCOMING
+      if (isStudent) {
+        const activeRes = await academicTermApi.getActiveTerm();
+        if (reqId !== reqRef.current) return;
+        const act = activeRes?.success && activeRes.data && activeRes.data.status === 'ACTIVE'
+          ? activeRes.data
+          : null;
+        if (act) {
+          setActiveTerm(act);
+          setTerms([act]);
+          setSelectedTermId(act._id);
+          persistSelected(act._id, false);
+          localStorage.setItem(KEY_LAST_ACTIVE, act._id);
+          setError(null);
+        } else {
+          setActiveTerm(null);
+          setTerms([]);
+          setSelectedTermId(null);
+          persistSelected(null, false);
+          setError('Hiện tại hệ thống chưa xác định được học kỳ đang hoạt động. Vui lòng liên hệ quản trị viên.');
+        }
+        return;
+      }
+
       const res = await academicTermApi.getAllTerms();
+      if (reqId !== reqRef.current) return;
       if (res?.success && Array.isArray(res.data)) {
         const termList = res.data;
         setTerms(termList);
+        setError(null);
 
         const currentActive = termList.find((t) => t.status === 'ACTIVE') || null;
         setActiveTerm(currentActive);
 
-        const savedId = localStorage.getItem('selectedAcademicTermId');
-        if (savedId && termList.some((t) => t._id === savedId)) {
-          setSelectedTermId(savedId);
+        const lastKnown = localStorage.getItem(KEY_LAST_ACTIVE);
+        const savedId = localStorage.getItem(KEY_SELECTED);
+        const savedTerm = savedId ? termList.find((t) => String(t._id) === String(savedId)) : null;
+        const manual = localStorage.getItem(KEY_MANUAL) === '1';
+        const activeChanged = !!currentActive && lastKnown && String(currentActive._id) !== String(lastKnown);
+
+        if (currentActive) localStorage.setItem(KEY_LAST_ACTIVE, currentActive._id);
+
+        let nextId = null;
+        let nextManual = false;
+        if (activeChanged) {
+          nextId = currentActive._id;
+        } else if (savedTerm) {
+          if (savedTerm.status === 'CLOSED' && !manual && currentActive) {
+            nextId = currentActive._id;
+          } else {
+            nextId = savedTerm._id;
+            nextManual = manual;
+          }
         } else if (currentActive) {
-          setSelectedTermId(currentActive._id);
-          localStorage.setItem('selectedAcademicTermId', currentActive._id);
+          nextId = currentActive._id;
         } else if (termList.length > 0) {
-          setSelectedTermId(termList[0]._id);
-          localStorage.setItem('selectedAcademicTermId', termList[0]._id);
+          // Không có ACTIVE: chọn học kỳ mới nhất để xem (không coi là "hiện tại" của hệ thống)
+          nextId = termList[0]._id;
         }
+        setSelectedTermId(nextId);
+        persistSelected(nextId, nextManual);
+      } else {
+        throw new Error('Phản hồi học kỳ không hợp lệ');
       }
     } catch (err) {
-      // Dự phòng: Lấy học kỳ đang kích hoạt nếu chưa đăng nhập hoặc gặp lỗi
+      if (reqId !== reqRef.current) return;
       try {
         const activeRes = await academicTermApi.getActiveTerm();
-        if (activeRes?.success && activeRes.data) {
+        if (reqId !== reqRef.current) return;
+        if (activeRes?.success && activeRes.data && activeRes.data.status === 'ACTIVE') {
           const act = activeRes.data;
           setActiveTerm(act);
           setTerms([act]);
-          setSelectedTermId((prev) => prev || act._id);
+          setSelectedTermId(act._id);
+          persistSelected(act._id, false);
+          localStorage.setItem(KEY_LAST_ACTIVE, act._id);
+          setError(null);
+        } else {
+          setActiveTerm(null);
+          setTerms([]);
+          setSelectedTermId(null);
+          setError(err?.message || 'Không tải được học kỳ');
         }
       } catch (fallbackErr) {
+        if (reqId !== reqRef.current) return;
         console.error('Lỗi khi tải thông tin học kỳ:', fallbackErr);
+        setActiveTerm(null);
+        setTerms([]);
+        setSelectedTermId(null);
+        setError(fallbackErr?.message || 'Không tải được học kỳ');
       }
     } finally {
-      setLoading(false);
+      if (reqId === reqRef.current) setLoading(false);
     }
-  }, []);
+  }, [isStudent]);
 
   useEffect(() => {
+    if (!token) {
+      setSelectedTermId(null);
+    }
     refreshTerms();
   }, [refreshTerms, token]);
 
-  // Thiết lập học kỳ được chọn hiện tại
-  const setCurrentTerm = useCallback((termOrId) => {
-    const id = typeof termOrId === 'object' && termOrId !== null ? termOrId._id : termOrId;
-    if (id) {
-      setSelectedTermId(id);
-      localStorage.setItem('selectedAcademicTermId', id);
-    }
-  }, []);
+  // Làm mới khi tab được focus lại hoặc định kỳ để phát hiện Admin chuyển học kỳ ACTIVE
+  useEffect(() => {
+    if (!token) return undefined;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshTerms({ silent: true });
+    };
+    const onFocus = () => refreshTerms({ silent: true });
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    const intervalId = isStudent
+      ? setInterval(() => refreshTerms({ silent: true }), 60000)
+      : null;
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [token, isStudent, refreshTerms]);
 
-  // Tính toán đối tượng currentTerm
+  // Chọn học kỳ (chủ động từ UI). Role STUDENT không được phép đổi học kỳ.
+  const setCurrentTerm = useCallback(
+    (termOrId) => {
+      if (isStudent) return;
+      const id = typeof termOrId === 'object' && termOrId !== null ? termOrId._id : termOrId;
+      if (!id) return;
+      setSelectedTermId(id);
+      const target = terms.find((t) => String(t._id) === String(id)) ||
+        (typeof termOrId === 'object' ? termOrId : null);
+      const manual = target ? target.status === 'CLOSED' : true;
+      persistSelected(id, manual);
+    },
+    [terms, isStudent],
+  );
+
   const currentTerm = useMemo(() => {
+    if (isStudent) {
+      return activeTerm || null;
+    }
     if (!terms.length) return activeTerm || null;
     if (selectedTermId) {
-      const found = terms.find((t) => t._id === selectedTermId);
+      const found = terms.find((t) => String(t._id) === String(selectedTermId));
       if (found) return found;
     }
-    return activeTerm || terms.find((t) => t.status === 'ACTIVE') || terms[0] || null;
-  }, [terms, selectedTermId, activeTerm]);
+    return activeTerm || terms[0] || null;
+  }, [terms, selectedTermId, activeTerm, isStudent]);
+
+  const isReady = !loading && !!currentTerm?._id;
+  const isReadOnly = currentTerm?.status === 'CLOSED';
 
   const value = useMemo(
     () => ({
@@ -86,15 +192,14 @@ export const AcademicTermProvider = ({ children }) => {
       setCurrentTerm,
       refreshTerms,
       loading,
+      error,
+      isReady,
+      isReadOnly,
     }),
-    [terms, activeTerm, currentTerm, setCurrentTerm, refreshTerms, loading],
+    [terms, activeTerm, currentTerm, setCurrentTerm, refreshTerms, loading, error, isReady, isReadOnly],
   );
 
-  return (
-    <AcademicTermContext.Provider value={value}>
-      {children}
-    </AcademicTermContext.Provider>
-  );
+  return <AcademicTermContext.Provider value={value}>{children}</AcademicTermContext.Provider>;
 };
 
 export const useAcademicTerm = () => {
@@ -108,6 +213,9 @@ export const useAcademicTerm = () => {
       setCurrentTerm: () => {},
       refreshTerms: () => {},
       loading: false,
+      error: null,
+      isReady: false,
+      isReadOnly: false,
     };
   }
   return context;

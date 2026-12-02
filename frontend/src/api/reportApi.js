@@ -25,8 +25,8 @@ export const reportApi = {
     return axiosClient.put(`/internship-reports/${id}`, data);
   },
 
-  // Sinh viên lấy toàn bộ báo cáo của mình
-  getMyReports: () => axiosClient.get('/internship-reports/my'),
+  // Sinh viên lấy toàn bộ báo cáo của mình (theo học kỳ)
+  getMyReports: (params = {}) => axiosClient.get('/internship-reports/my', { params }),
 
   // Giảng viên lấy danh sách báo cáo của các sinh viên giám sát
   getForLecturer: (params) =>

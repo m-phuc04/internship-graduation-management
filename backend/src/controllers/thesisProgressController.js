@@ -124,6 +124,7 @@ const getMyThesisProgress = async (req, res, next) => {
   try {
     const result = await thesisProgressService.getMyThesisProgress(
       req.user.userId,
+      req.query.academicTermId,
     );
 
     res.status(200).json({
@@ -135,6 +136,7 @@ const getMyThesisProgress = async (req, res, next) => {
       thesis: result.thesis,
       student: result.student,
       stats: result.stats,
+      isReadOnlyLocked: Boolean(result.isReadOnlyLocked),
     });
 
   } catch (error) {
@@ -170,7 +172,7 @@ const getSupervisedThesesProgress = async (req, res, next) => {
     const { academicTermId } = req.query;
     const result = await thesisProgressService.getSupervisedThesesProgress(
       req.user.userId,
-      academicTermId || '',
+      academicTermId,
     );
 
     res.status(200).json({
@@ -229,6 +231,7 @@ const getProgressByThesis = async (req, res, next) => {
     const progress = await thesisProgressService.getProgressByThesis(
       req.params.thesisId,
       req.user,
+      req.query.academicTermId,
     );
 
     res.status(200).json({
@@ -250,6 +253,7 @@ const updateTimeline = async (req, res, next) => {
     const thesis = await thesisProgressService.updateThesisTimeline(
       req.params.thesisId,
       { startDate, endDate },
+      req.user,
     );
 
     res.status(200).json({

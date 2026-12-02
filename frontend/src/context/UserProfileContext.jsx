@@ -18,6 +18,7 @@ export const UserProfileProvider = ({ children }) => {
   const getMyProfilePath = (role) => {
     switch (role) {
       case 'ADMIN':
+        return '/admin/profile';
       case 'TBM':
         return '/tbm/profile';
       case 'LECTURER':

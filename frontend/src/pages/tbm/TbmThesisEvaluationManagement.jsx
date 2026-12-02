@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import thesisApi from '../../api/thesisApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
-import getFileUrl from '../../utils/fileUrlHelper';
+import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
@@ -22,7 +22,6 @@ import {
   Clock,
   RefreshCw,
   FileSpreadsheet,
-  Eye,
   EyeOff,
   Check,
   FileText,
@@ -547,29 +546,29 @@ const TbmThesisEvaluationManagement = () => {
     return <FileText className="w-5 h-5 text-slate-500" />;
   }, []);
 
-  const handlePreviewSubmissionFile = useCallback((sub) => {
+  const handlePreviewSubmissionFile = useCallback(async (sub) => {
     if (!sub?.fileUrl) {
       showToast('Không tìm thấy đường dẫn tệp tài liệu', 'error');
       return;
     }
-    const fullUrl = getFileUrl(sub.fileUrl);
-    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+    try {
+      await openSecuredFile(sub.fileUrl, sub.fileName);
+    } catch (err) {
+      showToast(err.message || 'Không thể mở tệp tài liệu', 'error');
+    }
   }, [showToast]);
 
-  const handleDownloadSubmissionFile = useCallback((e, doc) => {
+  const handleDownloadSubmissionFile = useCallback(async (e, doc) => {
     e.stopPropagation();
     if (!doc?.fileUrl) {
       showToast('Không tìm thấy đường dẫn tệp tài liệu để tải về', 'error');
       return;
     }
-    const fullUrl = getFileUrl(doc.fileUrl);
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.setAttribute('download', doc.fileName || 'file-nop-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'file-nop-khoa-luan');
+    } catch (err) {
+      showToast(err.message || 'Không thể tải tệp tài liệu', 'error');
+    }
   }, [showToast]);
 
   const handleOpenSubmissionModal = useCallback(async (thesis) => {
@@ -812,7 +811,8 @@ const TbmThesisEvaluationManagement = () => {
   };
 
   const handleSavePublishedScores = async (selectedScores, targetThesisIds = null) => {
-    const termId = currentTerm?._id || 'default';
+    const termId = currentTerm?._id;
+    if (!termId) return;
     const key = `tbm_published_scores_${termId}`;
     const updated = { ...publishedScores };
 
@@ -839,25 +839,19 @@ const TbmThesisEvaluationManagement = () => {
       theses.forEach((t) => {
         updated[t._id] = { ...selectedScores };
       });
-      updated['GLOBAL_ALL'] = { ...selectedScores };
     }
+
+    await thesisApi.publishScores({
+      academicTermId: termId,
+      selectedScores,
+      thesisIds: targetThesisIds,
+    });
 
     setPublishedScores(updated);
-    localStorage.setItem(key, JSON.stringify(updated));
-    localStorage.setItem('tbm_published_scores_default', JSON.stringify(updated));
-    localStorage.setItem('tbm_global_published_scores', JSON.stringify(selectedScores));
-    localStorage.setItem('tbm_published_scores_global', JSON.stringify(selectedScores));
-    window.dispatchEvent(new Event('storage'));
-
     try {
-      await thesisApi.publishScores({
-        academicTermId: currentTerm?._id || '',
-        selectedScores,
-        thesisIds: targetThesisIds,
-      });
-    } catch (err) {
-      console.warn('Could not sync published scores to database:', err);
-    }
+      localStorage.setItem(key, JSON.stringify(updated));
+    } catch {}
+    window.dispatchEvent(new Event('storage'));
   };
 
   // Batch Availability of currently published scores for the Hide Scores Modal
@@ -890,7 +884,8 @@ const TbmThesisEvaluationManagement = () => {
   };
 
   const handleHidePublishedScores = async (selectedScoresToHide, targetThesisIds) => {
-    const termId = currentTerm?._id || 'default';
+    const termId = currentTerm?._id;
+    if (!termId) return;
     const key = `tbm_published_scores_${termId}`;
     const updated = { ...publishedScores };
 
@@ -909,26 +904,23 @@ const TbmThesisEvaluationManagement = () => {
       });
     }
 
-    setPublishedScores(updated);
-    localStorage.setItem(key, JSON.stringify(updated));
-    localStorage.setItem('tbm_published_scores_default', JSON.stringify(updated));
-    window.dispatchEvent(new Event('storage'));
+    const hidePayload = {};
+    Object.keys(selectedScoresToHide).forEach((k) => {
+      if (selectedScoresToHide[k]) {
+        hidePayload[k] = false;
+      }
+    });
+    await thesisApi.publishScores({
+      academicTermId: termId,
+      selectedScores: hidePayload,
+      thesisIds: targetThesisIds,
+    });
 
+    setPublishedScores(updated);
     try {
-      const hidePayload = {};
-      Object.keys(selectedScoresToHide).forEach((k) => {
-        if (selectedScoresToHide[k]) {
-          hidePayload[k] = false;
-        }
-      });
-      await thesisApi.publishScores({
-        academicTermId: currentTerm?._id || '',
-        selectedScores: hidePayload,
-        thesisIds: targetThesisIds,
-      });
-    } catch (err) {
-      console.warn('Could not sync hidden scores to database:', err);
-    }
+      localStorage.setItem(key, JSON.stringify(updated));
+    } catch {}
+    window.dispatchEvent(new Event('storage'));
   };
 
   // ==========================================
@@ -1813,7 +1805,7 @@ const TbmThesisEvaluationManagement = () => {
                                 title={`${studentName || 'Sinh viên'} (${studentCode || ''}): ${info.failReason}`}
                               >
                                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                <span>FAIL (K.Đạt)</span>
+                                <span>Không đạt</span>
                               </span>
                               {!isCompleted && isTermActive && (
                                 <button
@@ -1833,7 +1825,7 @@ const TbmThesisEvaluationManagement = () => {
                               title={`${studentName || 'Sinh viên'} (${studentCode || ''}): Đạt yêu cầu`}
                             >
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>PASS</span>
+                              <span>Đạt</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium text-slate-500 bg-slate-100 border border-slate-200">
@@ -2073,10 +2065,10 @@ const TbmThesisEvaluationManagement = () => {
                               <button
                                 type="button"
                                 onClick={() => handleOpenDetail(item)}
-                                className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-lg transition cursor-pointer"
+                                className="p-1.5 hover:bg-blue-50 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
                                 title="Xem chi tiết điểm & nhận xét"
                               >
-                                <Eye className="w-4 h-4" />
+                                <FileText className="w-4 h-4" />
                               </button>
 
 {/* Xác nhận hoàn tất button */}
@@ -2259,7 +2251,7 @@ const TbmThesisEvaluationManagement = () => {
                               title={`${studentName || 'Sinh viên'} (${studentCode || ''}): ${info.failReason}`}
                             >
                               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                              <span>FAIL (K.Đạt)</span>
+                              <span>Không đạt</span>
                             </span>
                             {!isCompleted && isTermActive && (
                               <button
@@ -2279,7 +2271,7 @@ const TbmThesisEvaluationManagement = () => {
                             title={`${studentName || 'Sinh viên'} (${studentCode || ''}): Đạt yêu cầu`}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span>PASS</span>
+                            <span>Đạt</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium text-slate-500 bg-slate-100 border border-slate-200">
@@ -2467,9 +2459,9 @@ const TbmThesisEvaluationManagement = () => {
                           <button
                             type="button"
                             onClick={() => handleOpenDetail(item)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-[#123891] font-semibold rounded-xl text-xs transition cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            <FileText className="w-3.5 h-3.5" />
                             <span>Chi tiết</span>
                           </button>
 
@@ -3244,11 +3236,11 @@ const TbmThesisEvaluationManagement = () => {
                     {modalScoreInfo.finalScore !== null &&
                       (modalScoreInfo.finalScore >= 5.0 ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          PASS (Đạt)
+                          Đạt
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                          FAIL (Không đạt)
+                          Không đạt
                         </span>
                       ))}
                   </div>
