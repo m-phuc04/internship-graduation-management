@@ -215,7 +215,7 @@ const LecturerThesisProgressPage = () => {
   // Open Review Modal
   const handleOpenReview = (report) => {
     if (isPastTerm) {
-      showToast('Học kỳ này đã kết thúc (CLOSED). Bạn đang ở chế độ xem lại lịch sử, không thể chỉnh sửa hoặc đánh giá.', 'warning');
+      showToast('Học kỳ này đã kết thúc. Bạn đang ở chế độ xem lại lịch sử, không thể chỉnh sửa hoặc đánh giá.', 'warning');
       return;
     }
     setSelectedProgress(report);

@@ -163,7 +163,7 @@ const AcademicTermManagement = () => {
 
   // Kích hoạt học kỳ
   const handleActivate = async (term) => {
-    if (!window.confirm(`Xác nhận kích hoạt học kỳ ${term.code} thành học kỳ hiện tại (ACTIVE)?\n\nHọc kỳ đang hoạt động trước đó sẽ tự động chuyển sang ĐÃ ĐÓNG (CLOSED).`)) {
+    if (!window.confirm(`Xác nhận kích hoạt học kỳ ${term.code} thành học kỳ hiện tại?\n\nHọc kỳ đang hoạt động trước đó sẽ tự động chuyển sang ĐÃ ĐÓNG.`)) {
       return;
     }
 

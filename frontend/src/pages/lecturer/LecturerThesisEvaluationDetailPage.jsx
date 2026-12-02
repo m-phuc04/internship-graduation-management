@@ -407,7 +407,7 @@ const LecturerThesisEvaluationDetailPage = () => {
   // Save criteria evaluations
   const handleSaveCriteriaOnly = async () => {
     if (isPastTerm) {
-      showToast('Học kỳ đã kết thúc (CLOSED). Không thể chỉnh sửa đánh giá điều kiện.', 'warning');
+      showToast('Học kỳ đã kết thúc. Không thể chỉnh sửa đánh giá điều kiện.', 'warning');
       return;
     }
     if (!thesis?._id || isCompleted || isRejected || isSupervisorLockedByPBK) return;
@@ -430,7 +430,7 @@ const LecturerThesisEvaluationDetailPage = () => {
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     if (isPastTerm) {
-      showToast('Học kỳ này đã kết thúc (CLOSED). Bạn đang ở chế độ xem lại lịch sử, không thể chỉnh sửa hoặc chấm điểm.', 'warning');
+      showToast('Học kỳ này đã kết thúc. Bạn đang ở chế độ xem lại lịch sử, không thể chỉnh sửa hoặc chấm điểm.', 'warning');
       return;
     }
     if (isCompleted || isRejected) return;

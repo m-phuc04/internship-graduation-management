@@ -41,7 +41,9 @@ const clearSessionStorage = () => {
 const normalizeAxiosError = (error) => {
   let rawMessage = error?.response?.data?.message || error?.message || 'Đã có lỗi xảy ra';
   if (typeof rawMessage === 'string') {
-    rawMessage = rawMessage.replace(/\s*\(MSSV\)/g, '');
+    rawMessage = rawMessage
+      .replace(/\s*\(MSSV\)/g, '')
+      .replace(/\s*\(CLOSED\)/gi, '');
   }
   return {
     message: rawMessage,
