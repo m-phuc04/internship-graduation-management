@@ -7,6 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import Modal from '../../components/common/Modal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
 import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 
 import {
@@ -41,6 +42,7 @@ const StudentThesisProgressPage = () => {
 
   const [thesis, setThesis] = useState(null);
   const [student, setStudent] = useState(null);
+  const [isReadOnlyLocked, setIsReadOnlyLocked] = useState(false);
   const [weeks, setWeeks] = useState([]);
   const [progressList, setProgressList] = useState([]);
   const [stats, setStats] = useState({
@@ -167,6 +169,7 @@ const StudentThesisProgressPage = () => {
         const fetchedThesis = res.thesis || null;
         setThesis(fetchedThesis);
         setStudent(res.student || null);
+        setIsReadOnlyLocked(Boolean(res.isReadOnlyLocked || fetchedThesis?.isReadOnlyLocked));
         const pList = res.data || [];
         setProgressList(pList);
 
@@ -727,6 +730,7 @@ const StudentThesisProgressPage = () => {
       ) : (
         /* 2. List of Generated Weeks */
         <div className="space-y-4">
+          {isReadOnlyLocked && <ReadOnlyLockedBanner />}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
@@ -962,7 +966,9 @@ const StudentThesisProgressPage = () => {
                       </>
                     ) : (
                       <div className="py-2 text-xs text-slate-400 italic">
-                        Chưa có nhật ký cho tuần này. Nhấn "Viết nhật ký" để cập nhật nội dung công việc thực hiện.
+                        {isReadOnlyLocked
+                          ? 'Chưa có nhật ký được ghi nhận cho tuần này.'
+                          : 'Chưa có nhật ký cho tuần này. Nhấn "Viết nhật ký" để cập nhật nội dung công việc thực hiện.'}
                       </div>
                     )}
                   </div>
@@ -980,8 +986,8 @@ const StudentThesisProgressPage = () => {
                     </div>
 
                     <div className="flex items-center gap-2 self-end sm:self-auto">
-                      {/* Action 1: Write diary / Upload report file (when no progress yet) */}
-                      {!hasProgress && (
+                      {/* Action 1: Write diary / Upload report file (when no progress yet and not locked) */}
+                      {!isReadOnlyLocked && !hasProgress && (
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
@@ -1002,8 +1008,8 @@ const StudentThesisProgressPage = () => {
                         </div>
                       )}
 
-                      {/* Action 2: Update diary for any existing progress */}
-                      {hasProgress && (
+                      {/* Action 2: Update diary for any existing progress (when not locked) */}
+                      {!isReadOnlyLocked && hasProgress && (
                         <button
                           type="button"
                           onClick={() => handleOpenWriteModal(week)}
@@ -1015,8 +1021,8 @@ const StudentThesisProgressPage = () => {
                         </button>
                       )}
 
-                      {/* Action 3: Partner Check & Confirm (when status is WAITING_STUDENT_2 and user is the Partner, NOT the Author) */}
-                      {hasProgress && isWaitingStudent2 && isPartner && (
+                      {/* Action 3: Partner Check & Confirm (when status is WAITING_STUDENT_2, user is Partner, and not locked) */}
+                      {!isReadOnlyLocked && hasProgress && isWaitingStudent2 && isPartner && (
                         <button
                           type="button"
                           onClick={() => handleOpenConfirmModal(p)}
@@ -1208,7 +1214,7 @@ const StudentThesisProgressPage = () => {
             )}
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              {selectedProgress && ['REJECTED', 'NEEDS_REVISION', 'DRAFT'].includes(selectedProgress.status) ? (
+              {!isReadOnlyLocked && selectedProgress && ['REJECTED', 'NEEDS_REVISION', 'DRAFT'].includes(selectedProgress.status) ? (
                 <button
                   type="button"
                   onClick={() => {

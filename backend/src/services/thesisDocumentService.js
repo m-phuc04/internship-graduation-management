@@ -19,6 +19,10 @@ import {
   assertDocTermWritable,
   sameTerm,
 } from "../utils/termGuard.js";
+import {
+  assertThesisEditableByStudent,
+  isThesisReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -463,6 +467,8 @@ export const getStudentGuides = async (
     .populate("academicTermId", "termName code")
     .sort({ createdAt: -1 });
 
+  const isReadOnlyLocked = isThesisReadOnlyForStudent(thesis, student._id);
+
   return {
     hasThesis: true,
     thesis: {
@@ -471,6 +477,7 @@ export const getStudentGuides = async (
     },
     supervisor: thesis.supervisorId,
     documents: docs,
+    isReadOnlyLocked,
   };
 };
 
@@ -565,6 +572,8 @@ export const createStudentSubmission = async ({
     }
 
     await assertDocTermWritable(thesis, "nộp tài liệu khóa luận", { requireActive: true });
+    // Chặn nộp tài liệu nếu sinh viên đã hoàn thành KLTN và kết quả đã được công bố
+    assertThesisEditableByStudent(thesis, student._id);
   } catch (err) {
     unlinkFileSafe(uploadedFileUrl);
     throw err;
@@ -659,13 +668,16 @@ export const deleteStudentSubmission = async (id, userId) => {
     throw new AppError("Bạn không có quyền xóa file do thành viên khác nộp", 403);
   }
 
+  const parentThesis = doc.thesisId ? await Thesis.findById(doc.thesisId).lean() : null;
   if (doc.academicTermId) {
     await assertTermIsWritable(doc.academicTermId, "gỡ tài liệu khóa luận");
-  } else if (doc.thesisId) {
-    const parentThesis = await Thesis.findById(doc.thesisId).lean();
-    if (parentThesis) {
-      await assertDocTermWritable(parentThesis, "gỡ tài liệu khóa luận");
-    }
+  } else if (parentThesis) {
+    await assertDocTermWritable(parentThesis, "gỡ tài liệu khóa luận");
+  }
+
+  // Chặn gỡ tài liệu (HTTP 403) nếu sinh viên đã hoàn thành KLTN và kết quả đã được công bố
+  if (parentThesis) {
+    assertThesisEditableByStudent(parentThesis, student._id);
   }
 
   unlinkFileSafe(doc.fileUrl);

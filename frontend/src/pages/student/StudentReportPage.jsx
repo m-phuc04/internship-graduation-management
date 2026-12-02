@@ -7,6 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
 import StudentReportModal from '../../components/reports/StudentReportModal';
 import StudentReportDetailModal from '../../components/reports/StudentReportDetailModal';
 import ExportInternshipDiaryModal from '../../components/reports/ExportInternshipDiaryModal';
@@ -74,6 +75,7 @@ const StudentReportPage = () => {
   const [reports, setReports] = useState([]);
   const [internship, setInternship] = useState(null);
   const [student, setStudent] = useState(null);
+  const [isReadOnlyLocked, setIsReadOnlyLocked] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Modal xử lýs
@@ -110,18 +112,26 @@ const StudentReportPage = () => {
       if (reqId !== fetchReqRef.current) return;
 
       let internData = null;
+      let lockedFlag = false;
       if (internRes.status === 'fulfilled' && internRes.value?.success) {
         internData = internRes.value.data?.internship || internRes.value.data || null;
+        if (internRes.value.data?.isReadOnlyLocked || internData?.isReadOnlyLocked) {
+          lockedFlag = true;
+        }
       }
 
       if (reportRes.status === 'fulfilled' && reportRes.value?.success) {
         setReports(reportRes.value.data || []);
         setStudent(reportRes.value.student || null);
+        if (reportRes.value.isReadOnlyLocked) {
+          lockedFlag = true;
+        }
         if (!internData) {
           internData = reportRes.value.internship || null;
         }
       }
       setInternship(internData);
+      setIsReadOnlyLocked(lockedFlag);
     } catch (err) {
       if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách nhật ký thực tập', 'error');
@@ -467,6 +477,9 @@ const StudentReportPage = () => {
         </div>
       )}
 
+      {/* Thông báo chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
+      {!loading && internship && isReadOnlyLocked && <ReadOnlyLockedBanner />}
+
       {/* 4. Cảnh báo nếu hồ sơ thực tập chưa được duyệt */}
       {!loading && internship && !isApprovedByTBM && (
         <div className="p-5 rounded-3xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-3.5 shadow-2xs">
@@ -797,7 +810,9 @@ const StudentReportPage = () => {
                         </>
                       ) : (
                         <div className="py-2 text-xs text-slate-400 italic">
-                          {isLocked
+                          {isReadOnlyLocked
+                            ? 'Chưa có nhật ký được ghi nhận cho tuần này.'
+                            : isLocked
                             ? 'Tuần thực tập đã kết thúc. Nhật ký của tuần này đã bị khóa, không thể tạo mới hoặc nộp bổ sung.'
                             : 'Chưa có nhật ký cho tuần này. Nhấn "Viết nhật ký" hoặc "Tải lên tệp" để cập nhật nội dung công việc.'}
                         </div>
@@ -827,8 +842,8 @@ const StudentReportPage = () => {
                       </div>
 
                       <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
-                        {/* Khi CHƯA nộp: Hiển thị "Tải lên tệp" & "Viết nhật ký" nếu còn hạn (hoặc được mở khóa) và thuộc chu kỳ */}
-                        {!report && isApprovedByTBM && (
+                        {/* Khi CHƯA nộp: Hiển thị "Tải lên tệp" & "Viết nhật ký" nếu chưa bị khóa kết quả, còn hạn (hoặc được mở khóa) và thuộc chu kỳ */}
+                        {!isReadOnlyLocked && !report && isApprovedByTBM && (
                           (!isLocked || isUnlocked) && week.isCycleWeek ? (
                             <>
                               <button
@@ -851,8 +866,8 @@ const StudentReportPage = () => {
                           ) : null
                         )}
 
-                        {/* Khi ĐÃ có nhật ký: Chỉnh sửa nếu cho phép & (chưa khóa hoặc được GVHD mở khóa) */}
-                        {report && (
+                        {/* Khi ĐÃ có nhật ký: Chỉnh sửa nếu chưa bị khóa kết quả, cho phép & (chưa khóa tuần hoặc được GVHD mở khóa) */}
+                        {!isReadOnlyLocked && report && (
                           (!isLocked || isUnlocked) && (report.status === 'DRAFT' || report.status === 'NEEDS_REVISION' || report.status === 'REJECTED' || isUnlocked) ? (
                             <button
                               type="button"

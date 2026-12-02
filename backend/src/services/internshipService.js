@@ -33,6 +33,10 @@ import {
   calculateInternshipWeeks,
   checkInternshipDiaryCompletion,
 } from "../utils/internshipDateUtils.js";
+import {
+  assertInternshipEditableByStudent,
+  isInternshipReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -943,6 +947,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
   let diaryStatus = null;
   let evaluation = null;
   let isPublished = false;
+  let isReadOnlyLocked = false;
   if (internship) {
     const reports = await InternshipReport.find({ internshipId: internship._id }).lean();
     diaryStatus = checkInternshipDiaryCompletion(internship, reports);
@@ -954,6 +959,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
 
     if (evalDoc) {
       isPublished = isInternshipScorePublished(evalDoc, internship);
+      isReadOnlyLocked = isInternshipReadOnlyForStudent(internship, evalDoc);
 
       if (isPublished) {
         evaluation = evalDoc;
@@ -970,6 +976,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
         internship.finalScore = null;
       }
     }
+    internship.isReadOnlyLocked = isReadOnlyLocked;
   }
 
   return {
@@ -980,6 +987,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
     isCompleted: Boolean(isCompleted),
     hasPassedInternship: eligibility.status === "PASSED",
     isScorePublished: Boolean(isPublished),
+    isReadOnlyLocked: Boolean(isReadOnlyLocked),
     canRegisterNew: Boolean(canRegisterNew),
     eligibility: sanitizeEligibilityForStudent(eligibility),
     diaryStatus,
@@ -1503,7 +1511,20 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
     (internship.secondStudentId &&
       internship.secondStudentId.toString() === student._id.toString());
   if (!isOwner) {
+    if (file.filename) {
+      unlinkFileSafe(`/uploads/internship-reports/${file.filename}`);
+    }
     throw new AppError("Bạn không có quyền nộp file báo cáo cho hồ sơ thực tập này", 403);
+  }
+
+  // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+  try {
+    await assertInternshipEditableByStudent(internship);
+  } catch (err) {
+    if (file.filename) {
+      unlinkFileSafe(`/uploads/internship-reports/${file.filename}`);
+    }
+    throw err;
   }
 
   // Quy tắc nộp báo cáo: Không cho phép tải thêm khi file cũ vẫn còn tồn tại.
@@ -1713,6 +1734,8 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     if (!isOwner) {
       throw new AppError("Bạn không có quyền gỡ file báo cáo của hồ sơ thực tập này", 403);
     }
+    // Chặn thao tác đối với sinh viên nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+    await assertInternshipEditableByStudent(internship);
     if (!finalReason) {
       finalReason = "Sinh viên tự gỡ file báo cáo để nộp lại";
     }

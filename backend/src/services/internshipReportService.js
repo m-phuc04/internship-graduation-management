@@ -20,6 +20,10 @@ import {
   isWeekEnded,
   getInternshipTotalWeeks,
 } from "../utils/internshipDateUtils.js";
+import {
+  assertInternshipEditableByStudent,
+  checkInternshipReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 
 // ====================
 // 1. Sinh viên tạo hoặc nộp báo cáo thực tập
@@ -70,6 +74,9 @@ const createReport = async ({
   await assertDocTermWritable(internship, "tạo hoặc nộp nhật ký thực tập", {
     requireActive: true,
   });
+
+  // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+  await assertInternshipEditableByStudent(internship);
 
   const isApprovedByTBM =
     (Boolean(internship.approvedAt) ||
@@ -298,6 +305,9 @@ const updateReport = async ({
     requireActive: true,
   });
 
+  // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+  await assertInternshipEditableByStudent(internship);
+
   const isApprovedByTBM =
     (Boolean(internship.approvedAt) ||
       Boolean(internship.lecturerId) ||
@@ -496,10 +506,15 @@ const getReportsForStudent = async (userId, { academicTermId } = {}) => {
       .lean();
   }
 
+  const isReadOnlyLocked = internship
+    ? await checkInternshipReadOnlyForStudent(internship)
+    : false;
+
   return {
     student,
     internship: internship || null,
     reports,
+    isReadOnlyLocked,
   };
 };
 

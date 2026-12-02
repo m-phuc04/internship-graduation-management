@@ -25,6 +25,10 @@ import {
   sanitizeThesisForStudent,
   sanitizeEligibilityForStudent,
 } from "../utils/scoreSanitizer.js";
+import {
+  assertThesisEditableByStudent,
+  isThesisReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 import { formatTopicTitle } from "../utils/textUtils.js";
 import { normalizeEndBoundaryVN } from "../utils/vnDateUtils.js";
 import { logActivity } from "./logService.js";
@@ -578,12 +582,20 @@ const getMyThesis = async (userId, academicTermId = null) => {
   }
 
   const canRegisterNew = Boolean(eligibility.canRegister);
+  const isReadOnlyLocked = thesis
+    ? isThesisReadOnlyForStudent(thesis, student._id)
+    : false;
+  const sanitizedThesis = sanitizeThesisForStudent(thesis);
+  if (sanitizedThesis) {
+    sanitizedThesis.isReadOnlyLocked = isReadOnlyLocked;
+  }
 
   return {
     student,
-    thesis: sanitizeThesisForStudent(thesis),
+    thesis: sanitizedThesis,
     canRegisterNew,
     hasPassedThesis: eligibility.status === "PASSED",
+    isReadOnlyLocked,
     eligibility: sanitizeEligibilityForStudent(eligibility),
   };
 };
@@ -5868,6 +5880,8 @@ const respondStudent2Invitation = async (thesisId, userId, action) => {
     throw new AppError("Bạn không có lời mời tham gia đề tài này", 403);
   }
 
+  assertThesisEditableByStudent(thesis, student2._id);
+
   if (thesis.status !== "WAITING_FOR_STUDENT2_CONFIRMATION") {
     throw new AppError("Lời mời tham gia đề tài này đã được xử lý hoặc không còn hiệu lực", 400);
   }
@@ -5991,6 +6005,8 @@ const sendSupervisorRequest = async (thesisId, userId) => {
   if (thesis.studentId._id.toString() !== student._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm (SV1) mới có quyền gửi yêu cầu đến Giảng viên hướng dẫn", 403);
   }
+
+  assertThesisEditableByStudent(thesis, student._id);
 
   if (thesis.status !== "WAITING_FOR_SUPERVISOR_REQUEST") {
     throw new AppError(`Không thể gửi yêu cầu khi đề tài ở trạng thái ${thesis.status}`, 400);
@@ -6128,6 +6144,7 @@ const inviteStudent2 = async (thesisId, userId, { secondStudentId, secondStudent
   await assertDocTermWritable(thesis, "mời sinh viên tham gia nhóm khóa luận", {
     requireActive: true,
   });
+  assertThesisEditableByStudent(thesis, student._id);
 
   // Validate Registration Window
   const activeTermDoc = thesis.academicTermId
@@ -6230,6 +6247,7 @@ const cancelStudent2Invite = async (thesisId, userId) => {
   }
 
   await assertDocTermWritable(thesis, "hủy lời mời thành viên nhóm", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   if (thesis.studentId._id.toString() !== student._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền hủy lời mời", 403);
@@ -6315,6 +6333,8 @@ const cancelGroupParticipationByStudent2 = async (thesisId, userId) => {
   ) {
     throw new AppError("Bạn không phải là thành viên thứ hai của đề tài này", 403);
   }
+
+  assertThesisEditableByStudent(thesis, student2._id);
 
   // Check if SV1 already sent request to supervisor
   if (
@@ -6432,6 +6452,7 @@ const cancelGroupRegistrationByStudent1 = async (thesisId, userId) => {
   }
 
   await assertDocTermWritable(thesis, "hủy đăng ký nhóm khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   if (thesis.studentId._id.toString() !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm (SV1) mới có quyền hủy đăng ký nhóm", 403);
@@ -6536,6 +6557,7 @@ const removeStudent2ByStudent1 = async (thesisId, userId) => {
   }
 
   await assertDocTermWritable(thesis, "xóa thành viên khỏi nhóm khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   if (thesis.studentId._id.toString() !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền xóa thành viên", 403);

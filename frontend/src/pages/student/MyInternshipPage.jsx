@@ -9,6 +9,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import InternshipConfirmationDoc from '../../components/documents/InternshipConfirmationDoc';
 import DocumentViewerModal from '../../components/documents/DocumentViewerModal';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
 import { getFileUrl, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import {
   Briefcase,
@@ -409,6 +410,11 @@ const MyInternshipPage = () => {
 
       </div>
 
+      {/* Thông báo chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
+      {Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) && (
+        <ReadOnlyLockedBanner />
+      )}
+
       {/* Lưới chính: Chi tiết thông tin */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* Cột trái (2 cột): Thông tin sinh viên & Doanh nghiệp */}
@@ -625,17 +631,23 @@ const MyInternshipPage = () => {
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Xem file</span>
                     </a>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteConfirmOpen(true)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-white hover:bg-rose-50 rounded-xl transition border border-rose-200 cursor-pointer shadow-2xs"
-                      title="Gỡ file báo cáo hiện tại"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Gỡ file</span>
-                    </button>
+                    {!Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirmOpen(true)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-white hover:bg-rose-50 rounded-xl transition border border-rose-200 cursor-pointer shadow-2xs"
+                        title="Gỡ file báo cáo hiện tại"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Gỡ file</span>
+                      </button>
+                    )}
                   </div>
                 </div>
+              </div>
+            ) : Boolean(data?.isReadOnlyLocked || internship?.isReadOnlyLocked) ? (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500 text-center">
+                Chưa có tệp báo cáo thực tập được nộp.
               </div>
             ) : (
               <form onSubmit={handleUploadReportFile} className="space-y-4">

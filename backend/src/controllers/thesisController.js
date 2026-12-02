@@ -117,6 +117,7 @@ const getMyThesis = async (req, res, next) => {
       student: result.student,
       canRegisterNew: result.canRegisterNew,
       hasPassedThesis: result.hasPassedThesis,
+      isReadOnlyLocked: Boolean(result.isReadOnlyLocked),
       eligibility: result.eligibility,
     });
   } catch (error) {

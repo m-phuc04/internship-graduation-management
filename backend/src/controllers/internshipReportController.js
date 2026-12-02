@@ -128,6 +128,7 @@ const getMyReports = async (req, res, next) => {
       data: result.reports,
       student: result.student,
       internship: result.internship,
+      isReadOnlyLocked: Boolean(result.isReadOnlyLocked),
     });
   } catch (error) {
     next(error);

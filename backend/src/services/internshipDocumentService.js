@@ -20,6 +20,10 @@ import {
   assertDocTermWritable,
   sameTerm,
 } from "../utils/termGuard.js";
+import {
+  assertInternshipEditableByStudent,
+  checkInternshipReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -928,6 +932,10 @@ export const getStudentGuides = async (
     .populate("academicTermId", "termName code")
     .sort({ createdAt: -1 });
 
+  const isReadOnlyLocked = internship
+    ? await checkInternshipReadOnlyForStudent(internship)
+    : false;
+
   return {
     hasInternship,
     internship: internship
@@ -940,7 +948,8 @@ export const getStudentGuides = async (
       : null,
     supervisor: internship?.lecturerId || null,
     documents: docs,
-    canSubmit: hasSupervisor,
+    canSubmit: hasSupervisor && !isReadOnlyLocked,
+    isReadOnlyLocked,
     submitBlockReason,
   };
 };
@@ -1081,6 +1090,9 @@ export const createStudentSubmission = async ({
 
     // Chặn nộp tài liệu vào học kỳ không ACTIVE
     await assertDocTermWritable(internship, "nộp tài liệu thực tập", { requireActive: true });
+
+    // Chặn thao tác nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+    await assertInternshipEditableByStudent(internship);
   } catch (err) {
     unlinkFileSafe(uploadedFileUrl);
     throw err;
@@ -1313,6 +1325,8 @@ export const deleteStudentSubmission = async (id, userId) => {
     const internship = await Internship.findById(targetInternshipId);
     if (internship) {
       await assertDocTermWritable(internship, "gỡ tài liệu thực tập");
+      // Chặn gỡ tài liệu (HTTP 403) nếu hồ sơ TTDN đã hoàn thành và kết quả đã được công bố
+      await assertInternshipEditableByStudent(internship);
       if (internship.isScorePublished || internship.scorePublishStatus === "PUBLISHED") {
         throw new AppError("Không thể gỡ file vì điểm đã được công bố", 400);
       }

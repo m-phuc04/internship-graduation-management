@@ -136,6 +136,7 @@ const getMyThesisProgress = async (req, res, next) => {
       thesis: result.thesis,
       student: result.student,
       stats: result.stats,
+      isReadOnlyLocked: Boolean(result.isReadOnlyLocked),
     });
 
   } catch (error) {

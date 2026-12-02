@@ -12,6 +12,10 @@ import {
   sameTerm,
 } from "../utils/termGuard.js";
 import { sanitizeThesisForStudent } from "../utils/scoreSanitizer.js";
+import {
+  assertThesisEditableByStudent,
+  isThesisReadOnlyForStudent,
+} from "../utils/activityLockGuard.js";
 
 const sanitizeProgressDocForStudent = (doc) => {
   if (!doc) return doc;
@@ -142,6 +146,7 @@ const createProgress = async ({
   // 3. Strict Verification of Eligibility
   checkThesisEligibilityForProgress(thesis, student);
   await assertDocTermWritable(thesis, "tạo nhật ký khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   // 5. Validate Progress Type & Numbers
   let validWeek = null;
@@ -317,6 +322,7 @@ const updateProgress = async ({
   checkThesisEligibilityForProgress(thesis, student);
 
   await assertDocTermWritable(thesis, "chỉnh sửa nhật ký khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   if (title && title.trim()) progress.title = title.trim();
   if (description !== undefined) progress.description = description ? description.trim() : null;
@@ -422,6 +428,7 @@ const confirmProgressByStudent2 = async (progressId, userId, { action, rejection
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
   await assertDocTermWritable(thesis, "xác nhận nhật ký khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   // A student cannot confirm their own progress submission
   const isAuthor = (progress.studentId?._id || progress.studentId)?.toString() === student._id.toString();
@@ -695,13 +702,17 @@ const getMyThesisProgress = async (userId, academicTermId) => {
   const latestReport = progressList[progressList.length - 1];
   const avgPercentage = latestReport ? latestReport.completionPercentage : 0;
 
+  const isReadOnlyLocked = isThesisReadOnlyForStudent(thesis, student._id);
+  const effectiveCanCreateProgress = Boolean(canCreateProgress && !isReadOnlyLocked);
+
   return {
     student,
     thesis: sanitizeThesisForStudent(thesisObj),
     weeks,
     allWeeks,
     progressList,
-    canCreateProgress,
+    canCreateProgress: effectiveCanCreateProgress,
+    isReadOnlyLocked,
     eligibilityMessage,
     stats: {
       total,
@@ -743,6 +754,7 @@ const submitDraftProgress = async (progressId, userId) => {
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
   await assertDocTermWritable(thesis, "nộp nhật ký khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student._id);
 
   if (progress.status !== "DRAFT") {
     throw new AppError(`Nhật ký đang ở trạng thái "${progress.status}", không thể nộp lại`, 400);

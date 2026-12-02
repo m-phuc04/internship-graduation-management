@@ -8,6 +8,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
 import UserNameClickable from '../../components/common/UserNameClickable';
+import ReadOnlyLockedBanner from '../../components/common/ReadOnlyLockedBanner';
 import { formatTopicTitle } from '../../utils/textUtils';
 
 import {
@@ -827,6 +828,9 @@ const MyThesisPage = () => {
           </div>
         </div>
       </div>
+
+      {/* Banner chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
+      {Boolean(thesis?.isReadOnlyLocked) && <ReadOnlyLockedBanner />}
 
       {/* 1. SV2 Pending Invitation Banner */}
       {thesis && isStudent2 && thesis.status === 'WAITING_FOR_STUDENT2_CONFIRMATION' && thesis.student2Status === 'PENDING' && (
