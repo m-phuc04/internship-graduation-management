@@ -41,28 +41,23 @@ const EVAL_STATUS_FILTERS = [
 ];
 
 const TbmEvaluationManagement = () => {
-  const { activeTerm, terms, loading: termLoading } = useAcademicTerm();
-  // null: đang chờ tải xong danh sách học kỳ; '': không có học kỳ ACTIVE; '<id>': học kỳ cụ thể; 'ALL': tất cả học kỳ
-  const [selectedTermId, setSelectedTermId] = useState(null);
-  const hasInitializedTermRef = useRef(false);
-
-  // Tự động chọn học kỳ ACTIVE khi dữ liệu học kỳ tải xong (không tự chọn học kỳ bất kỳ nếu không có ACTIVE)
-  useEffect(() => {
-    if (termLoading) return;
-    if (hasInitializedTermRef.current) return;
-    hasInitializedTermRef.current = true;
-    const resolvedActive =
-      (activeTerm && activeTerm.status === 'ACTIVE' ? activeTerm : null) ||
-      (Array.isArray(terms) ? terms.find((t) => t.status === 'ACTIVE') : null) ||
-      null;
-    setSelectedTermId(resolvedActive?._id ? String(resolvedActive._id) : '');
-  }, [termLoading, activeTerm, terms]);
+  const { currentTerm, terms, setCurrentTerm, loading: termLoading } = useAcademicTerm();
+  // Nguồn sự thật duy nhất từ Header (AcademicTermContext).
+  // Khi TBM chủ động chọn "Tất cả học kỳ", gắn với headerTermId hiện tại để tự động đồng bộ lại ngay khi Header đổi học kỳ.
+  const headerTermId = currentTerm?._id ? String(currentTerm._id) : '';
+  const isValidHeaderTerm = Boolean(
+    headerTermId &&
+      (!Array.isArray(terms) || terms.length === 0 || terms.some((t) => String(t._id) === headerTermId))
+  );
+  const [allModeForHeaderTermId, setAllModeForHeaderTermId] = useState(null);
+  const isAllTermsMode = allModeForHeaderTermId !== null && allModeForHeaderTermId === headerTermId;
+  const selectedTermId = termLoading ? null : isAllTermsMode ? 'ALL' : isValidHeaderTerm ? headerTermId : '';
 
   const selectedTermObj = useMemo(() => {
     if (!selectedTermId || selectedTermId === 'ALL') return null;
-    if (activeTerm && String(activeTerm._id) === String(selectedTermId)) return activeTerm;
+    if (currentTerm && String(currentTerm._id) === String(selectedTermId)) return currentTerm;
     return Array.isArray(terms) ? terms.find((t) => String(t._id) === String(selectedTermId)) || null : null;
-  }, [selectedTermId, terms, activeTerm]);
+  }, [selectedTermId, terms, currentTerm]);
 
   const isSelectedTermClosed = Boolean(selectedTermObj && selectedTermObj.status === 'CLOSED');
   const hasNoActiveTermSelected = !termLoading && selectedTermId === '';
@@ -74,7 +69,13 @@ const TbmEvaluationManagement = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
+  // Tự động reset về trang 1 đồng bộ ngay khi đổi học kỳ mà không gây gọi API trùng lặp
+  const [pageState, setPageState] = useState({ termId: '', page: 1 });
+  const page = pageState.termId === (selectedTermId || '') ? pageState.page : 1;
+  const setPage = useCallback(
+    (nextPage) => setPageState({ termId: selectedTermId || '', page: nextPage }),
+    [selectedTermId]
+  );
 
   // Modal chi tiết
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -253,16 +254,10 @@ const TbmEvaluationManagement = () => {
     }
   };
 
-  useEffect(() => {
-    setPage(1);
-    setEvaluations([]);
-    setPagination(null);
-  }, [selectedTermId]);
-
   const fetchEvaluations = useCallback(async () => {
-    // Đợi xác định xong học kỳ ACTIVE; tuyệt đối không gọi API với 'ALL' trước khi tải xong danh sách học kỳ
+    // Đợi xác định xong học kỳ từ Header (AcademicTermContext); không gọi API khi chưa sẵn sàng
     if (termLoading || selectedTermId === null) return;
-    // Nếu không có học kỳ ACTIVE và TBM chưa chọn học kỳ cụ thể / Tất cả học kỳ -> hiển thị trạng thái rỗng rõ ràng
+    // Nếu học kỳ không tồn tại / không hợp lệ -> hiển thị trạng thái rỗng rõ ràng
     if (selectedTermId === '') {
       setEvaluations([]);
       setPagination(null);
@@ -907,14 +902,20 @@ const TbmEvaluationManagement = () => {
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto justify-start md:justify-end">
-            {/* Bộ chọn học kỳ (mặc định học kỳ ACTIVE; hỗ trợ chọn học kỳ cũ hoặc Tất cả học kỳ) */}
+            {/* Bộ chọn học kỳ đồng bộ 2 chiều với Header (AcademicTermContext) */}
             <select
               value={selectedTermId ?? ''}
               disabled={termLoading}
               onChange={(e) => {
                 const val = e.target.value;
-                setSelectedTermId(val);
-                setPage(1);
+                if (val === 'ALL') {
+                  setAllModeForHeaderTermId(headerTermId);
+                } else {
+                  setAllModeForHeaderTermId(null);
+                  if (setCurrentTerm && val) {
+                    setCurrentTerm(val);
+                  }
+                }
               }}
               className="w-full sm:w-auto min-w-[220px] py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer disabled:opacity-60"
             >

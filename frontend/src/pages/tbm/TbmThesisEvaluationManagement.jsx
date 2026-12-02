@@ -51,12 +51,23 @@ const STATUS_OPTIONS = [
 ];
 
 const TbmThesisEvaluationManagement = () => {
-  const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
-  const [selectedTermId, setSelectedTermId] = useState('ALL');
-  const selectedTermObj = useMemo(
-    () => (selectedTermId === 'ALL' ? null : terms?.find((t) => t._id === selectedTermId) || currentTerm),
-    [selectedTermId, terms, currentTerm]
+  const { currentTerm, terms, setCurrentTerm, loading: termLoading } = useAcademicTerm();
+  // Đồng bộ trực tiếp với bộ chọn học kỳ trên Header (AcademicTermContext)
+  const headerTermId = currentTerm?._id ? String(currentTerm._id) : '';
+  const isValidHeaderTerm = Boolean(
+    headerTermId &&
+      (!Array.isArray(terms) || terms.length === 0 || terms.some((t) => String(t._id) === headerTermId))
   );
+  const [allModeForHeaderTermId, setAllModeForHeaderTermId] = useState(null);
+  const isAllTermsMode = allModeForHeaderTermId !== null && allModeForHeaderTermId === headerTermId;
+  const selectedTermId = termLoading ? null : isAllTermsMode ? 'ALL' : isValidHeaderTerm ? headerTermId : '';
+
+  const selectedTermObj = useMemo(() => {
+    if (!selectedTermId || selectedTermId === 'ALL') return null;
+    if (currentTerm && String(currentTerm._id) === String(selectedTermId)) return currentTerm;
+    return Array.isArray(terms) ? terms.find((t) => String(t._id) === String(selectedTermId)) || null : null;
+  }, [selectedTermId, terms, currentTerm]);
+
   const isTermActive = selectedTermId === 'ALL' ? currentTerm?.status === 'ACTIVE' : selectedTermObj?.status === 'ACTIVE';
   const isSelectedTermClosed = Boolean(selectedTermObj && selectedTermObj.status === 'CLOSED');
   const { showToast } = useToast();
@@ -468,12 +479,18 @@ const TbmThesisEvaluationManagement = () => {
   // FETCH METHODS
   // ==========================================
   const fetchEvaluations = useCallback(async () => {
+    if (termLoading || selectedTermId === null) return;
+    if (selectedTermId === '') {
+      setTheses([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await thesisApi.getEvaluations({
         search,
         status: 'ALL',
-        academicTermId: selectedTermId || 'ALL',
+        academicTermId: selectedTermId,
       });
 
       if (res.success) {
@@ -484,7 +501,7 @@ const TbmThesisEvaluationManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedTermId, showToast]);
+  }, [search, termLoading, selectedTermId, showToast]);
 
   const fetchCriteria = useCallback(async () => {
     setLoadingCriteria(true);
@@ -1573,25 +1590,41 @@ const TbmThesisEvaluationManagement = () => {
                 <span>Công bố điểm</span>
               </button>
 
-              {/* Semester Dropdown Filter (All the way to the far right side) */}
+              {/* Semester Dropdown Filter (Đồng bộ 2 chiều với Header AcademicTermContext) */}
               <select
-                value={selectedTermId}
+                value={selectedTermId ?? ''}
+                disabled={termLoading}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setSelectedTermId(val);
-                  if (setCurrentTerm && val && val !== 'ALL') {
-                    setCurrentTerm(val);
+                  if (val === 'ALL') {
+                    setAllModeForHeaderTermId(headerTermId);
+                  } else {
+                    setAllModeForHeaderTermId(null);
+                    if (setCurrentTerm && val) {
+                      setCurrentTerm(val);
+                    }
                   }
                 }}
-                className="w-full sm:w-auto min-w-[220px] py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer shrink-0"
+                className="w-full sm:w-auto min-w-[220px] py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer shrink-0 disabled:opacity-60"
               >
-                <option value="ALL">Tất cả học kỳ</option>
-                {Array.isArray(terms) &&
-                  terms.map((t) => (
-                    <option key={t._id} value={t._id}>
-                      {t.name} ({t.academicYear}) {t.status === 'ACTIVE' ? '• Đang diễn ra' : '• Đã đóng'}
-                    </option>
-                  ))}
+                {termLoading ? (
+                  <option value="">Đang tải học kỳ...</option>
+                ) : (
+                  <>
+                    {!selectedTermId && (
+                      <option value="" disabled>
+                        Chưa có học kỳ hợp lệ
+                      </option>
+                    )}
+                    <option value="ALL">Tất cả học kỳ</option>
+                    {Array.isArray(terms) &&
+                      terms.map((t) => (
+                        <option key={t._id} value={t._id}>
+                          {t.name} ({t.academicYear}) {t.status === 'ACTIVE' ? '• Đang diễn ra' : '• Đã đóng'}
+                        </option>
+                      ))}
+                  </>
+                )}
               </select>
             </div>
           </div>
