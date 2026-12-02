@@ -142,7 +142,7 @@ const MyInternshipPage = () => {
 
   const isRejected = internship?.status === 'REJECTED';
   const hasActiveInternship = Boolean(
-    internship && !isRejected && internship.status !== 'INACTIVE'
+    internship && !isRejected && internship.status !== 'INACTIVE' && internship.status !== 'CANCELLED'
   );
   const canRegisterNew = Boolean(
     eligibility ? eligibility.canRegister : (data?.canRegisterNew ?? !hasActiveInternship)

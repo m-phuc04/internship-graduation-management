@@ -36,11 +36,47 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable("x-powered-by");
 const httpServer = http.createServer(app);
 
 // ====================
-// Cấu hình Middleware
+// Cấu hình Middleware & Security Headers (BUG-025)
 // ====================
+
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-XSS-Protection", "0");
+  next();
+});
+
+// Rate limiter nhẹ cho các endpoint xác thực nhạy cảm (30 req / 15 phút / IP)
+const authRateStore = new Map();
+const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_RATE_MAX = 30;
+const authRateLimiter = (req, res, next) => {
+  const now = Date.now();
+  const key = `${req.ip || req.socket?.remoteAddress || "unknown"}:${req.path}`;
+  if (authRateStore.size > 5000) {
+    for (const [k, v] of authRateStore.entries()) {
+      if (v.resetAt <= now) authRateStore.delete(k);
+    }
+  }
+  const entry = authRateStore.get(key);
+  if (!entry || entry.resetAt <= now) {
+    authRateStore.set(key, { count: 1, resetAt: now + AUTH_RATE_WINDOW_MS });
+    return next();
+  }
+  entry.count += 1;
+  if (entry.count > AUTH_RATE_MAX) {
+    return res.status(429).json({
+      success: false,
+      message: "Bạn gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau ít phút.",
+    });
+  }
+  return next();
+};
 
 app.use(
   cors({
@@ -58,6 +94,9 @@ app.use("/api/files", fileRoutes);
 app.use("/uploads", fileRoutes);
 
 // Tuyến đường dữ liệu danh mục & hệ thống
+app.use("/api/auth/login", authRateLimiter);
+app.use("/api/auth/register", authRateLimiter);
+app.use("/api/auth/forgot-password", authRateLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/students", studentRoutes);
 app.use("/api/lecturers", lecturerRoutes);

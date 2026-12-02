@@ -4,6 +4,7 @@ import User from "../models/User.js";
 import Internship from "../models/Internship.js";
 import Thesis from "../models/Thesis.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 import { generateSecurePassword } from "../utils/passwordGenerator.js";
 import emailService from "./emailService.js";
@@ -84,8 +85,8 @@ const getAllStudents = async ({
   }
 
   // Tìm kiếm theo MSSV, Lớp hoặc Người dùng (họ tên, email)
-  if (search && search.trim() !== "") {
-    const searchRegex = new RegExp(search.trim(), "i");
+  if (typeof search === "string" && search.trim() !== "") {
+    const searchRegex = new RegExp(escapeRegex(search.trim()), "i");
 
     // Tìm các tài khoản người dùng khớp trước
     const matchedUsers = await User.find({

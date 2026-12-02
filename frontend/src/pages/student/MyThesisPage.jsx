@@ -322,7 +322,10 @@ const MyThesisPage = () => {
 
     setSearchingInviteStudents(true);
     try {
-      const res = await thesisApi.searchStudents({ query: keyword.trim() });
+      const res = await thesisApi.searchStudents({
+        query: keyword.trim(),
+        ...(currentTerm?._id ? { academicTermId: currentTerm._id } : {}),
+      });
       if (res.success) {
         setInviteSearchResults(res.data || []);
       }

@@ -11,6 +11,7 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import {
   resolveTargetTerm,
   resolveStudentActiveTerm,
@@ -427,49 +428,60 @@ const getAvailableSupervisors = async (academicTermId = null, userRole = null) =
     (lec) => lec.userId && lec.userId.isActive !== false && lec.isActive !== false,
   );
 
-  const results = await Promise.all(
-    activeLecturers.map(async (lec) => {
-      const activeTheses = await Thesis.find({
-        ...termFilter(scope),
-        supervisorId: lec._id,
-        status: {
-          $in: [
-            "PENDING_SUPERVISOR_APPROVAL",
-            "PENDING_TBM_APPROVAL",
-            "PENDING_SUPERVISOR_ACCEPTANCE",
-            "APPROVED",
-            "ASSIGNED_REVIEWERS",
-            "IN_PROGRESS",
-          ],
-        },
-      }).select("secondStudentId");
+  const activeLecturerIds = activeLecturers.map((lec) => lec._id);
+  const allActiveTheses =
+    activeLecturerIds.length > 0
+      ? await Thesis.find({
+          ...termFilter(scope),
+          supervisorId: { $in: activeLecturerIds },
+          status: {
+            $in: [
+              "PENDING_SUPERVISOR_APPROVAL",
+              "PENDING_TBM_APPROVAL",
+              "PENDING_SUPERVISOR_ACCEPTANCE",
+              "APPROVED",
+              "ASSIGNED_REVIEWERS",
+              "IN_PROGRESS",
+            ],
+          },
+        })
+          .select("supervisorId secondStudentId")
+          .lean()
+      : [];
 
-      let currentSupervisedStudents = 0;
-      activeTheses.forEach((t) => {
-        currentSupervisedStudents += t.secondStudentId ? 2 : 1;
-      });
+  const statsBySupervisor = new Map();
+  for (const t of allActiveTheses) {
+    const supKey = t.supervisorId?.toString();
+    if (!supKey) continue;
+    const prev = statsBySupervisor.get(supKey) || { activeCount: 0, studentCount: 0 };
+    prev.activeCount += 1;
+    prev.studentCount += t.secondStudentId ? 2 : 1;
+    statsBySupervisor.set(supKey, prev);
+  }
 
-      const maxSupervisedStudents = lec.maxSupervisedStudents ?? lec.maxStudents ?? 5;
-      const remainingQuota = Math.max(0, maxSupervisedStudents - currentSupervisedStudents);
+  const results = activeLecturers.map((lec) => {
+    const stat = statsBySupervisor.get(lec._id.toString()) || { activeCount: 0, studentCount: 0 };
+    const currentSupervisedStudents = stat.studentCount;
+    const maxSupervisedStudents = lec.maxSupervisedStudents ?? lec.maxStudents ?? 5;
+    const remainingQuota = Math.max(0, maxSupervisedStudents - currentSupervisedStudents);
 
-      return {
-        _id: lec._id,
-        lecturerCode: lec.lecturerCode,
-        fullName: lec.userId?.fullName || "Giảng viên",
-        academicTitle: lec.academicTitle || "ThS.",
-        specialization: lec.specialization || "Công nghệ Thông tin",
-        email: lec.userId?.email,
-        phone: lec.userId?.phone,
-        activeCount: activeTheses.length,
-        currentSupervisedStudents,
-        maxSupervisedStudents,
-        maxStudents: maxSupervisedStudents,
-        remainingQuota,
-        isAvailable: currentSupervisedStudents < maxSupervisedStudents,
-        displayText: `${lec.academicTitle || "ThS."} ${lec.userId?.fullName} — ${lec.specialization || "CNTT"} (Đang nhận: ${currentSupervisedStudents}/${maxSupervisedStudents} SV)`,
-      };
-    }),
-  );
+    return {
+      _id: lec._id,
+      lecturerCode: lec.lecturerCode,
+      fullName: lec.userId?.fullName || "Giảng viên",
+      academicTitle: lec.academicTitle || "ThS.",
+      specialization: lec.specialization || "Công nghệ Thông tin",
+      email: lec.userId?.email,
+      phone: lec.userId?.phone,
+      activeCount: stat.activeCount,
+      currentSupervisedStudents,
+      maxSupervisedStudents,
+      maxStudents: maxSupervisedStudents,
+      remainingQuota,
+      isAvailable: currentSupervisedStudents < maxSupervisedStudents,
+      displayText: `${lec.academicTitle || "ThS."} ${lec.userId?.fullName} — ${lec.specialization || "CNTT"} (Đang nhận: ${currentSupervisedStudents}/${maxSupervisedStudents} SV)`,
+    };
+  });
 
   return results;
 };
@@ -722,7 +734,7 @@ const getAllThesesForTbm = async ({
   }
 
   if (search && search.trim()) {
-    const term = search.trim();
+    const term = escapeRegex(search.trim());
     const regex = new RegExp(term, "i");
 
     // Match students by studentCode or fullName
@@ -2047,7 +2059,7 @@ const getThesesForLecturerRole = async (
 
   // Search Filter
   if (search && search.trim()) {
-    const term = search.trim();
+    const term = escapeRegex(search.trim());
     const regex = new RegExp(term, "i");
 
     const matchingStudents = await Student.find({
@@ -3646,7 +3658,7 @@ const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTer
 
   // Multi-field search (truy vấn trực tiếp User theo regex thay vì nạp toàn bộ Student/Lecturer vào RAM)
   if (search && search.trim()) {
-    const term = search.trim();
+    const term = escapeRegex(search.trim());
     const regex = new RegExp(term, "i");
 
     const matchingUserIds = (await User.find({ fullName: regex }).select("_id").lean()).map((u) => u._id);
@@ -3781,6 +3793,13 @@ const completeThesisEvaluation = async (thesisId, tbmUserId) => {
   }
 
   await assertDocTermWritable(thesis, "xác nhận hoàn tất đánh giá đề tài");
+
+  if (thesis.status === "REJECTED" || thesis.status === "COMPLETED") {
+    throw new AppError(
+      `Đề tài đang ở trạng thái "${thesis.status}", không thể chốt lại đánh giá.`,
+      400,
+    );
+  }
 
   if (!thesis.scores) {
     thesis.scores = {};
@@ -4970,8 +4989,8 @@ const getApprovedTopicsForStudent = async ({
   };
   const andConditions = [];
 
-  if (search && search.trim()) {
-    const q = search.trim();
+  if (typeof search === "string" && search.trim()) {
+    const q = escapeRegex(search.trim());
 
     // Find matched users (Lecturers)
     const matchedUsers = await User.find({
@@ -5227,23 +5246,44 @@ const registerTopicByStudent = async ({
   const student2Status = isPendingSv2 ? "PENDING" : null;
   const expiresAt = isPendingSv2 ? new Date(Date.now() + 60 * 60 * 1000) : null;
 
-  const thesis = await Thesis.create({
-    expiresAt,
-    academicTermId: updatedTopic.academicTermId || topicTerm._id,
-    studentId: student1._id,
-    secondStudentId: student2 ? student2._id : null,
-    studentCount: student2 ? 2 : 1,
-    student2Status,
-    thesisTitle: updatedTopic.title,
-    supervisorId: updatedTopic.supervisorId,
-    topicId: updatedTopic._id,
-    status: initialStatus,
-    description: updatedTopic.description,
-    fields: updatedTopic.fields || [],
-    submittedAt: isPendingSv2 ? null : new Date(),
-    startDate: topicTerm.startDate || null,
-    endDate: topicTerm.endDate || null,
-  });
+  let thesis;
+  try {
+    thesis = await Thesis.create({
+      expiresAt,
+      academicTermId: updatedTopic.academicTermId || topicTerm._id,
+      studentId: student1._id,
+      secondStudentId: student2 ? student2._id : null,
+      studentCount: student2 ? 2 : 1,
+      student2Status,
+      thesisTitle: updatedTopic.title,
+      supervisorId: updatedTopic.supervisorId,
+      topicId: updatedTopic._id,
+      status: initialStatus,
+      description: updatedTopic.description,
+      fields: updatedTopic.fields || [],
+      submittedAt: isPendingSv2 ? null : new Date(),
+      startDate: topicTerm.startDate || null,
+      endDate: topicTerm.endDate || null,
+    });
+  } catch (createErr) {
+    // Rollback slot FIFO trên ThesisTopic nếu tạo Thesis thất bại (BUG-025)
+    try {
+      await ThesisTopic.updateOne(
+        { _id: updatedTopic._id, "registeredGroups.studentId": student1._id },
+        {
+          $inc: { currentGroups: -1 },
+          $pull: { registeredGroups: { studentId: student1._id, registeredAt: registrationTimestamp } },
+        },
+      );
+      await ThesisTopic.updateOne(
+        { _id: updatedTopic._id, currentGroups: { $lt: 0 } },
+        { $set: { currentGroups: 0 } },
+      );
+    } catch (rollbackErr) {
+      console.error("[registerTopicByStudent] FIFO rollback failed:", rollbackErr.message);
+    }
+    throw createErr;
+  }
 
   // Link thesisId & groupOrder in topic's registeredGroups entry
   await ThesisTopic.updateOne(
@@ -5319,13 +5359,13 @@ const searchStudentsForGroup = async (
   academicTermId = null,
   userRole = null,
 ) => {
-  if (!query || !query.trim()) return [];
+  if (typeof query !== "string" || !query.trim()) return [];
   const scope = await resolveTargetTerm(academicTermId, { userRole });
 
   const requestingStudent = requestingUserId
     ? await Student.findOne({ userId: requestingUserId })
     : null;
-  const regex = new RegExp(query.trim(), "i");
+  const regex = new RegExp(escapeRegex(query.trim()), "i");
 
   // Search by code
   const studentsByCode = await Student.find({
@@ -6598,14 +6638,17 @@ const removeStudent2ByStudent1 = async (thesisId, userId) => {
 const cancelExpiredThesis = async (thesisDoc) => {
   if (!thesisDoc) return null;
   const thesisId = thesisDoc._id || thesisDoc;
-  const thesis = await Thesis.findById(thesisId);
-  if (!thesis) return null;
-
   const WAITING_STATUSES = [
     "WAITING_FOR_STUDENT2_CONFIRMATION",
     "WAITING_FOR_SUPERVISOR_REQUEST",
   ];
-  if (!WAITING_STATUSES.includes(thesis.status)) {
+
+  // Chiếm quyền hủy nguyên tử (atomic) để tránh xử lý trùng khi nhiều request/interval chạy đồng thời (BUG-025)
+  const thesis = await Thesis.findOneAndDelete({
+    _id: thesisId,
+    status: { $in: WAITING_STATUSES },
+  });
+  if (!thesis) {
     return null;
   }
 
@@ -6683,9 +6726,6 @@ const cancelExpiredThesis = async (thesisDoc) => {
     console.warn("Expired thesis notification error:", notifErr.message);
   }
 
-  // 5. Delete the unsubmitted thesis record to allow fresh registration
-  await Thesis.findByIdAndDelete(thesis._id);
-
   return { cancelled: true, thesisId: thesis._id };
 };
 
@@ -6722,6 +6762,10 @@ const cancelExpiredThesisByStudent = async (thesisId, userId) => {
 
   if (s1Id !== myId && s2Id !== myId) {
     throw new AppError("Bạn không thuộc nhóm đề tài này", 403);
+  }
+
+  if (!isThesisExpired(thesis)) {
+    throw new AppError("Đề tài chưa hết hạn 60 phút, không thể hủy theo luồng hết hạn", 400);
   }
 
   await cancelExpiredThesis(thesis);

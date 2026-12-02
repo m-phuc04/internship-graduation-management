@@ -8,6 +8,7 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
 import { logActivity } from "./logService.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import {
   resolveTargetTerm,
   resolveStudentActiveTerm,
@@ -611,7 +612,7 @@ const getReportsForLecturer = async (
   }
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
       $or: [
@@ -710,7 +711,7 @@ const getAllReportsForTbm = async ({
   }
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
       $or: [
@@ -800,11 +801,14 @@ const getReportById = async (reportId, requestingUser) => {
     throw new AppError("Không tìm thấy nhật ký thực tập", 404);
   }
 
-  // Kiểm tra quyền truy cập
+  // Kiểm tra quyền truy cập (hỗ trợ cả SV1 & SV2 trên Internship)
   if (requestingUser && requestingUser.role === "STUDENT") {
     const student = await Student.findOne({ userId: requestingUser.userId });
-    const isSV1 = report.studentId?._id?.toString() === student?._id?.toString();
-    const isSV2 = report.secondStudentId?._id?.toString() === student?._id?.toString();
+    const stuIdStr = student?._id?.toString();
+    const s1Id = (report.internshipId?.studentId?._id || report.internshipId?.studentId || report.studentId?._id || report.studentId)?.toString();
+    const s2Id = (report.internshipId?.secondStudentId?._id || report.internshipId?.secondStudentId || report.secondStudentId?._id || report.secondStudentId)?.toString();
+    const isSV1 = Boolean(stuIdStr && s1Id === stuIdStr);
+    const isSV2 = Boolean(stuIdStr && s2Id === stuIdStr);
 
     if (!student || (!isSV1 && !isSV2)) {
       throw new AppError("Bạn không có quyền xem nhật ký của nhóm sinh viên khác", 403);
@@ -930,9 +934,15 @@ const reviewReport = async (
     console.warn("[reviewReport] Sync InternshipDocument error:", syncErr.message);
   }
 
-  // Gửi thông báo cho sinh viên 1 & Student 2
+  // Gửi thông báo cho sinh viên 1 & Student 2 (từ internship hoặc report)
   const notifyStudents = async () => {
-    const studentsToNotify = [report.studentId, report.secondStudentId].filter(Boolean);
+    const rawIds = [
+      report.internshipId?.studentId?._id || report.internshipId?.studentId || report.studentId?._id || report.studentId,
+      report.internshipId?.secondStudentId?._id || report.internshipId?.secondStudentId || report.secondStudentId?._id || report.secondStudentId,
+    ]
+      .filter(Boolean)
+      .map((id) => id.toString());
+    const studentsToNotify = [...new Set(rawIds)];
     for (const sId of studentsToNotify) {
       const s = await Student.findById(sId).populate("userId");
       if (s?.userId?._id) {
@@ -1140,10 +1150,13 @@ const unlockDiaryWeek = async ({ internshipId, weekNumber, requestingUser, reaso
     status: "SUCCESS",
   });
 
-  // 5. Gửi thông báo đến sinh viên
-  if (studentUser?._id) {
+  // 5. Gửi thông báo đến sinh viên (cả SV1 và SV2 nếu có)
+  const unlockRecipients = [internship.studentId?.userId?._id, internship.secondStudentId?.userId?._id]
+    .filter(Boolean)
+    .map((id) => id.toString());
+  for (const recipientId of [...new Set(unlockRecipients)]) {
     await notificationService.createNotification({
-      recipientId: studentUser._id,
+      recipientId,
       type: "INTERNSHIP_REPORT",
       title: `Nhật ký Tuần ${weekNum} đã được GVHD mở khóa`,
       message: `Giảng viên hướng dẫn đã mở khóa tuần ${weekNum}. Bạn có thể tiến hành viết và nộp bổ sung nhật ký thực tập ngay bây giờ.`,

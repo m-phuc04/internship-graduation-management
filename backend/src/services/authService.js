@@ -43,25 +43,30 @@ const inFlightRegistrations = new Set();
  * Bao gồm chữ hoa, chữ thường, số và ký tự đặc biệt
  */
 const generateRandomPassword = (length = 8) => {
+  const safeLength = Math.max(8, length);
   const uppercase = "ABCDEFGHJKLMNPQRSTUVWXYZ";
   const lowercase = "abcdefghijkmnpqrstuvwxyz";
   const numbers = "23456789";
   const special = "@#$%&*!";
 
   const passwordArr = [
-    uppercase[Math.floor(Math.random() * uppercase.length)],
-    lowercase[Math.floor(Math.random() * lowercase.length)],
-    numbers[Math.floor(Math.random() * numbers.length)],
-    special[Math.floor(Math.random() * special.length)],
+    uppercase[crypto.randomInt(0, uppercase.length)],
+    lowercase[crypto.randomInt(0, lowercase.length)],
+    numbers[crypto.randomInt(0, numbers.length)],
+    special[crypto.randomInt(0, special.length)],
   ];
 
   const allChars = uppercase + lowercase + numbers + special;
-  for (let i = passwordArr.length; i < length; i++) {
-    passwordArr.push(allChars[Math.floor(Math.random() * allChars.length)]);
+  for (let i = passwordArr.length; i < safeLength; i++) {
+    passwordArr.push(allChars[crypto.randomInt(0, allChars.length)]);
   }
 
-  // Xáo trộn ngẫu nhiên các ký tự
-  return passwordArr.sort(() => Math.random() - 0.5).join("");
+  // Xáo trộn Fisher-Yates an toàn bằng crypto.randomInt (BUG-025)
+  for (let i = passwordArr.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [passwordArr[i], passwordArr[j]] = [passwordArr[j], passwordArr[i]];
+  }
+  return passwordArr.join("");
 };
 
 /**

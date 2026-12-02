@@ -165,7 +165,7 @@ const StudentLayout = () => {
                 </button>
 
                 {/* Tiêu đề thương hiệu cho Mobile / Tablet */}
-                <Link to="/" className="flex items-center gap-2 student-hamburger-btn cursor-pointer group min-w-0 shrink">
+                <Link to="/student/dashboard" className="flex items-center gap-2 student-hamburger-btn cursor-pointer group min-w-0 shrink">
                   <div className="p-1 bg-white rounded-lg border border-slate-100 flex items-center justify-center shadow-xs shrink-0">
                     <IUHLogo className="h-5 w-auto object-contain" alt="IUH Logo" />
                   </div>

@@ -10,6 +10,7 @@ import User from "../models/User.js";
 import ThesisTopic from "../models/ThesisTopic.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import {
   resolveTargetTerm,
   resolveStudentActiveTerm,
@@ -102,7 +103,7 @@ export const getLecturerGuides = async (
   }
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     query.$or = [
       { fileName: searchRegex },
       { title: searchRegex },
@@ -357,7 +358,7 @@ export const getLecturerSubmissions = async (
   }
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const textFilter = {
       $or: [
         { fileName: searchRegex },
@@ -438,7 +439,7 @@ export const getStudentGuides = async (
   };
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     query.$and = [
       { $or: query.$or },
       {

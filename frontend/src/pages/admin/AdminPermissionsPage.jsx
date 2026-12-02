@@ -96,7 +96,7 @@ const AdminPermissionsPage = () => {
         fetchPermissionsList();
       }
     } catch (err) {
-      showToast(err.message || 'Kh lưu phân quyền', 'error');
+      showToast(err.message || 'Không thể lưu phân quyền', 'error');
     } finally {
       setSaving(false);
     }

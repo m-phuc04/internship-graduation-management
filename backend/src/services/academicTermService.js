@@ -3,6 +3,7 @@ import AcademicTerm, { calculateInternshipGradingDates } from "../models/Academi
 import Internship from "../models/Internship.js";
 import Thesis from "../models/Thesis.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 
 const isValidObjectId = (id) => {
   if (!id) return false;
@@ -156,8 +157,8 @@ const getAllTerms = async ({ status = "", academicYear = "", search = "" } = {})
     query.academicYear = academicYear;
   }
 
-  if (search && search.trim()) {
-    const term = search.trim();
+  if (typeof search === "string" && search.trim()) {
+    const term = escapeRegex(search.trim());
     const regex = new RegExp(term, "i");
     query.$or = [{ name: regex }, { code: regex }, { academicYear: regex }];
   }

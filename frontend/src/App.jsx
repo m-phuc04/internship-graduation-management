@@ -56,6 +56,7 @@ const RoleBasedProfileRedirect = () => {
   if (!user) return <Navigate to="/login" replace />;
   switch (user?.role) {
     case 'ADMIN':
+      return <Navigate to="/admin/profile" replace />;
     case 'TBM':
       return <Navigate to="/tbm/profile" replace />;
     case 'LECTURER':

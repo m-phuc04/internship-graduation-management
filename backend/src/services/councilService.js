@@ -4,6 +4,7 @@ import Thesis from "../models/Thesis.js";
 import Lecturer from "../models/Lecturer.js";
 import Notification from "../models/Notification.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import notificationService from "./notificationService.js";
 import {
   resolveTargetTerm,
@@ -81,8 +82,8 @@ const getCouncils = async ({ academicTermId, search, userRole = null } = {}) => 
   const scope = await resolveTargetTerm(normalizedTermId, { userRole });
   const query = { ...termFilter(scope) };
 
-  if (search && search.trim()) {
-    const regex = new RegExp(search.trim(), "i");
+  if (typeof search === "string" && search.trim()) {
+    const regex = new RegExp(escapeRegex(search.trim()), "i");
     query.$or = [{ name: regex }, { room: regex }, { description: regex }];
   }
 
@@ -357,6 +358,89 @@ const deleteCouncil = async (id) => {
 // ====================
 // 6. Gán hội đồng cho đề tài KLTN
 // ====================
+const toValidScore = (val) =>
+  val !== null && val !== undefined && !isNaN(Number(val)) ? Number(val) : null;
+
+const computeStudentAvgPB = (pb1Raw, pb2Raw, revRaw) => {
+  const pb1 = toValidScore(pb1Raw);
+  const pb2 = toValidScore(pb2Raw);
+  if (pb1 !== null && pb2 !== null) return (pb1 + pb2) / 2;
+  if (pb1 !== null) return pb1;
+  if (pb2 !== null) return pb2;
+  return toValidScore(revRaw);
+};
+
+const evaluateStudentCouncilEligibility = ({ supScore, pb1, pb2, revAvg, isFailed }) => {
+  if (isFailed) return { eligible: false, reason: "đã bị đánh rớt" };
+  const hd = toValidScore(supScore);
+  if (hd !== null && hd < 4.0) {
+    return { eligible: false, reason: "có điểm GVHD < 4.0 (Không đạt)" };
+  }
+  const avgPB = computeStudentAvgPB(pb1, pb2, revAvg);
+  if (avgPB !== null && avgPB === 0) {
+    return { eligible: false, reason: "có điểm phản biện kín bằng 0 (Không đạt)" };
+  }
+  return { eligible: true, reason: null };
+};
+
+const assertThesisEligibleForCouncil = (thesis, council) => {
+  if (thesis.supervisorId) {
+    const supId = String(thesis.supervisorId);
+    const hasConflict = (council.lecturers || []).some(
+      (l) => String(l.lecturerId) === supId
+    );
+    if (hasConflict) {
+      throw new AppError(
+        `Đề tài "${thesis.thesisTitle}" có GVHD là thành viên hội đồng ${council.name}, không thể phân công!`,
+        400
+      );
+    }
+  }
+
+  const sc = thesis.scores || {};
+  const isTwoStudentGroup = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
+
+  if (isTwoStudentGroup) {
+    // Đánh giá độc lập SV1 và SV2 — KHÔNG dùng điểm trung bình nhóm (BUG-022)
+    const sv1 = evaluateStudentCouncilEligibility({
+      supScore: sc.student1SupervisorScore,
+      pb1: sc.student1Reviewer1Score,
+      pb2: sc.student1Reviewer2Score,
+      revAvg: sc.student1ReviewerScore,
+      isFailed: Boolean(sc.isStudent1Failed),
+    });
+    const sv2 = evaluateStudentCouncilEligibility({
+      supScore: sc.student2SupervisorScore,
+      pb1: sc.student2Reviewer1Score,
+      pb2: sc.student2Reviewer2Score,
+      revAvg: sc.student2ReviewerScore,
+      isFailed: Boolean(sc.isStudent2Failed),
+    });
+
+    if (!sv1.eligible && !sv2.eligible) {
+      throw new AppError(
+        `Đề tài "${thesis.thesisTitle}" không còn sinh viên nào đủ điều kiện bảo vệ hội đồng (SV1 ${sv1.reason}, SV2 ${sv2.reason}).`,
+        400
+      );
+    }
+    return;
+  }
+
+  const sv1 = evaluateStudentCouncilEligibility({
+    supScore: sc.student1SupervisorScore ?? sc.supervisorScore,
+    pb1: sc.student1Reviewer1Score ?? sc.reviewer1Score,
+    pb2: sc.student1Reviewer2Score ?? sc.reviewer2Score,
+    revAvg: sc.student1ReviewerScore ?? sc.reviewerScore,
+    isFailed: Boolean(sc.isStudent1Failed),
+  });
+  if (!sv1.eligible) {
+    throw new AppError(
+      `Đề tài "${thesis.thesisTitle}" ${sv1.reason}, không thể phân công vào hội đồng.`,
+      400
+    );
+  }
+};
+
 const assignCouncilToThesis = async ({ thesisId, councilId }) => {
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
@@ -392,26 +476,15 @@ const assignCouncilToThesis = async ({ thesisId, councilId }) => {
       throw new AppError("Phòng hội đồng đã kết thúc thời gian báo cáo, không thể phân công đề tài", 400);
     }
 
-    const scoreHD = thesis.scores?.supervisorScore ?? thesis.scores?.student1SupervisorScore;
-    if (scoreHD !== null && scoreHD !== undefined && !isNaN(scoreHD) && Number(scoreHD) < 4.0) {
-      throw new AppError("Đề tài có điểm GVHD < 4.0 (Không đạt), không thể phân công vào hội đồng.", 400);
+    const currentCount = await Thesis.countDocuments({
+      councilId: council._id,
+      _id: { $ne: thesis._id },
+    });
+    if (currentCount >= 5) {
+      throw new AppError("Mỗi phòng hội đồng chỉ được phép chứa tối đa 5 đề tài!", 400);
     }
 
-    const s1 = thesis.scores?.reviewer1Score ?? thesis.scores?.student1Reviewer1Score;
-    const s2 = thesis.scores?.reviewer2Score ?? thesis.scores?.student1Reviewer2Score;
-    const hasS1 = s1 !== null && s1 !== undefined && !isNaN(s1);
-    const hasS2 = s2 !== null && s2 !== undefined && !isNaN(s2);
-    let avgPB = null;
-    if (hasS1 && hasS2) avgPB = (Number(s1) + Number(s2)) / 2;
-    else if (hasS1) avgPB = Number(s1);
-    else if (hasS2) avgPB = Number(s2);
-    else if (thesis.scores?.reviewerScore !== null && thesis.scores?.reviewerScore !== undefined) {
-      avgPB = Number(thesis.scores.reviewerScore);
-    }
-
-    if (avgPB !== null && Number(avgPB) === 0) {
-      throw new AppError("Đề tài có điểm phản biện kín bằng 0 (Không đạt), không thể phân công vào hội đồng.", 400);
-    }
+    assertThesisEligibleForCouncil(thesis, council);
 
     thesis.councilId = council._id;
   } else {
@@ -527,8 +600,10 @@ const batchAssignTheses = async ({ councilId, thesisIds = [] }, userId) => {
     );
   }
 
+  const uniqueThesisIds = [...new Set((thesisIds || []).map((id) => String(id)).filter((id) => mongoose.Types.ObjectId.isValid(id)))];
+
   // Ràng buộc 1: Giới hạn tối đa 5 đề tài / phòng
-  if (thesisIds.length > 5) {
+  if (uniqueThesisIds.length > 5) {
     throw new AppError(
       "Mỗi phòng hội đồng chỉ được phép chứa tối đa 5 đề tài!",
       400
@@ -537,8 +612,7 @@ const batchAssignTheses = async ({ councilId, thesisIds = [] }, userId) => {
 
   // Kiểm tra trước toàn bộ đề tài trước khi thay đổi DB
   const thesesToAssign = [];
-  for (const tid of thesisIds) {
-    if (!mongoose.Types.ObjectId.isValid(tid)) continue;
+  for (const tid of uniqueThesisIds) {
     const thesis = await Thesis.findById(tid);
     if (!thesis) continue;
 
@@ -551,39 +625,24 @@ const batchAssignTheses = async ({ councilId, thesisIds = [] }, userId) => {
       );
     }
 
-    // Ràng buộc 3: Kiểm tra xung đột lợi ích (GVHD không được là thành viên hội đồng)
-    const supId = String(thesis.supervisorId);
-    const hasConflict = (council.lecturers || []).some(
-      (l) => String(l.lecturerId) === supId
-    );
-    if (hasConflict) {
-      throw new AppError(
-        `Đề tài "${thesis.thesisTitle}" có GVHD là thành viên hội đồng ${council.name}, không thể phân công!`,
-        400
-      );
+    if (thesis.councilId && String(thesis.councilId) !== String(council._id)) {
+      const existingCouncil = await Council.findById(thesis.councilId);
+      if (existingCouncil && isCouncilReportTimeExpired(existingCouncil)) {
+        throw new AppError(
+          `Đề tài "${thesis.thesisTitle}" đang thuộc phòng hội đồng đã kết thúc thời gian báo cáo, không thể điều chuyển.`,
+          400,
+        );
+      }
     }
 
-    // Kiểm tra điểm đạt điều kiện
-    const scoreHD =
-      thesis.scores?.supervisorScore ?? thesis.scores?.student1SupervisorScore;
-    if (
-      scoreHD !== null &&
-      scoreHD !== undefined &&
-      !isNaN(scoreHD) &&
-      Number(scoreHD) < 4.0
-    ) {
-      throw new AppError(
-        `Đề tài "${thesis.thesisTitle}" có điểm GVHD < 4.0 (Không đạt), không thể phân công vào hội đồng.`,
-        400
-      );
-    }
+    assertThesisEligibleForCouncil(thesis, council);
 
     thesesToAssign.push(thesis);
   }
 
   // 1. Unassign all theses currently assigned to this council in the same term that are not in the new list
   await Thesis.updateMany(
-    { councilId: council._id, academicTermId: council.academicTermId, _id: { $nin: thesisIds } },
+    { councilId: council._id, academicTermId: council.academicTermId, _id: { $nin: uniqueThesisIds } },
     { $set: { councilId: null } }
   );
 

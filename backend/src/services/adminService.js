@@ -11,6 +11,7 @@ import * as XLSX from "xlsx";
 import AppError from "../utils/AppError.js";
 import emailService from "./emailService.js";
 import emailSettingService from "./emailSettingService.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 
 const VALID_PERMISSIONS = ["GVHD", "GVPB_KIN", "GVPB_HOIDONG"];
 
@@ -162,9 +163,25 @@ const updateLecturerPermissions = async (lecturerId, { permissions, role }) => {
 /**
  * Lấy danh sách tất cả người dùng cho trang quản trị tổng quan kèm phân trang, tìm kiếm và lọc
  */
+const ALLOWED_USER_ROLES = new Set(["ADMIN", "TBM", "LECTURER", "STUDENT"]);
+const ALLOWED_LOG_ROLES = new Set(["ADMIN", "TBM", "LECTURER", "GVHD", "STUDENT", "SYSTEM"]);
+const ALLOWED_LOG_STATUSES = new Set(["SUCCESS", "FAILED"]);
+const ALLOWED_LOG_MODULES = new Set([
+  "AUTH",
+  "USER",
+  "INTERNSHIP",
+  "INTERNSHIP_REPORT",
+  "THESIS",
+  "THESIS_PROGRESS",
+  "EVALUATION",
+  "NOTIFICATION",
+  "SCHEDULE",
+  "SYSTEM",
+]);
+
 const getAllUsers = async ({ role = "", search = "", page = 1, limit = 10, status = "ALL" }) => {
   const query = {};
-  if (role && role !== "ALL") {
+  if (typeof role === "string" && role !== "ALL" && ALLOWED_USER_ROLES.has(role)) {
     query.role = role;
   }
   if (status === "ACTIVE") {
@@ -172,8 +189,8 @@ const getAllUsers = async ({ role = "", search = "", page = 1, limit = 10, statu
   } else if (status === "LOCKED" || status === "INACTIVE") {
     query.isActive = false;
   }
-  if (search && search.trim()) {
-    const searchTrimmed = search.trim();
+  if (typeof search === "string" && search.trim()) {
+    const searchTrimmed = escapeRegex(search.trim());
     const regex = new RegExp(searchTrimmed, "i");
 
     // Tìm kiếm thêm cả sinh viên theo studentCode nếu có
@@ -1095,8 +1112,8 @@ const getSystemLogs = async ({
 
   const andConditions = [];
 
-  // 1. Lọc theo vai trò (hỗ trợ cả SYSTEM và các vai trò User)
-  if (role && role !== "ALL" && role !== "") {
+  // 1. Lọc theo vai trò (hỗ trợ cả SYSTEM và các vai trò User, chống NoSQL Injection)
+  if (typeof role === "string" && role !== "ALL" && role !== "" && ALLOWED_LOG_ROLES.has(role)) {
     if (role === "SYSTEM") {
       andConditions.push({
         $or: [{ role: "SYSTEM" }, { userId: null }],
@@ -1111,18 +1128,18 @@ const getSystemLogs = async ({
   }
 
   // 2. Lọc theo trạng thái (SUCCESS / FAILED)
-  if (status && status !== "ALL" && status !== "") {
+  if (typeof status === "string" && status !== "ALL" && status !== "" && ALLOWED_LOG_STATUSES.has(status)) {
     andConditions.push({ status });
   }
 
   // 3. Lọc theo phân hệ (module)
-  if (module && module !== "ALL" && module !== "") {
+  if (typeof module === "string" && module !== "ALL" && module !== "" && ALLOWED_LOG_MODULES.has(module)) {
     andConditions.push({ module });
   }
 
   // 4. Lọc theo hành động (action)
-  if (action && action !== "ALL" && action !== "") {
-    andConditions.push({ action });
+  if (typeof action === "string" && action !== "ALL" && action.trim() !== "") {
+    andConditions.push({ action: action.trim() });
   }
 
   // 5. Lọc theo khoảng thời gian (theo múi giờ Việt Nam UTC+7)

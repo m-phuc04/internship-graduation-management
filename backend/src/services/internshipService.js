@@ -14,6 +14,7 @@ import { logActivity } from "./logService.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import {
   resolveTargetTerm,
   resolveStudentActiveTerm,
@@ -185,7 +186,7 @@ const createInternship = async ({
     }
     if (!companyDoc && newCompany.name && newCompany.name.trim()) {
       companyDoc = await Company.findOne({
-        name: { $regex: new RegExp("^" + newCompany.name.trim() + "$", "i") },
+        name: { $regex: new RegExp("^" + escapeRegex(newCompany.name.trim()) + "$", "i") },
       });
     }
 
@@ -307,7 +308,7 @@ const getAllInternships = async ({
 
   // Bộ lọc tìm kiếm theo sinh viên, doanh nghiệp, vị trí
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
 
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
@@ -421,9 +422,9 @@ const assignLecturer = async (internshipId, lecturerId, tbmUserId = null) => {
 
   await ensureInternshipTermNotClosed(internship, "phân công giảng viên");
 
-  if (internship.status === "COMPLETED") {
+  if (["COMPLETED", "REJECTED", "CANCELLED"].includes(internship.status)) {
     throw new AppError(
-      "Hồ sơ thực tập đã hoàn thành (COMPLETED) và bị khóa, không thể phân công lại giảng viên",
+      `Hồ sơ thực tập đang ở trạng thái ${internship.status} và bị khóa, không thể phân công lại giảng viên`,
       400,
     );
   }
@@ -799,6 +800,13 @@ const completeInternship = async (internshipId, requestingUser) => {
 
   await ensureInternshipTermNotClosed(internship, "hoàn thành kỳ thực tập");
 
+  if (!["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE"].includes(internship.status)) {
+    throw new AppError(
+      `Không thể hoàn thành hồ sơ thực tập đang ở trạng thái "${internship.status}".`,
+      400,
+    );
+  }
+
   if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
     if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {
@@ -811,8 +819,13 @@ const completeInternship = async (internshipId, requestingUser) => {
     targetId: internship._id,
   });
 
-  if (!evaluation || evaluation.score === null || evaluation.score === undefined) {
-    throw new AppError("Sinh viên chưa có điểm đánh giá từ doanh nghiệp. Không thể hoàn thành thực tập.", 400);
+  if (
+    !evaluation ||
+    evaluation.score === null ||
+    evaluation.score === undefined ||
+    isNaN(Number(evaluation.score))
+  ) {
+    throw new AppError("Sinh viên chưa có điểm đánh giá hợp lệ. Không thể hoàn thành thực tập.", 400);
   }
 
   internship.status = "COMPLETED";
@@ -823,23 +836,26 @@ const completeInternship = async (internshipId, requestingUser) => {
   evaluation.confirmedAt = new Date();
   await evaluation.save();
 
-  // Gửi thông báo cho sinh viên (không lộ điểm nếu chưa công bố)
+  // Gửi thông báo cho sinh viên (cả SV1 và SV2 nếu có, không lộ điểm nếu chưa công bố)
   const scorePublished = isInternshipScorePublished(evaluation, internship);
   const completionMessage = scorePublished
     ? `Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Điểm đánh giá: ${evaluation.score}/10.`
     : "Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Kết quả đánh giá sẽ được hiển thị sau khi Bộ môn công bố điểm.";
 
-  const student = await Student.findById(internship.studentId).populate("userId");
-  if (student?.userId?._id) {
-    await notificationService.createNotification({
-      recipientId: student.userId._id,
-      type: "INTERNSHIP",
-      title: "Kỳ thực tập đã hoàn thành",
-      message: completionMessage,
-      referenceId: internship._id,
-      referenceModel: "Internship",
-      link: "/student/internship",
-    });
+  const studentIdsToNotify = [internship.studentId, internship.secondStudentId].filter(Boolean);
+  for (const sId of studentIdsToNotify) {
+    const student = await Student.findById(sId).populate("userId");
+    if (student?.userId?._id) {
+      await notificationService.createNotification({
+        recipientId: student.userId._id,
+        type: "INTERNSHIP",
+        title: "Kỳ thực tập đã hoàn thành",
+        message: completionMessage,
+        referenceId: internship._id,
+        referenceModel: "Internship",
+        link: "/student/internship",
+      });
+    }
   }
 
   return await Internship.findById(internship._id)
@@ -1010,7 +1026,7 @@ const getSupervisedInternships = async (
 
   // Tìm kiếm theo MSSV, tên sinh viên, tên doanh nghiệp
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
 
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
@@ -1365,16 +1381,9 @@ const updateAcademicTermReportCycle = async (termId, requestingUser, reportCycle
     throw new AppError("Chu kỳ nộp nhật ký chỉ được phép là 1, 2 hoặc 3 tuần/lần", 400);
   }
 
-  // Kiểm tra quyền truy cập: Giảng viên, TBM, Admin
-  if (requestingUser.role === "LECTURER") {
-    const lecturer = await Lecturer.findOne({
-      userId: requestingUser.userId || requestingUser._id || requestingUser.id,
-    });
-    if (!lecturer) {
-      throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
-    }
-  } else if (!["TBM", "ADMIN"].includes(requestingUser.role)) {
-    throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
+  // Chỉ TBM và ADMIN được phép thay đổi chu kỳ nộp nhật ký của toàn bộ học kỳ (BUG-019)
+  if (!["TBM", "ADMIN"].includes(requestingUser?.role)) {
+    throw new AppError("Chỉ Trưởng bộ môn hoặc Quản trị viên mới có quyền thiết lập chu kỳ nộp nhật ký toàn học kỳ", 403);
   }
 
   const scope = await resolveTargetTerm(termId, { allowDefaultActive: true, required: true });
@@ -1425,21 +1434,24 @@ const updateReportCycle = async (internshipId, requestingUser, reportCycle) => {
     const lecturer = await Lecturer.findOne({
       userId: requestingUser.userId || requestingUser._id || requestingUser.id,
     });
-    if (!lecturer) {
-      throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
+    if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {
+      throw new AppError("Bạn không phải Giảng viên Giám sát của hồ sơ thực tập này", 403);
     }
-  } else if (!["TBM", "ADMIN"].includes(requestingUser.role)) {
+    // GVGS chỉ cập nhật chu kỳ cho hồ sơ thực tập được phân công, không ghi đè toàn bộ học kỳ
+    internship.reportCycle = cycle;
+    await internship.save();
+  } else if (["TBM", "ADMIN"].includes(requestingUser.role)) {
+    const termId = internship.academicTermId?._id || internship.academicTermId;
+    const termResult = await updateAcademicTermReportCycle(termId, requestingUser, cycle);
+
+    internship.reportCycle = cycle;
+    if (!internship.academicTermId && termResult?.academicTermId) {
+      internship.academicTermId = termResult.academicTermId;
+    }
+    await internship.save();
+  } else {
     throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
   }
-
-  const termId = internship.academicTermId?._id || internship.academicTermId;
-  const termResult = await updateAcademicTermReportCycle(termId, requestingUser, cycle);
-
-  internship.reportCycle = cycle;
-  if (!internship.academicTermId && termResult?.academicTermId) {
-    internship.academicTermId = termResult.academicTermId;
-  }
-  await internship.save();
 
   return await Internship.findById(internship._id)
     .populate({
@@ -1473,7 +1485,7 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
   } else {
     const scope = await resolveTargetTerm(null, { allowDefaultActive: true, required: true });
     internship = await Internship.findOne({
-      studentId: student._id,
+      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
       status: { $ne: "CANCELLED" },
       ...termFilter(scope),
     }).sort({ createdAt: -1 });
@@ -1666,7 +1678,7 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     }
     const scope = await resolveTargetTerm(null, { allowDefaultActive: true, required: true });
     internship = await Internship.findOne({
-      studentId: student._id,
+      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
       status: { $ne: "CANCELLED" },
       ...termFilter(scope),
     })
@@ -1847,17 +1859,27 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     console.warn("[deleteReportFile] Sync InternshipReport error:", reportErr.message);
   }
 
-  // 10. Gửi thông báo đến sinh viên nếu người gỡ là GVGS
-  if (actorRole === "LECTURER" && studentTarget?.userId?._id) {
+  // 10. Gửi thông báo đến sinh viên (cả SV1 và SV2 nếu có) nếu người gỡ là GVGS
+  if (actorRole === "LECTURER") {
     try {
-      await notificationService.createNotification({
-        recipientId: studentTarget.userId._id,
-        title: "Giảng viên giám sát đã gỡ file báo cáo thực tập",
-        message: `Giảng viên giám sát (${actorName}) đã gỡ file báo cáo thực tập "${removalRecord.fileName}" của bạn. Lý do: "${finalReason}". Vui lòng kiểm tra và tải lên file báo cáo mới.`,
-        type: "WARNING",
-        module: "INTERNSHIP",
-        link: "/student/internship",
-      });
+      const targetIds = [
+        internship.studentId?._id || internship.studentId,
+        internship.secondStudentId?._id || internship.secondStudentId,
+      ].filter(Boolean);
+      for (const sId of targetIds) {
+        const st = await Student.findById(sId).populate("userId");
+        if (st?.userId?._id) {
+          await notificationService.createNotification({
+            recipientId: st.userId._id,
+            title: "Giảng viên giám sát đã gỡ file báo cáo thực tập",
+            message: `Giảng viên giám sát (${actorName}) đã gỡ file báo cáo thực tập "${removalRecord.fileName}" của bạn. Lý do: "${finalReason}". Vui lòng kiểm tra và tải lên file báo cáo mới.`,
+            type: "INTERNSHIP",
+            referenceId: internship._id,
+            referenceModel: "Internship",
+            link: "/student/internship",
+          });
+        }
+      }
     } catch (notifErr) {
       console.warn("[deleteReportFile] Failed to send notification to student:", notifErr.message);
     }

@@ -11,6 +11,7 @@ import Evaluation from "../models/Evaluation.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import {
   resolveTargetTerm,
   resolveStudentActiveTerm,
@@ -52,7 +53,7 @@ export const getAllDocuments = async ({ academicTermId = null, search = "", user
   };
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     query.$or = [
       { fileName: searchRegex },
       { title: searchRegex },
@@ -223,7 +224,7 @@ export const getLecturerGuides = async (
   queryConditions.push(termFilter(scope));
 
   if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     queryConditions.push({
       $or: [
         { fileName: searchRegex },
@@ -907,7 +908,7 @@ export const getStudentGuides = async (
 
   // 4. Tìm kiếm từ khóa nếu người dùng nhập
   if (typeof search === "string" && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     queryConditions.push({
       $or: [
         { fileName: searchRegex },

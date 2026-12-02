@@ -196,7 +196,7 @@ const getAllLecturers = async ({
 // ====================
 // Lấy thông tin giảng viên theo ID
 // ====================
-const getLecturerById = async (id, academicTermId = null) => {
+const getLecturerById = async (id, academicTermId = null, requestingUser = null) => {
   const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findById(id).populate({
     path: "userId",
@@ -205,6 +205,14 @@ const getLecturerById = async (id, academicTermId = null) => {
 
   if (!lecturer) {
     throw new AppError("Không tìm thấy giảng viên", 404);
+  }
+
+  // Chống IDOR: LECTURER chỉ được xem hồ sơ của chính mình (BUG-023)
+  if (requestingUser?.role === "LECTURER") {
+    const ownerUserId = (lecturer.userId?._id || lecturer.userId)?.toString();
+    if (!ownerUserId || ownerUserId !== String(requestingUser.userId)) {
+      throw new AppError("Bạn chỉ có quyền xem hồ sơ giảng viên của chính mình", 403);
+    }
   }
 
   // Lấy thông tin các đề tài khóa luận đang hoạt động trong học kỳ đang chọn

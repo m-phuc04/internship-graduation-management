@@ -31,7 +31,7 @@ const UnauthorizedPage = () => {
         <p className="text-sm text-slate-500 max-w-md mb-8 leading-relaxed">
           Tài khoản hiện tại <strong>{user?.fullName}</strong> đang mang vai trò{' '}
           <span className="font-semibold text-[#123891] font-mono">[{user?.role}]</span>.
-          Phân hệ Quản lý Dữ liệu Nền tảng (Master Data) chỉ dành riêng cho <strong>Trưởng Bộ Môn (TBM)</strong>.
+          Bạn không có quyền truy cập phân hệ hoặc chức năng này. Vui lòng quay lại trang chính phù hợp với vai trò của bạn.
         </p>
 
         <div className="flex flex-col sm:flex-row items-center gap-3">

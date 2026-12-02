@@ -9,6 +9,7 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import InternshipReport from "../models/InternshipReport.js";
 import InternshipDocument from "../models/InternshipDocument.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import { resolveTargetTerm, resolveStudentActiveTerm, termFilter } from "../utils/termGuard.js";
 import { sanitizeInternshipEvaluationForStudent } from "../utils/scoreSanitizer.js";
 import notificationService from "./notificationService.js";
@@ -127,10 +128,13 @@ export const computeInternshipEvaluationResult = (internship, evaluation, term, 
   const startRaw =
     internshipCfg.evaluationStartDate ||
     internshipCfg.evaluationStart ||
+    internshipCfg.gradingStart ||
     internshipCfg.reportStart;
   const endRaw =
     internshipCfg.evaluationEndDate ||
     internshipCfg.evaluationEnd ||
+    internshipCfg.evaluationDeadline ||
+    internshipCfg.gradingEnd ||
     internshipCfg.reportDeadline;
 
   const startDate = startRaw ? startOfDayVN(startRaw) : null;
@@ -162,8 +166,8 @@ export const computeInternshipEvaluationResult = (internship, evaluation, term, 
     // QUY TẮC: Điểm cuối cùng đã chốt < 5.0 -> KHÔNG ĐẠT
     result = "FAIL";
     isFail = true;
-  } else if (isExpired) {
-    // QUY TẮC: Quá hạn và chưa có điểm cuối cùng -> KHÔNG ĐẠT
+  } else if (isExpired && !hasScore) {
+    // QUY TẮC: Quá hạn và chưa có điểm đánh giá nào -> KHÔNG ĐẠT (nếu đã có điểm chờ xác nhận -> PENDING)
     result = "FAIL";
     isFail = true;
   } else if (isNotOpen) {
@@ -199,6 +203,10 @@ const getEvaluationById = async (evaluationId, requestingUser) => {
   const internship = await Internship.findById(evaluation.targetId)
     .populate({
       path: "studentId",
+      populate: { path: "userId", select: "fullName email phone" },
+    })
+    .populate({
+      path: "secondStudentId",
       populate: { path: "userId", select: "fullName email phone" },
     })
     .populate("companyId")
@@ -264,8 +272,8 @@ const getEvaluationsForLecturer = async (
     ...termFilter(scope),
   };
 
-  if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+  if (typeof search === "string" && search.trim()) {
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const [matchingUsers, matchingCompanies] = await Promise.all([
       User.find({ fullName: searchRegex }).select("_id").lean(),
       Company.find({ name: searchRegex }).select("_id").lean(),
@@ -346,8 +354,8 @@ const getAllEvaluationsForTbm = async ({
     termFilter(scope),
   ];
 
-  if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+  if (typeof search === "string" && search.trim()) {
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const [matchingUsers, matchingCompanies] = await Promise.all([
       User.find({ fullName: searchRegex }).select("_id").lean(),
       Company.find({ name: searchRegex }).select("_id").lean(),
@@ -446,6 +454,10 @@ const getAllEvaluationsForTbm = async ({
     .limit(limitNum)
     .populate({
       path: "studentId",
+      populate: { path: "userId", select: "fullName email phone" },
+    })
+    .populate({
+      path: "secondStudentId",
       populate: { path: "userId", select: "fullName email phone" },
     })
     .populate("companyId")
@@ -868,19 +880,25 @@ const publishInternshipScore = async ({ internshipId, tbmUserId, requestingUser 
   });
   await internship.save();
 
-  // Chỉ gửi thông báo cho sinh viên khi điểm được công bố chính thức và không gửi trùng lặp
+  // Chỉ gửi thông báo cho sinh viên (cả SV1 & SV2) khi điểm được công bố chính thức và không gửi trùng lặp
   if (!wasAlreadyPublished) {
-    const student = await Student.findById(internship.studentId._id || internship.studentId).populate("userId");
-    if (student?.userId?._id) {
-      await notificationService.createNotification({
-        recipientId: student.userId._id,
-        type: "INTERNSHIP",
-        title: "Công bố điểm Thực tập Doanh nghiệp",
-        message: "Điểm đánh giá Thực tập Doanh nghiệp của bạn đã được công bố chính thức. Bạn có thể truy cập hệ thống để xem kết quả đánh giá chi tiết.",
-        referenceId: internship._id,
-        referenceModel: "Internship",
-        link: "/student/internship?view=evaluation",
-      });
+    const stuIds = [
+      internship.studentId?._id || internship.studentId,
+      internship.secondStudentId?._id || internship.secondStudentId,
+    ].filter(Boolean);
+    for (const sId of stuIds) {
+      const student = await Student.findById(sId).populate("userId");
+      if (student?.userId?._id) {
+        await notificationService.createNotification({
+          recipientId: student.userId._id,
+          type: "INTERNSHIP",
+          title: "Công bố điểm Thực tập Doanh nghiệp",
+          message: "Điểm đánh giá Thực tập Doanh nghiệp của bạn đã được công bố chính thức. Bạn có thể truy cập hệ thống để xem kết quả đánh giá chi tiết.",
+          referenceId: internship._id,
+          referenceModel: "Internship",
+          link: "/student/internship?view=evaluation",
+        });
+      }
     }
   }
 
@@ -961,19 +979,25 @@ const publishInternshipScoresBulk = async ({ internshipIds, tbmUserId }) => {
       });
       await internship.save();
 
-      // Chỉ thông báo cho sinh viên khi chưa công bố trước đó (tránh trùng lặp thông báo)
+      // Chỉ thông báo cho sinh viên (cả SV1 & SV2) khi chưa công bố trước đó (tránh trùng lặp thông báo)
       if (!wasAlreadyPublished) {
-        const student = await Student.findById(internship.studentId._id || internship.studentId).populate("userId");
-        if (student?.userId?._id) {
-          await notificationService.createNotification({
-            recipientId: student.userId._id,
-            type: "INTERNSHIP",
-            title: "Công bố điểm Thực tập Doanh nghiệp",
-            message: "Điểm đánh giá Thực tập Doanh nghiệp của bạn đã được công bố chính thức. Bạn có thể truy cập hệ thống để xem kết quả đánh giá chi tiết.",
-            referenceId: internship._id,
-            referenceModel: "Internship",
-            link: "/student/internship?view=evaluation",
-          });
+        const stuIds = [
+          internship.studentId?._id || internship.studentId,
+          internship.secondStudentId?._id || internship.secondStudentId,
+        ].filter(Boolean);
+        for (const sId of stuIds) {
+          const student = await Student.findById(sId).populate("userId");
+          if (student?.userId?._id) {
+            await notificationService.createNotification({
+              recipientId: student.userId._id,
+              type: "INTERNSHIP",
+              title: "Công bố điểm Thực tập Doanh nghiệp",
+              message: "Điểm đánh giá Thực tập Doanh nghiệp của bạn đã được công bố chính thức. Bạn có thể truy cập hệ thống để xem kết quả đánh giá chi tiết.",
+              referenceId: internship._id,
+              referenceModel: "Internship",
+              link: "/student/internship?view=evaluation",
+            });
+          }
         }
       }
 
@@ -1157,9 +1181,17 @@ const republishInternshipScore = async ({ id, tbmUserId, reason = "" }) => {
     throw new AppError("Hồ sơ này chưa có điểm đánh giá, không thể công bố.", 400);
   }
 
+  const isCurrentlyHidden =
+    internship.scorePublishStatus === "HIDDEN" || evaluation.scorePublishStatus === "HIDDEN";
+  if (!isCurrentlyHidden) {
+    throw new AppError("Chỉ có thể công bố lại điểm đang ở trạng thái ẩn (HIDDEN).", 400);
+  }
+
   const now = new Date();
   const cleanReason = reason ? String(reason).trim() : null;
 
+  evaluation.status = "CONFIRMED";
+  if (!evaluation.confirmedAt) evaluation.confirmedAt = now;
   evaluation.isScorePublished = true;
   evaluation.scorePublishStatus = "PUBLISHED";
   evaluation.publishedAt = now;
@@ -1174,6 +1206,7 @@ const republishInternshipScore = async ({ id, tbmUserId, reason = "" }) => {
   await evaluation.save();
 
   internship.status = "COMPLETED";
+  if (!internship.completedAt) internship.completedAt = now;
   internship.isScorePublished = true;
   internship.scorePublishStatus = "PUBLISHED";
   internship.scorePublishedAt = now;

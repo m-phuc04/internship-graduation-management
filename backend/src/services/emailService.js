@@ -38,7 +38,7 @@ const getTransporter = () => {
           pass: SMTP_PASS,
         },
         tls: {
-          rejectUnauthorized: false,
+          rejectUnauthorized: process.env.SMTP_REJECT_UNAUTHORIZED !== "false",
         },
       });
       console.log(`[EmailService] SMTP Transporter configured for: ${SMTP_USER}@${SMTP_HOST}`);
@@ -314,7 +314,7 @@ export const sendPasswordResetEmail = async ({
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <title>Đặt lại mật khẩu tài khoản ${userTypeTitle}</title>
+  <title>Đặt lại mật khẩu tài khoản ${escapeHtml(userTypeTitle)}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 0; }
     .container { max-width: 600px; margin: 24px auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
@@ -416,8 +416,7 @@ Thời gian: ${sentTimeStr}
     console.log(`To: ${targetEmail} (${recipientName})`);
     console.log(`Role: ${userTypeTitle}`);
     console.log(`Account Code: ${codeDisplay}`);
-    console.log(`New Password: ${newPassword}`);
-    console.log(`Status: SIMULATED (SMTP not configured)`);
+    console.log(`Status: SIMULATED (SMTP not configured; password redacted from logs)`);
     console.log(`======================================================================\n`);
     return { success: true, simulated: true };
   }
@@ -529,7 +528,7 @@ Thời gian: ${sentTimeStr}
       console.log(`[EmailService] Account creation email accepted by SMTP for ${targetEmail} (MessageId: ${info?.messageId})`);
       return { success: true, messageId: info?.messageId };
     } else {
-      console.log(`[EmailService Simulated] Account creation email sent to ${targetEmail} (${codeLabel}: ${codeValue}, Pass: ${password})`);
+      console.log(`[EmailService Simulated] Account creation email skipped (SMTP not configured) for ${targetEmail} (${codeLabel}: ${codeValue})`);
       return { success: true, simulated: true };
     }
   } catch (err) {

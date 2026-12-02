@@ -8,6 +8,7 @@ import Lecturer from "../models/Lecturer.js";
 import Company from "../models/Company.js";
 import User from "../models/User.js";
 import AppError from "../utils/AppError.js";
+import { escapeRegex } from "../utils/regexUtils.js";
 import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 
 // Hàm bổ trợ: Định dạng ngày tháng DD/MM/YYYY
@@ -119,8 +120,8 @@ const exportInternships = async ({
   }
 
   // 5. Filter by Search (MSSV, Student Name, Company Name)
-  if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+  if (typeof search === "string" && search.trim()) {
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
       $or: [
@@ -388,8 +389,8 @@ const exportTheses = async ({
   }
 
   // 4. Filter by Search (MSSV, Student Name, Thesis Title)
-  if (search && search.trim()) {
-    const searchRegex = { $regex: search.trim(), $options: "i" };
+  if (typeof search === "string" && search.trim()) {
+    const searchRegex = { $regex: escapeRegex(search.trim()), $options: "i" };
     const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
     const matchingStudents = await Student.find({
       $or: [

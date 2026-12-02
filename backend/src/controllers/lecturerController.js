@@ -16,7 +16,11 @@ const getAllLecturers = async (req, res, next) => {
 
 const getLecturerById = async (req, res, next) => {
   try {
-    const lecturer = await lecturerService.getLecturerById(req.params.id, req.query.academicTermId || null);
+    const lecturer = await lecturerService.getLecturerById(
+      req.params.id,
+      req.query.academicTermId || null,
+      req.user,
+    );
     res.status(200).json({
       success: true,
       message: "Lấy chi tiết giảng viên thành công",
