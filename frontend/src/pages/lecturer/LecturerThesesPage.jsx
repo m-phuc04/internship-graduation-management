@@ -5862,7 +5862,6 @@ const LecturerThesesPage = () => {
                 <textarea
                   value={batchTitleInput}
                   onChange={(e) => setBatchTitleInput(e.target.value)}
-                  placeholder={`Nhập tên đề tài thứ nhất...\nVí dụ:\nXây dựng hệ thống quản lý thực tập doanh nghiệp\nỨng dụng trí tuệ nhân tạo trong phân tích dữ liệu\nXây dựng website quản lý khóa luận tốt nghiệp\nPhát triển ứng dụng quản lý công việc trên nền tảng di động`}
                   required
                   className="w-full h-[165px] min-h-[150px] max-h-[220px] p-3 sm:p-3.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#123891] rounded-2xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 transition resize-y overflow-y-auto leading-relaxed"
                 />
