@@ -131,6 +131,7 @@ const updateTerm = async (req, res, next) => {
     const updated = await academicTermService.updateTerm(
       req.params.id,
       req.body,
+      req.user?.role,
     );
 
     await logActivity(req, {

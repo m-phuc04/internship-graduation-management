@@ -8,7 +8,7 @@ import Thesis from "../models/Thesis.js";
 import ThesisProgress from "../models/ThesisProgress.js";
 import Notification from "../models/Notification.js";
 import AppError from "../utils/AppError.js";
-import { resolveStudentActiveTerm, termFilter } from "../utils/termGuard.js";
+import { resolveStudentActiveTerm, resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 import {
   checkInternshipEligibility,
   checkThesisEligibility,
@@ -236,8 +236,9 @@ const getStudentDashboard = async (userId, academicTermId = null) => {
 // ====================
 // 2. Dashboard Trưởng bộ môn (theo học kỳ)
 // ====================
-const getTbmDashboard = async (academicTermId = null) => {
-  const termFilter = academicTermId && academicTermId !== "ALL" ? { academicTermId } : {};
+const getTbmDashboard = async (academicTermId = null, userRole = null) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true, userRole });
+  const tf = termFilter(scope);
 
   const [
     totalStudents,
@@ -258,29 +259,29 @@ const getTbmDashboard = async (academicTermId = null) => {
     Student.countDocuments(),
     Lecturer.countDocuments(),
     Company.countDocuments(),
-    Internship.countDocuments({ status: "PENDING", ...termFilter }),
-    Internship.countDocuments({ status: "APPROVED", ...termFilter }),
-    Internship.countDocuments({ status: "INTERNING", ...termFilter }),
-    Internship.countDocuments({ status: "COMPLETED", ...termFilter }),
-    Thesis.countDocuments({ status: "PENDING_TBM_APPROVAL", ...termFilter }),
-    Thesis.countDocuments({ status: "APPROVED", ...termFilter }),
+    Internship.countDocuments({ status: "PENDING", ...tf }),
+    Internship.countDocuments({ status: "APPROVED", ...tf }),
+    Internship.countDocuments({ status: "INTERNING", ...tf }),
+    Internship.countDocuments({ status: "COMPLETED", ...tf }),
+    Thesis.countDocuments({ status: "PENDING_TBM_APPROVAL", ...tf }),
+    Thesis.countDocuments({ status: "APPROVED", ...tf }),
     Thesis.countDocuments({
       status: { $in: ["ASSIGNED_REVIEWERS", "IN_PROGRESS", "SUBMITTED"] },
-      ...termFilter,
+      ...tf,
     }),
-    Thesis.countDocuments({ status: "GRADED", ...termFilter }),
-    Thesis.countDocuments({ status: "COMPLETED", ...termFilter }),
-    Internship.find(termFilter)
+    Thesis.countDocuments({ status: "GRADED", ...tf }),
+    Thesis.countDocuments({ status: "COMPLETED", ...tf }),
+    Internship.find(tf)
       .sort({ createdAt: -1 })
       .limit(5)
       .populate({
         path: "studentId",
         populate: { path: "userId", select: "fullName email" },
       })
-      .populate("companyId", "companyName")
+      .populate("companyId", "name")
       .populate("academicTermId")
       .lean(),
-    Thesis.find(termFilter)
+    Thesis.find(tf)
       .sort({ createdAt: -1 })
       .limit(5)
       .populate({
@@ -318,13 +319,14 @@ const getTbmDashboard = async (academicTermId = null) => {
 // ====================
 // 3. Dashboard Giảng viên (theo học kỳ)
 // ====================
-const getLecturerDashboard = async (userId, academicTermId = null) => {
+const getLecturerDashboard = async (userId, academicTermId = null, userRole = null) => {
   const lecturer = await Lecturer.findOne({ userId }).populate("userId");
   if (!lecturer) {
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
-  const termFilter = academicTermId && academicTermId !== "ALL" ? { academicTermId } : {};
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: false, userRole });
+  const tf = termFilter(scope);
 
   const [
     supervisedInternships,
@@ -332,15 +334,15 @@ const getLecturerDashboard = async (userId, academicTermId = null) => {
     reviewer1Theses,
     reviewer2Theses,
   ] = await Promise.all([
-    Internship.find({ lecturerId: lecturer._id, ...termFilter })
+    Internship.find({ lecturerId: lecturer._id, ...tf })
       .populate({
         path: "studentId",
         populate: { path: "userId", select: "fullName email phone" },
       })
-      .populate("companyId", "companyName")
+      .populate("companyId", "name")
       .populate("academicTermId")
       .lean(),
-    Thesis.find({ supervisorId: lecturer._id, ...termFilter })
+    Thesis.find({ supervisorId: lecturer._id, ...tf })
       .populate({
         path: "studentId",
         populate: { path: "userId", select: "fullName email phone" },
@@ -356,7 +358,7 @@ const getLecturerDashboard = async (userId, academicTermId = null) => {
         { reviewer1Id: lecturer._id },
         { "reviewers.lecturerId": lecturer._id, "reviewers.isPrivateReviewer": true },
       ],
-      ...termFilter,
+      ...tf,
     })
       .populate({
         path: "studentId",
@@ -369,7 +371,7 @@ const getLecturerDashboard = async (userId, academicTermId = null) => {
         { reviewer2Id: lecturer._id },
         { "reviewers.lecturerId": lecturer._id, "reviewers.isCouncilReviewer": true },
       ],
-      ...termFilter,
+      ...tf,
     })
       .populate({
         path: "studentId",

@@ -131,13 +131,14 @@ const refresh = async (req, res, next) => {
   try {
     const { refreshToken } = req.body;
 
-    const accessToken = await authService.refreshAccessToken(refreshToken);
+    const result = await authService.refreshAccessToken(refreshToken);
 
     res.status(200).json({
       success: true,
       message: "Access token đã được làm mới",
       data: {
-        accessToken,
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
       },
     });
   } catch (error) {
@@ -151,10 +152,11 @@ const refresh = async (req, res, next) => {
 
 const logout = async (req, res, next) => {
   try {
-    await authService.logout(req.body.userId);
+    const authenticatedUserId = req.user.userId;
+    await authService.logout(authenticatedUserId);
 
     await logActivity(req, {
-      userId: req.user?.userId || req.body?.userId,
+      userId: authenticatedUserId,
       role: req.user?.role,
       action: "Đăng xuất",
       module: "AUTH",

@@ -130,10 +130,6 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
     fetchNews();
   }, []);
 
-  if (!authLoading && isAuthenticated && user?.role === 'ADMIN') {
-    return <Navigate to="/admin/permissions" replace />;
-  }
-
   const getRoleLabel = (role) => {
     switch (role) {
       case 'ADMIN':
@@ -165,7 +161,7 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
     }
   };
 
-  // Tự động chuyển hướng nếu người dùng đã đăng nhập từ trước
+  // Tự động chuyển hướng nếu người dùng đã đăng nhập từ trước (đặt hook trước mọi early return)
   useEffect(() => {
     if (isAuthenticated && user) {
       if (user.role === 'STUDENT') {
@@ -185,6 +181,10 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
       navigate(getDashboardUrl(), { replace: true });
     }
   }, [isAuthenticated, user]);
+
+  if (!authLoading && isAuthenticated && user?.role === 'ADMIN') {
+    return <Navigate to="/admin/permissions" replace />;
+  }
 
   const handleLogin = async (e) => {
     if (e) e.preventDefault();

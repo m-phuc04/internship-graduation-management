@@ -13,6 +13,7 @@ import { resolveTargetTerm, resolveStudentActiveTerm, termFilter } from "../util
 import { sanitizeInternshipEvaluationForStudent } from "../utils/scoreSanitizer.js";
 import notificationService from "./notificationService.js";
 import { checkInternshipDiaryCompletion } from "../utils/internshipDateUtils.js";
+import { startOfDayVN, endOfDayVN } from "../utils/vnDateUtils.js";
 import {
   INTERNSHIP_PASS_SCORE,
   evaluateInternshipRecordOutcome,
@@ -132,26 +133,8 @@ export const computeInternshipEvaluationResult = (internship, evaluation, term, 
     internshipCfg.evaluationEnd ||
     internshipCfg.reportDeadline;
 
-  let startDate = null;
-  if (startRaw) {
-    startDate = new Date(startRaw);
-    startDate.setHours(0, 0, 0, 0);
-  }
-
-  let endDate = null;
-  if (endRaw) {
-    endDate = new Date(endRaw);
-    if (
-      endDate.getHours() === 0 &&
-      endDate.getMinutes() === 0 &&
-      endDate.getSeconds() === 0 &&
-      endDate.getMilliseconds() === 0
-    ) {
-      endDate = new Date(endDate.getTime() + 24 * 60 * 60 * 1000 - 1);
-    } else {
-      endDate.setHours(23, 59, 59, 999);
-    }
-  }
+  const startDate = startRaw ? startOfDayVN(startRaw) : null;
+  const endDate = endRaw ? endOfDayVN(endRaw) : null;
 
   // Xác định kết quả đánh giá cuối cùng theo ngưỡng đạt >= 5.0 (chỉ tính điểm đã xác nhận/chốt)
   const recordOutcome = evaluateInternshipRecordOutcome(internship, evaluation);
@@ -276,32 +259,73 @@ const getEvaluationsForLecturer = async (
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
-  const internships = await Internship.find({
+  const internQuery = {
     lecturerId: lecturer._id,
     ...termFilter(scope),
-  }).select("_id");
+  };
 
-  const internshipIds = internships.map((i) => i._id);
-
-  const evaluations = await Evaluation.find({
-    evaluationType: "INTERNSHIP",
-    targetId: { $in: internshipIds },
-  })
-    .populate({
-      path: "targetId",
-      model: "Internship",
-      populate: [
-        {
-          path: "studentId",
-          populate: { path: "userId", select: "fullName email phone" },
-        },
-        { path: "companyId", select: "name code address phone" },
+  if (search && search.trim()) {
+    const searchRegex = { $regex: search.trim(), $options: "i" };
+    const [matchingUsers, matchingCompanies] = await Promise.all([
+      User.find({ fullName: searchRegex }).select("_id").lean(),
+      Company.find({ name: searchRegex }).select("_id").lean(),
+    ]);
+    const matchingStudents = await Student.find({
+      $or: [
+        { studentCode: searchRegex },
+        { userId: { $in: matchingUsers.map((u) => u._id) } },
       ],
     })
-    .lean();
+      .select("_id")
+      .lean();
+
+    internQuery.$or = [
+      { studentId: { $in: matchingStudents.map((s) => s._id) } },
+      { companyId: { $in: matchingCompanies.map((c) => c._id) } },
+      { position: searchRegex },
+    ];
+  }
+
+  const internships = await Internship.find(internQuery).select("_id").lean();
+  const internshipIds = internships.map((i) => i._id);
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, parseInt(limit, 10) || 10);
+  const skip = (pageNum - 1) * limitNum;
+
+  const evalQuery = {
+    evaluationType: "INTERNSHIP",
+    targetId: { $in: internshipIds },
+  };
+
+  const [total, evaluations] = await Promise.all([
+    Evaluation.countDocuments(evalQuery),
+    Evaluation.find(evalQuery)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limitNum)
+      .populate({
+        path: "targetId",
+        model: "Internship",
+        populate: [
+          {
+            path: "studentId",
+            populate: { path: "userId", select: "fullName email phone" },
+          },
+          { path: "companyId", select: "name code address phone" },
+        ],
+      })
+      .lean(),
+  ]);
 
   return {
     data: evaluations,
+    pagination: {
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+    },
   };
 };
 
@@ -316,41 +340,110 @@ const getAllEvaluationsForTbm = async ({
   academicTermId,
 } = {}) => {
   const scope = await resolveTargetTerm(academicTermId);
-  const query = {
-    status: { $in: ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE", "COMPLETED"] },
-    ...termFilter(scope),
-  };
+  const activeStatuses = ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE", "COMPLETED"];
+  const andConditions = [
+    { status: { $in: activeStatuses } },
+    termFilter(scope),
+  ];
 
   if (search && search.trim()) {
     const searchRegex = { $regex: search.trim(), $options: "i" };
-    const matchingUsers = await User.find({ fullName: searchRegex }).select("_id");
+    const [matchingUsers, matchingCompanies] = await Promise.all([
+      User.find({ fullName: searchRegex }).select("_id").lean(),
+      Company.find({ name: searchRegex }).select("_id").lean(),
+    ]);
     const matchingStudents = await Student.find({
       $or: [
         { studentCode: searchRegex },
         { userId: { $in: matchingUsers.map((u) => u._id) } },
       ],
-    }).select("_id");
+    })
+      .select("_id")
+      .lean();
 
-    const matchingCompanies = await Company.find({ name: searchRegex }).select("_id");
-
-    const searchCondition = [
-      { studentId: { $in: matchingStudents.map((s) => s._id) } },
-      { companyId: { $in: matchingCompanies.map((c) => c._id) } },
-      { position: searchRegex },
-    ];
-
-    query.$and = [{ status: { $in: ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE", "COMPLETED"] } }, { $or: searchCondition }];
-    delete query.status;
-    // (academicTermId vẫn nằm trong query gốc nên search không rò sang kỳ khác)
+    andConditions.push({
+      $or: [
+        { studentId: { $in: matchingStudents.map((s) => s._id) } },
+        { companyId: { $in: matchingCompanies.map((c) => c._id) } },
+        { position: searchRegex },
+      ],
+    });
   }
 
-  const skip = (Number(page) - 1) * Number(limit);
+  // Đưa bộ lọc status vào MongoDB query TRƯỚC skip/limit để total & totalPages chính xác (BUG-020)
+  const trimmedStatus = status && typeof status === "string" ? status.trim() : "";
+  if (trimmedStatus && trimmedStatus !== "ALL") {
+    const baseIds = (await Internship.find({ $and: andConditions }).select("_id").lean()).map((d) => d._id);
+    if (trimmedStatus === "UNASSESSED") {
+      const assessedIds = await Evaluation.distinct("targetId", {
+        evaluationType: "INTERNSHIP",
+        targetId: { $in: baseIds },
+      });
+      andConditions.push({ _id: { $nin: assessedIds } });
+    } else if (trimmedStatus === "HIDDEN") {
+      const hiddenEvalIds = await Evaluation.distinct("targetId", {
+        evaluationType: "INTERNSHIP",
+        targetId: { $in: baseIds },
+        scorePublishStatus: "HIDDEN",
+      });
+      andConditions.push({
+        $or: [{ scorePublishStatus: "HIDDEN" }, { _id: { $in: hiddenEvalIds } }],
+      });
+    } else if (trimmedStatus === "PUBLISHED") {
+      const hiddenEvalIds = await Evaluation.distinct("targetId", {
+        evaluationType: "INTERNSHIP",
+        targetId: { $in: baseIds },
+        scorePublishStatus: "HIDDEN",
+      });
+      const publishedEvalIds = await Evaluation.distinct("targetId", {
+        evaluationType: "INTERNSHIP",
+        targetId: { $in: baseIds },
+        scorePublishStatus: { $ne: "HIDDEN" },
+        $or: [{ scorePublishStatus: "PUBLISHED" }, { isScorePublished: true }],
+      });
+      andConditions.push({
+        scorePublishStatus: { $ne: "HIDDEN" },
+        _id: { $nin: hiddenEvalIds },
+        $or: [
+          { scorePublishStatus: "PUBLISHED" },
+          { isScorePublished: true },
+          { _id: { $in: publishedEvalIds } },
+        ],
+      });
+    } else if (trimmedStatus === "UNPUBLISHED") {
+      const hiddenOrPubEvalIds = await Evaluation.distinct("targetId", {
+        evaluationType: "INTERNSHIP",
+        targetId: { $in: baseIds },
+        $or: [
+          { scorePublishStatus: { $in: ["HIDDEN", "PUBLISHED"] } },
+          { isScorePublished: true },
+        ],
+      });
+      andConditions.push({
+        scorePublishStatus: { $nin: ["HIDDEN", "PUBLISHED"] },
+        isScorePublished: { $ne: true },
+        _id: { $nin: hiddenOrPubEvalIds },
+      });
+    } else {
+      const matchingEvalIds = await Evaluation.distinct("targetId", {
+        evaluationType: "INTERNSHIP",
+        targetId: { $in: baseIds },
+        status: trimmedStatus,
+      });
+      andConditions.push({ _id: { $in: matchingEvalIds } });
+    }
+  }
+
+  const query = { $and: andConditions };
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, parseInt(limit, 10) || 10);
+  const skip = (pageNum - 1) * limitNum;
   const total = await Internship.countDocuments(query);
 
   const internships = await Internship.find(query)
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(Number(limit))
+    .limit(limitNum)
     .populate({
       path: "studentId",
       populate: { path: "userId", select: "fullName email phone" },
@@ -380,7 +473,7 @@ const getAllEvaluationsForTbm = async ({
     }
   });
 
-  let enriched = internships.map((intern) => {
+  const enriched = internships.map((intern) => {
     const ev = evalMap.get(intern._id.toString());
     const evalResult = computeInternshipEvaluationResult(intern, ev, intern.academicTermId);
 
@@ -417,27 +510,13 @@ const getAllEvaluationsForTbm = async ({
     };
   });
 
-  if (status && status.trim()) {
-    if (status === "UNASSESSED") {
-      enriched = enriched.filter((i) => !i.evaluation);
-    } else if (status === "PUBLISHED") {
-      enriched = enriched.filter((i) => i.scorePublishStatus === "PUBLISHED");
-    } else if (status === "HIDDEN") {
-      enriched = enriched.filter((i) => i.scorePublishStatus === "HIDDEN");
-    } else if (status === "UNPUBLISHED") {
-      enriched = enriched.filter((i) => i.scorePublishStatus === "UNPUBLISHED");
-    } else {
-      enriched = enriched.filter((i) => i.evaluation?.status === status);
-    }
-  }
-
   return {
     data: enriched,
     pagination: {
       total,
-      page: Number(page),
-      limit: Number(limit),
-      totalPages: Math.ceil(total / Number(limit)) || 1,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
     },
   };
 };

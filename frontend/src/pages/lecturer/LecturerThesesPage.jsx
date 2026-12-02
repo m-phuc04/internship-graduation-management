@@ -17,7 +17,7 @@ import UserNameClickable from '../../components/common/UserNameClickable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Pagination from '../../components/common/Pagination';
 
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { downloadSecuredFile, openSecuredFile, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import { formatTopicTitle } from '../../utils/textUtils';
 
 import {
@@ -251,21 +251,21 @@ const LecturerThesesPage = () => {
     return <FileText className="w-4 h-4 text-slate-500" />;
   };
 
-  const handleDownloadSubmissionFile = (e, doc) => {
+  const handleDownloadSubmissionFile = async (e, doc) => {
     e.stopPropagation();
-    const fullUrl = getFileUrl(doc.fileUrl);
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.setAttribute('download', doc.fileName || 'file-nop-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'file-nop-khoa-luan');
+    } catch (err) {
+      showToast(err.message || 'Không thể tải tệp tài liệu', 'error');
+    }
   };
 
-  const handlePreviewSubmissionFile = (doc) => {
-    const fullUrl = getFileUrl(doc.fileUrl);
-    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+  const handlePreviewSubmissionFile = async (doc) => {
+    try {
+      await openSecuredFile(doc.fileUrl, doc.fileName);
+    } catch (err) {
+      showToast(err.message || 'Không thể mở tệp tài liệu', 'error');
+    }
   };
 
   // Student Diary / Progress Modal State
@@ -6621,9 +6621,8 @@ const LecturerThesesPage = () => {
                               {rep.file && rep.file.fileUrl ? (
                                 <a
                                   href={getFileUrl(rep.file.fileUrl)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#102d7d] font-bold rounded-xl border border-blue-200 transition"
+                                  onClick={(e) => handleSecuredFileClick(e, rep.file.fileUrl, rep.file.originalName || rep.file.fileName)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#102d7d] font-bold rounded-xl border border-blue-200 transition cursor-pointer"
                                 >
                                   <Download className="w-3.5 h-3.5" />
                                   <span className="truncate max-w-[220px]">

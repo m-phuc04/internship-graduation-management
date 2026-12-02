@@ -1,9 +1,11 @@
+import crypto from "crypto";
 import express from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { verifyAccessToken } from "../utils/token.js";
 import AppError from "../utils/AppError.js";
+import User from "../models/User.js";
 import Student from "../models/Student.js";
 import Lecturer from "../models/Lecturer.js";
 import Internship from "../models/Internship.js";
@@ -26,30 +28,160 @@ const ALLOWED_FOLDERS = new Set([
   "thesis-progress",
 ]);
 
+// One-time short-lived ticket store for opening PDFs in a new browser tab
+// without exposing long-lived JWT access tokens in query strings.
+const FILE_TICKET_TTL_MS = 45 * 1000;
+const fileTicketStore = new Map();
+
+const pruneExpiredTickets = () => {
+  const now = Date.now();
+  for (const [key, entry] of fileTicketStore.entries()) {
+    if (!entry || entry.expiresAt <= now) {
+      fileTicketStore.delete(key);
+    }
+  }
+};
+
+const verifyDbUserStatus = async (userId, expectedRole) => {
+  const dbUser = await User.findById(userId).select("isActive role").lean();
+  if (!dbUser) {
+    throw new AppError("Tài khoản không tồn tại hoặc đã bị xóa.", 401);
+  }
+  if (dbUser.isActive === false) {
+    throw new AppError("Tài khoản đã bị khóa hoặc ngừng hoạt động.", 401);
+  }
+  if (expectedRole && dbUser.role !== expectedRole) {
+    throw new AppError(
+      "Quyền truy cập của tài khoản đã thay đổi. Vui lòng đăng nhập lại.",
+      401
+    );
+  }
+  return {
+    userId: dbUser._id.toString(),
+    role: dbUser.role,
+  };
+};
+
+const parseAndValidateFileTarget = (folder, filename) => {
+  if (!ALLOWED_FOLDERS.has(folder)) {
+    throw new AppError("Tài nguyên tệp không hợp lệ.", 403);
+  }
+
+  if (
+    !filename ||
+    filename.includes("..") ||
+    filename.includes("/") ||
+    filename.includes("\\") ||
+    filename.includes("\0")
+  ) {
+    throw new AppError("Tên tệp không hợp lệ.", 400);
+  }
+
+  const folderDir = path.resolve(UPLOADS_ROOT, folder);
+  const resolvedPath = path.resolve(folderDir, filename);
+  if (!resolvedPath.startsWith(folderDir + path.sep)) {
+    throw new AppError("Đường dẫn tệp không hợp lệ.", 400);
+  }
+
+  return {
+    folder,
+    filename,
+    resolvedPath,
+    fileUrl: `/uploads/${folder}/${filename}`,
+  };
+};
+
+const extractFolderAndFilenameFromUrl = (rawUrl) => {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    throw new AppError("Đường dẫn tệp không hợp lệ.", 400);
+  }
+  let clean = rawUrl.trim().split("?")[0].split("#")[0];
+  try {
+    if (clean.startsWith("http://") || clean.startsWith("https://")) {
+      clean = new URL(clean).pathname;
+    }
+  } catch {
+    throw new AppError("Đường dẫn tệp không hợp lệ.", 400);
+  }
+
+  const match = clean.match(/^\/(?:uploads|api\/files)\/([^/]+)\/([^/]+)$/);
+  if (!match) {
+    throw new AppError("Đường dẫn tệp không hợp lệ.", 400);
+  }
+
+  const folder = decodeURIComponent(match[1]);
+  const filename = decodeURIComponent(match[2]);
+  return parseAndValidateFileTarget(folder, filename);
+};
+
 const router = express.Router();
 
-const authenticateFileRequest = (req, res, next) => {
+const authenticateBearerRequest = async (req, res, next) => {
   try {
-    let token = null;
     const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.split(" ")[1];
-    } else if (typeof req.query.token === "string" && req.query.token.trim()) {
-      token = req.query.token.trim();
-    }
-
-    if (!token) {
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return next(new AppError("Vui lòng đăng nhập để truy cập tệp tài liệu.", 401));
     }
 
-    const decoded = verifyAccessToken(token);
-    req.user = {
-      userId: decoded.userId,
-      role: decoded.role,
-    };
+    const token = authHeader.split(" ")[1];
+    let decoded;
+    try {
+      decoded = verifyAccessToken(token);
+    } catch {
+      return next(new AppError("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", 401));
+    }
+
+    req.user = await verifyDbUserStatus(decoded.userId, decoded.role);
     return next();
-  } catch {
-    return next(new AppError("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", 401));
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const authenticateFileRequest = async (req, res, next) => {
+  try {
+    if (typeof req.query.token === "string" && req.query.token.trim()) {
+      return next(
+        new AppError("Không hỗ trợ xác thực qua token trên URL. Vui lòng sử dụng phương thức tải an toàn.", 401)
+      );
+    }
+
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      const token = authHeader.split(" ")[1];
+      let decoded;
+      try {
+        decoded = verifyAccessToken(token);
+      } catch {
+        return next(new AppError("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", 401));
+      }
+      req.user = await verifyDbUserStatus(decoded.userId, decoded.role);
+      return next();
+    }
+
+    if (typeof req.query.ticket === "string" && req.query.ticket.trim()) {
+      pruneExpiredTickets();
+      const ticket = req.query.ticket.trim();
+      const entry = fileTicketStore.get(ticket);
+      // One-time use: consume immediately
+      fileTicketStore.delete(ticket);
+
+      if (!entry || entry.expiresAt <= Date.now()) {
+        return next(new AppError("Liên kết xem tệp đã hết hạn hoặc đã được sử dụng.", 401));
+      }
+
+      const expectedFileUrl = `/uploads/${req.params.folder}/${req.params.filename}`;
+      if (entry.fileUrl !== expectedFileUrl) {
+        return next(new AppError("Liên kết xem tệp không khớp với tài nguyên yêu cầu.", 403));
+      }
+
+      req.user = await verifyDbUserStatus(entry.userId, entry.role);
+      return next();
+    }
+
+    return next(new AppError("Vui lòng đăng nhập để truy cập tệp tài liệu.", 401));
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -134,18 +266,42 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
     }
 
     if (docType === "GUIDE") {
+      const docSupervisorId = doc.supervisorId?.toString();
       if (user.role === "LECTURER") {
-        return doc.uploadedBy?.toString() === user.userId?.toString() || doc.lecturerId?.toString() === lecIdStr;
+        return (
+          doc.uploadedBy?.toString() === user.userId?.toString() ||
+          Boolean(docSupervisorId && docSupervisorId === lecIdStr)
+        );
       }
+
       const activeScope = await resolveStudentActiveTerm(null, { required: false });
       if (!activeScope.termId || !sameTerm(doc.academicTermId, activeScope.termId)) return false;
+
       const myIntern = await Internship.findOne({
         $or: [{ studentId: student._id }, { secondStudentId: student._id }],
         academicTermId: activeScope.termId,
       })
-        .select("lecturerId")
+        .select("_id lecturerId")
         .lean();
-      return Boolean(myIntern && myIntern.lecturerId && doc.lecturerId?.toString() === myIntern.lecturerId.toString());
+
+      const matchesSupervisor = Boolean(
+        myIntern &&
+          myIntern.lecturerId &&
+          docSupervisorId &&
+          docSupervisorId === myIntern.lecturerId.toString()
+      );
+      if (!matchesSupervisor) return false;
+
+      if (doc.scope === "SPECIFIC") {
+        const matchesInternship = Boolean(
+          doc.internshipId && doc.internshipId.toString() === myIntern._id.toString()
+        );
+        const matchesStudent = Boolean(
+          doc.studentId && doc.studentId.toString() === studentIdStr
+        );
+        return matchesInternship || matchesStudent;
+      }
+      return true;
     }
 
     // SUBMISSION
@@ -183,18 +339,42 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
     if (!doc) return false;
 
     if (doc.documentType === "GUIDE") {
+      const docSupervisorId = doc.supervisorId?.toString();
       if (user.role === "LECTURER") {
-        return doc.uploadedBy?.toString() === user.userId?.toString() || doc.lecturerId?.toString() === lecIdStr;
+        return (
+          doc.uploadedBy?.toString() === user.userId?.toString() ||
+          Boolean(docSupervisorId && docSupervisorId === lecIdStr)
+        );
       }
+
       const activeScope = await resolveStudentActiveTerm(null, { required: false });
       if (!activeScope.termId || !sameTerm(doc.academicTermId, activeScope.termId)) return false;
+
       const myThesis = await Thesis.findOne({
         $or: [{ studentId: student._id }, { secondStudentId: student._id }],
         academicTermId: activeScope.termId,
       })
-        .select("supervisorId")
+        .select("_id supervisorId")
         .lean();
-      return Boolean(myThesis && myThesis.supervisorId && doc.lecturerId?.toString() === myThesis.supervisorId.toString());
+
+      const matchesSupervisor = Boolean(
+        myThesis &&
+          myThesis.supervisorId &&
+          docSupervisorId &&
+          docSupervisorId === myThesis.supervisorId.toString()
+      );
+      if (!matchesSupervisor) return false;
+
+      if (doc.scope === "SPECIFIC") {
+        const matchesThesis = Boolean(
+          doc.thesisId && doc.thesisId.toString() === myThesis._id.toString()
+        );
+        const matchesStudent = Boolean(
+          doc.studentId && doc.studentId.toString() === studentIdStr
+        );
+        return matchesThesis || matchesStudent;
+      }
+      return true;
     }
 
     // SUBMISSION
@@ -214,43 +394,56 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
   return false;
 };
 
-router.get("/:folder/:filename", authenticateFileRequest, async (req, res, next) => {
+// Cấp ticket dùng một lần, thời hạn ngắn để mở xem PDF ở tab mới (không đưa JWT lên URL)
+router.post("/ticket", authenticateBearerRequest, async (req, res, next) => {
   try {
-    const { folder, filename } = req.params;
-
-    if (!ALLOWED_FOLDERS.has(folder)) {
-      return next(new AppError("Tài nguyên tệp không hợp lệ.", 403));
-    }
-
-    if (
-      !filename ||
-      filename.includes("..") ||
-      filename.includes("/") ||
-      filename.includes("\\") ||
-      filename.includes("\0")
-    ) {
-      return next(new AppError("Tên tệp không hợp lệ.", 400));
-    }
-
-    const folderDir = path.resolve(UPLOADS_ROOT, folder);
-    const resolvedPath = path.resolve(folderDir, filename);
-    if (!resolvedPath.startsWith(folderDir + path.sep)) {
-      return next(new AppError("Đường dẫn tệp không hợp lệ.", 400));
-    }
-
-    const fileUrl = `/uploads/${folder}/${filename}`;
-    const allowed = await authorizeFileAccess(folder, fileUrl, req.user);
+    const target = extractFolderAndFilenameFromUrl(req.body?.fileUrl);
+    const allowed = await authorizeFileAccess(target.folder, target.fileUrl, req.user);
     if (!allowed) {
       return next(new AppError("Bạn không có quyền truy cập tệp tài liệu này.", 403));
     }
 
-    if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+    if (!fs.existsSync(target.resolvedPath) || !fs.statSync(target.resolvedPath).isFile()) {
       return next(new AppError("Không tìm thấy tệp tài liệu.", 404));
     }
 
-    const ext = path.extname(filename).toLowerCase();
+    pruneExpiredTickets();
+    const ticket = crypto.randomBytes(24).toString("hex");
+    fileTicketStore.set(ticket, {
+      userId: req.user.userId,
+      role: req.user.role,
+      fileUrl: target.fileUrl,
+      expiresAt: Date.now() + FILE_TICKET_TTL_MS,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ticket,
+        expiresIn: Math.floor(FILE_TICKET_TTL_MS / 1000),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/:folder/:filename", authenticateFileRequest, async (req, res, next) => {
+  try {
+    const target = parseAndValidateFileTarget(req.params.folder, req.params.filename);
+
+    const allowed = await authorizeFileAccess(target.folder, target.fileUrl, req.user);
+    if (!allowed) {
+      return next(new AppError("Bạn không có quyền truy cập tệp tài liệu này.", 403));
+    }
+
+    if (!fs.existsSync(target.resolvedPath) || !fs.statSync(target.resolvedPath).isFile()) {
+      return next(new AppError("Không tìm thấy tệp tài liệu.", 404));
+    }
+
+    const ext = path.extname(target.filename).toLowerCase();
     const forceDownload = req.query.download === "1" || ext !== ".pdf";
-    const safeDispName = path.basename(filename).replace(/["\r\n]/g, "_");
+    const safeDispName = path.basename(target.filename).replace(/["\r\n]/g, "_");
 
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, no-store");
@@ -259,7 +452,7 @@ router.get("/:folder/:filename", authenticateFileRequest, async (req, res, next)
       `${forceDownload ? "attachment" : "inline"}; filename="${safeDispName}"`
     );
 
-    return res.sendFile(resolvedPath, (err) => {
+    return res.sendFile(target.resolvedPath, { acceptRanges: false }, (err) => {
       if (err && !res.headersSent) {
         next(new AppError("Không thể tải tệp tài liệu.", 500));
       }

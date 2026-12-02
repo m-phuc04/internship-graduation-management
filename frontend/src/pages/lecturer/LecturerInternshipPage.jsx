@@ -12,6 +12,7 @@ import Pagination from '../../components/common/Pagination';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
 import LecturerInternshipDetailModal from '../../components/lecturers/LecturerInternshipDetailModal';
+import { getFileUrl, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 
 // Các component tài liệu và biểu mẫu
 import InternshipConfirmationDoc from '../../components/documents/InternshipConfirmationDoc';
@@ -626,10 +627,15 @@ const LecturerInternshipPage = () => {
                     >
                       {item.reportFileSubmitted ? (
                         <a
-                          href={item.reportFile.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold hover:bg-emerald-100 transition shadow-2xs"
+                          href={getFileUrl(item.reportFile.fileUrl)}
+                          onClick={(e) =>
+                            handleSecuredFileClick(
+                              e,
+                              item.reportFile.fileUrl,
+                              item.reportFile?.originalName || item.reportFile?.fileName,
+                            ).catch((err) => showToast(err.message || 'Không thể mở file báo cáo', 'error'))
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold hover:bg-emerald-100 transition shadow-2xs cursor-pointer"
                           title={`Mở file báo cáo: ${item.reportFile?.originalName || item.reportFile?.fileName}`}
                         >
                           <FileText className="w-3.5 h-3.5 text-emerald-600" />
@@ -892,10 +898,15 @@ const LecturerInternshipPage = () => {
                       <span className="text-slate-400 block text-[10px] uppercase font-bold">Báo cáo file</span>
                       {item.reportFileSubmitted ? (
                         <a
-                          href={item.reportFile.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-bold text-emerald-700 hover:underline flex items-center gap-1 mt-0.5 truncate"
+                          href={getFileUrl(item.reportFile.fileUrl)}
+                          onClick={(e) =>
+                            handleSecuredFileClick(
+                              e,
+                              item.reportFile.fileUrl,
+                              item.reportFile?.originalName || item.reportFile?.fileName,
+                            ).catch((err) => showToast(err.message || 'Không thể mở file báo cáo', 'error'))
+                          }
+                          className="font-bold text-emerald-700 hover:underline flex items-center gap-1 mt-0.5 truncate cursor-pointer"
                         >
                           <FileText className="w-3 h-3 text-emerald-600 shrink-0" />
                           <span className="truncate">Đã nộp</span>

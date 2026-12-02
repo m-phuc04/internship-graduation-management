@@ -92,7 +92,11 @@ const LecturerReportPage = () => {
   }, [termLoading, currentTerm?._id]);
 
   const fetchReports = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {

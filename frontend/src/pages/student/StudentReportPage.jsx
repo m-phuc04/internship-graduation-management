@@ -10,7 +10,7 @@ import EmptyState from '../../components/common/EmptyState';
 import StudentReportModal from '../../components/reports/StudentReportModal';
 import StudentReportDetailModal from '../../components/reports/StudentReportDetailModal';
 import ExportInternshipDiaryModal from '../../components/reports/ExportInternshipDiaryModal';
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 
 import {
   BookOpen,
@@ -94,7 +94,11 @@ const StudentReportPage = () => {
   }, [currentTerm?._id]);
 
   const fetchReports = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
@@ -737,8 +741,7 @@ const StudentReportPage = () => {
                                 <div className="flex items-center gap-2 shrink-0">
                                   <a
                                     href={fileUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
+                                    onClick={(e) => handleSecuredFileClick(e, report?.file?.fileUrl, fileName)}
                                     className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 rounded-lg text-xs font-semibold text-[#102d7d] transition cursor-pointer"
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -746,7 +749,7 @@ const StudentReportPage = () => {
                                   </a>
                                   <a
                                     href={fileUrl}
-                                    download={fileName}
+                                    onClick={(e) => handleSecuredFileClick(e, report?.file?.fileUrl, fileName, { download: true })}
                                     className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#123891] hover:bg-[#102d7d] text-white rounded-lg text-xs font-semibold transition cursor-pointer"
                                   >
                                     <Download className="w-3 h-3" />

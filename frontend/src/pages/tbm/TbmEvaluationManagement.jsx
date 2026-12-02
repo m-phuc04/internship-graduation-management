@@ -132,7 +132,11 @@ const TbmEvaluationManagement = () => {
   }, [currentTerm?._id]);
 
   const fetchEvaluations = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {

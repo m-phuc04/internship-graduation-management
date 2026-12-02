@@ -25,6 +25,7 @@ import {
   sanitizeEligibilityForStudent,
 } from "../utils/scoreSanitizer.js";
 import { formatTopicTitle } from "../utils/textUtils.js";
+import { normalizeEndBoundaryVN } from "../utils/vnDateUtils.js";
 import { logActivity } from "./logService.js";
 
 // ====================
@@ -113,16 +114,8 @@ export const validateThesisRegistrationWindow = (activeTerm, checkDate = new Dat
   }
 
   if (thesisCfg.registrationEnd) {
-    let end = new Date(thesisCfg.registrationEnd);
-    if (
-      end.getHours() === 0 &&
-      end.getMinutes() === 0 &&
-      end.getSeconds() === 0 &&
-      end.getMilliseconds() === 0
-    ) {
-      end = new Date(end.getTime() + 24 * 60 * 60 * 1000 - 1);
-    }
-    if (now > end) {
+    const end = normalizeEndBoundaryVN(thesisCfg.registrationEnd);
+    if (end && now > end) {
       throw new AppError("Đã hết thời gian đăng ký Khóa luận Tốt nghiệp cho học kỳ này.", 400);
     }
   }
@@ -514,7 +507,7 @@ const getMyThesis = async (userId, academicTermId = null) => {
       thesis: null,
       canRegisterNew: false,
       hasPassedThesis: eligibility.status === "PASSED",
-      eligibility,
+      eligibility: sanitizeEligibilityForStudent(eligibility),
     };
   }
 
@@ -2750,10 +2743,10 @@ const unmarkStudentFail = async (thesisId, { studentIndex, requestingUserId, use
     thesis.scores.student2FinalScore = null;
   }
 
-  // Restore thesis status if it was REJECTED
+  // Restore thesis status if it was REJECTED (chỉ dùng giá trị hợp lệ trong Thesis.status enum)
   if (thesis.status === "REJECTED") {
     if (thesis.councilId) {
-      thesis.status = "DEFENSE";
+      thesis.status = "IN_PROGRESS";
     } else if (thesis.reviewer1Id || thesis.reviewer2Id || (Array.isArray(thesis.reviewers) && thesis.reviewers.length > 0)) {
       thesis.status = "ASSIGNED_REVIEWERS";
     } else {
@@ -2878,7 +2871,7 @@ const gradeThesisByLecturer = async (
   if (!lecturer) {
     lecturer = await Lecturer.findById(requestingUserId).populate("userId");
   }
-  if (!lecturer) {
+  if (!lecturer && !isAdminOrTbm) {
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
@@ -2936,7 +2929,7 @@ const gradeThesisByLecturer = async (
     throw new AppError("Vui lòng nhập điểm đánh giá hợp lệ (0 - 10)", 400);
   }
 
-  const lecIdStr = lecturer._id.toString();
+  const lecIdStr = lecturer?._id?.toString() || null;
 
   if (!thesis.scores) {
     thesis.scores = {};
@@ -3002,8 +2995,8 @@ const gradeThesisByLecturer = async (
         400,
       );
     }
-    const isSup = thesis.supervisorId?.toString() === lecIdStr;
-    if (!isSup) {
+    const isSup = Boolean(lecIdStr && thesis.supervisorId?.toString() === lecIdStr);
+    if (!isAdminOrTbm && !isSup) {
       throw new AppError(
         "Bạn không phải là giảng viên hướng dẫn của đề tài này",
         403,
@@ -3081,11 +3074,17 @@ const gradeThesisByLecturer = async (
         400,
       );
     }
-    const isRev1Legacy = thesis.reviewer1Id?.toString() === lecIdStr;
-    const isRev1Array = Array.isArray(thesis.reviewers) && thesis.reviewers.some(
-      (r) => ((r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr) && r.isPrivateReviewer
+    const isRev1Legacy = Boolean(lecIdStr && thesis.reviewer1Id?.toString() === lecIdStr);
+    const isRev1Array = Boolean(
+      lecIdStr &&
+        Array.isArray(thesis.reviewers) &&
+        thesis.reviewers.some(
+          (r) =>
+            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr &&
+            r.isPrivateReviewer,
+        ),
     );
-    if (!isRev1Legacy && !isRev1Array) {
+    if (!isAdminOrTbm && !isRev1Legacy && !isRev1Array) {
       throw new AppError(
         "Bạn không được phân công chấm Phản biện Kín (GVPB_KIN) cho đề tài này",
         403,
@@ -3117,14 +3116,16 @@ const gradeThesisByLecturer = async (
         400,
       );
     }
-    const isRev2Legacy = thesis.reviewer2Id?.toString() === lecIdStr;
-    const isRev2Array =
-      Array.isArray(thesis.reviewers) &&
-      thesis.reviewers.some(
-        (r) =>
-          (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr &&
-          r.isCouncilReviewer
-      );
+    const isRev2Legacy = Boolean(lecIdStr && thesis.reviewer2Id?.toString() === lecIdStr);
+    const isRev2Array = Boolean(
+      lecIdStr &&
+        Array.isArray(thesis.reviewers) &&
+        thesis.reviewers.some(
+          (r) =>
+            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr &&
+            r.isCouncilReviewer,
+        ),
+    );
     if (!isAdminOrTbm && !isRev2Legacy && !isRev2Array) {
       throw new AppError(
         "Bạn không được phân công chấm Phản biện 2 (GVPB_2) cho đề tài này",
@@ -3183,12 +3184,21 @@ const gradeThesisByLecturer = async (
     if (!Array.isArray(thesis.scores.councilLecturerScores)) {
       thesis.scores.councilLecturerScores = [];
     }
+    const actingUser = !lecturer
+      ? await User.findById(requestingUserId).select("fullName").lean()
+      : null;
+    const councilEntryId = lecturer?._id || requestingUserId;
+    const councilEntryKey = councilEntryId?.toString();
     const existingIdx = thesis.scores.councilLecturerScores.findIndex(
-      (entry) => (entry.lecturerId?.toString() || entry.lecturerId?._id?.toString()) === lecIdStr
+      (entry) => (entry.lecturerId?.toString() || entry.lecturerId?._id?.toString()) === councilEntryKey
     );
     const lecturerScoreData = {
-      lecturerId: lecturer._id,
-      lecturerName: lecturer.userId?.fullName || lecturer.fullName || "Giảng viên Hội đồng",
+      lecturerId: councilEntryId,
+      lecturerName:
+        lecturer?.userId?.fullName ||
+        lecturer?.fullName ||
+        actingUser?.fullName ||
+        (userRole === "ADMIN" ? "Quản trị viên (Admin)" : "Giảng viên Hội đồng"),
       student1Score: s1,
       student2Score: s2,
       score: effectiveScore,
@@ -3621,7 +3631,7 @@ const toggleAllThesisScoresLock = async ({ academicTermId, roleType = "SUPERVISO
 // ====================
 // 1. Get Theses For Evaluation (AcademicTerm-aware)
 // ====================
-const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTermId = "" } = {}) => {
+const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTermId = "", page = null, limit = null } = {}) => {
   const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
   // All active theses with supervisor assigned (including completed/rejected for evaluation records)
   const baseQuery = {
@@ -3634,37 +3644,29 @@ const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTer
     baseQuery.status = status;
   }
 
-  // Multi-field search
+  // Multi-field search (truy vấn trực tiếp User theo regex thay vì nạp toàn bộ Student/Lecturer vào RAM)
   if (search && search.trim()) {
     const term = search.trim();
     const regex = new RegExp(term, "i");
 
-    // Match students
-    const matchingStudents = await Student.find({
-      $or: [{ studentCode: regex }],
-    }).select("_id");
+    const matchingUserIds = (await User.find({ fullName: regex }).select("_id").lean()).map((u) => u._id);
 
-    const matchingUsers = await Student.find()
-      .populate({
-        path: "userId",
-        match: { fullName: regex },
-        select: "_id",
+    const [matchingStudents, matchingLecturers] = await Promise.all([
+      Student.find({
+        $or: [
+          { studentCode: regex },
+          ...(matchingUserIds.length > 0 ? [{ userId: { $in: matchingUserIds } }] : []),
+        ],
       })
-      .then((docs) => docs.filter((d) => d.userId).map((d) => d._id));
+        .select("_id")
+        .lean(),
+      matchingUserIds.length > 0
+        ? Lecturer.find({ userId: { $in: matchingUserIds } }).select("_id").lean()
+        : Promise.resolve([]),
+    ]);
 
-    const allStudentIds = [
-      ...matchingStudents.map((s) => s._id),
-      ...matchingUsers,
-    ];
-
-    // Match lecturers (supervisor or reviewer)
-    const matchingLecturers = await Lecturer.find()
-      .populate({
-        path: "userId",
-        match: { fullName: regex },
-        select: "_id",
-      })
-      .then((docs) => docs.filter((d) => d.userId).map((d) => d._id));
+    const allStudentIds = matchingStudents.map((s) => s._id);
+    const allLecturerIds = matchingLecturers.map((l) => l._id);
 
     if (!baseQuery.$and) {
       baseQuery.$and = [];
@@ -3674,16 +3676,23 @@ const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTer
         { thesisTitle: regex },
         { studentId: { $in: allStudentIds } },
         { secondStudentId: { $in: allStudentIds } },
-        { supervisorId: { $in: matchingLecturers } },
-        { reviewer1Id: { $in: matchingLecturers } },
-        { reviewer2Id: { $in: matchingLecturers } },
-        { "reviewers.lecturerId": { $in: matchingLecturers } },
+        { supervisorId: { $in: allLecturerIds } },
+        { reviewer1Id: { $in: allLecturerIds } },
+        { reviewer2Id: { $in: allLecturerIds } },
+        { "reviewers.lecturerId": { $in: allLecturerIds } },
       ],
     });
   }
 
-  const theses = await Thesis.find(baseQuery)
-    .sort({ createdAt: -1 })
+  let thesisFind = Thesis.find(baseQuery).sort({ createdAt: -1 });
+  const hasPagination = page !== null && limit !== null;
+  if (hasPagination) {
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 20);
+    thesisFind = thesisFind.skip((pageNum - 1) * limitNum).limit(limitNum);
+  }
+
+  const theses = await thesisFind
     .populate({
       path: "studentId",
       populate: { path: "userId", select: "fullName email phone" },
@@ -3713,11 +3722,9 @@ const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTer
   const allEligibleQuery = {
     supervisorId: { $ne: null },
     status: { $ne: "REJECTED" },
+    ...termFilter(scope),
   };
-  if (academicTermId && academicTermId !== "ALL") {
-    allEligibleQuery.academicTermId = academicTermId;
-  }
-  const allEligible = await Thesis.find(allEligibleQuery).lean();
+  const allEligible = await Thesis.find(allEligibleQuery).select("status scores publishedScores").lean();
 
   const totalEligible = allEligible.length;
   const gradedCount = allEligible.filter((t) => t.status === "GRADED").length;
@@ -5529,7 +5536,13 @@ const updateThesisEvaluationCriteria = async (id, data) => {
   if (data.isRequired !== undefined) criteria.isRequired = Boolean(data.isRequired);
   if (data.isActive !== undefined) criteria.isActive = Boolean(data.isActive);
   if (data.order !== undefined) criteria.order = Number(data.order);
-  if (data.academicTermId !== undefined) criteria.academicTermId = data.academicTermId || null;
+  if (data.academicTermId !== undefined) {
+    if (!data.academicTermId) {
+      throw new AppError("Tiêu chí đánh giá phải gắn với một học kỳ cụ thể.", 400);
+    }
+    await assertTermIsWritable(data.academicTermId, "chuyển học kỳ của tiêu chí đánh giá khóa luận");
+    criteria.academicTermId = data.academicTermId;
+  }
 
   await criteria.save();
   return criteria;
@@ -5539,6 +5552,9 @@ const deleteThesisEvaluationCriteria = async (id) => {
   const criteria = await ThesisEvaluationCriteria.findById(id);
   if (!criteria) {
     throw new AppError("Không tìm thấy tiêu chí đánh giá", 404);
+  }
+  if (criteria.academicTermId) {
+    await assertTermIsWritable(criteria.academicTermId, "xóa tiêu chí đánh giá khóa luận");
   }
 
   // Check if this criteria is referenced in any evaluated Thesis
@@ -5599,6 +5615,8 @@ const createThesisGradingPeriod = async ({
   if (!name || !name.trim()) throw new AppError("Tên đợt nhập điểm là bắt buộc", 400);
   if (!academicTermId) throw new AppError("Vui lòng chọn học kỳ áp dụng", 400);
   if (!startDate || !endDate) throw new AppError("Vui lòng chọn đầy đủ thời gian bắt đầu và kết thúc", 400);
+
+  await assertTermIsWritable(academicTermId, "tạo đợt nhập điểm khóa luận");
 
   const start = new Date(startDate);
   const end = new Date(endDate);
@@ -5674,6 +5692,7 @@ const createThesisGradingPeriod = async ({
 const updateThesisGradingPeriod = async (id, data, userId) => {
   const period = await ThesisGradingPeriod.findById(id);
   if (!period) throw new AppError("Không tìm thấy đợt nhập điểm", 404);
+  await assertTermIsWritable(period.academicTermId, "cập nhật đợt nhập điểm khóa luận");
 
   if (data.name !== undefined) period.name = data.name.trim();
   if (data.startDate !== undefined) period.startDate = new Date(data.startDate);
@@ -5690,8 +5709,10 @@ const updateThesisGradingPeriod = async (id, data, userId) => {
 };
 
 const deleteThesisGradingPeriod = async (id) => {
-  const period = await ThesisGradingPeriod.findByIdAndDelete(id);
+  const period = await ThesisGradingPeriod.findById(id);
   if (!period) throw new AppError("Không tìm thấy đợt nhập điểm", 404);
+  await assertTermIsWritable(period.academicTermId, "xóa đợt nhập điểm khóa luận");
+  await ThesisGradingPeriod.findByIdAndDelete(id);
   return { message: "Xóa đợt nhập điểm thành công", id };
 };
 

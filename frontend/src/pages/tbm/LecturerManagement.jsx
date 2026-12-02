@@ -78,7 +78,11 @@ const LecturerManagement = () => {
   }, []);
 
   const fetchLecturers = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await lecturerApi.getAll({

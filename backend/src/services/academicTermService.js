@@ -202,6 +202,7 @@ const getAllTerms = async ({ status = "", academicYear = "", search = "" } = {})
 // ====================
 const getCurrentAcademicTerm = async () => {
   const activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" })
+    .sort({ updatedAt: -1 })
     .populate({ path: "createdBy", select: "fullName email role" })
     .lean();
 
@@ -221,6 +222,7 @@ const getCurrentAcademicTerm = async () => {
 // ====================
 const getActiveTerm = async () => {
   const activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" })
+    .sort({ updatedAt: -1 })
     .populate({ path: "createdBy", select: "fullName email role" })
     .lean();
 
@@ -383,7 +385,7 @@ const createTerm = async (data, userId) => {
 // ====================
 // 5. Cập nhật thông tin học kỳ
 // ====================
-const updateTerm = async (id, data) => {
+const updateTerm = async (id, data, userRole = null) => {
   const term = await AcademicTerm.findById(id);
   if (!term) {
     throw new AppError("Không tìm thấy học kỳ", 404);
@@ -424,6 +426,13 @@ const updateTerm = async (id, data) => {
   if (description !== undefined) term.description = description ? description.trim() : null;
 
   if (status !== undefined && status !== term.status) {
+    if (userRole !== "ADMIN") {
+      throw new AppError(
+        "Chỉ Quản trị viên (ADMIN) mới có quyền thay đổi trạng thái học kỳ.",
+        403,
+        "FORBIDDEN_TERM_STATUS_CHANGE",
+      );
+    }
     if (status === "ACTIVE") {
       // Tự động đóng các học kỳ đang mở khác
       await AcademicTerm.updateMany({ _id: { $ne: term._id }, status: "ACTIVE" }, { status: "CLOSED" });
@@ -509,7 +518,18 @@ const activateTerm = async (id) => {
   await AcademicTerm.updateMany({ _id: { $ne: term._id }, status: "ACTIVE" }, { status: "CLOSED" });
 
   term.status = "ACTIVE";
-  await term.save();
+  try {
+    await term.save();
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw new AppError(
+        "Đang có một yêu cầu kích hoạt học kỳ khác diễn ra đồng thời. Vui lòng thử lại.",
+        409,
+        "CONCURRENT_ACTIVE_TERM_CONFLICT",
+      );
+    }
+    throw err;
+  }
 
   return term;
 };

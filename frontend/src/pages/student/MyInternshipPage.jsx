@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import internshipApi from '../../api/internshipApi';
 import dashboardApi from '../../api/dashboardApi';
@@ -9,6 +9,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import InternshipConfirmationDoc from '../../components/documents/InternshipConfirmationDoc';
 import DocumentViewerModal from '../../components/documents/DocumentViewerModal';
+import { getFileUrl, handleSecuredFileClick } from '../../utils/fileUrlHelper';
 import {
   Briefcase,
   Building2,
@@ -40,13 +41,14 @@ const formatFileSize = (bytes) => {
 };
 
 const MyInternshipPage = () => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
   const location = useLocation();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [docModalOpen, setDocModalOpen] = useState(false);
   const [evalData, setEvalData] = useState(null);
   const { showToast } = useToast();
+  const fetchSeqRef = useRef(0);
 
   // Trạng thái tải lên và gỡ file báo cáo
   const [reportFileToUpload, setReportFileToUpload] = useState(null);
@@ -55,13 +57,23 @@ const MyInternshipPage = () => {
   const [deletingReport, setDeletingReport] = useState(false);
 
   const fetchMyInternship = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setData(null);
+      setEvalData(null);
+      setLoading(false);
+      return;
+    }
+
+    const reqId = ++fetchSeqRef.current;
     setLoading(true);
     try {
       // Chỉ tải dữ liệu theo học kỳ ACTIVE hiện tại (không fallback sang học kỳ cũ)
-      const res = await internshipApi.getMyInternship(
-        currentTerm?._id ? { academicTermId: currentTerm._id } : {},
-      );
+      const res = await internshipApi.getMyInternship({
+        academicTermId: currentTerm._id,
+      });
 
+      if (reqId !== fetchSeqRef.current) return;
       if (res?.success && res.data) {
         setData(res.data);
       } else {
@@ -69,26 +81,33 @@ const MyInternshipPage = () => {
       }
 
       // Tải dữ liệu yêu cầu đánh giá / chấm điểm trong học kỳ hiện tại nếu có API
-      if (typeof evaluationApi?.getStudentEvaluationRequest === 'function' && currentTerm?._id) {
+      if (typeof evaluationApi?.getStudentEvaluationRequest === 'function') {
         try {
           const evalRes = await evaluationApi.getStudentEvaluationRequest({
             academicTermId: currentTerm._id,
           });
+          if (reqId !== fetchSeqRef.current) return;
           if (evalRes?.success && evalRes.data) {
             setEvalData(evalRes.data);
           } else {
             setEvalData(null);
           }
         } catch {
-          setEvalData(null);
+          if (reqId === fetchSeqRef.current) {
+            setEvalData(null);
+          }
         }
       }
     } catch (err) {
-      showToast(err.message || 'Không thể tải thông tin thực tập của bạn', 'error');
+      if (reqId === fetchSeqRef.current) {
+        showToast(err.message || 'Không thể tải thông tin thực tập của bạn', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [currentTerm?._id, showToast]);
+  }, [currentTerm?._id, termLoading, showToast]);
 
   useEffect(() => {
     fetchMyInternship();
@@ -593,9 +612,14 @@ const MyInternshipPage = () => {
 
                   <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
                     <a
-                      href={internship.reportFile.fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={getFileUrl(internship.reportFile.fileUrl)}
+                      onClick={(e) =>
+                        handleSecuredFileClick(
+                          e,
+                          internship.reportFile.fileUrl,
+                          internship.reportFile.originalName || internship.reportFile.fileName,
+                        ).catch((err) => showToast(err.message || 'Không thể mở file báo cáo', 'error'))
+                      }
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-emerald-700 bg-white hover:bg-emerald-100 rounded-xl transition border border-emerald-200 shadow-2xs cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />

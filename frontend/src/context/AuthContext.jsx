@@ -298,6 +298,46 @@ export const AuthProvider = ({ children }) => {
     };
   }, [user, token, handleIdleLogout, recordActivity]);
 
+  // Đồng bộ trạng thái React khi axiosClient làm mới token hoặc báo hết phiên (HF-003)
+  useEffect(() => {
+    const handleSessionExpired = (event) => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      setUser(null);
+      setToken(null);
+      localStorage.removeItem('user');
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('refreshToken');
+      localStorage.removeItem(LAST_ACTIVITY_KEY);
+      clearAcademicTermKeys();
+
+      if (window.location.pathname !== '/login') {
+        const msg =
+          event?.detail?.message ||
+          'Phiên đăng nhập đã hết hạn hoặc tài khoản bị thay đổi quyền. Vui lòng đăng nhập lại.';
+        showToast(msg, 'error', 5000);
+        navigate('/login', { replace: true });
+      }
+    };
+
+    const handleTokenRefreshed = (event) => {
+      const nextToken = event?.detail?.accessToken || localStorage.getItem('accessToken');
+      if (nextToken) {
+        setToken(nextToken);
+      }
+    };
+
+    window.addEventListener("auth:session-expired", handleSessionExpired);
+    window.addEventListener("auth:token-refreshed", handleTokenRefreshed);
+
+    return () => {
+      window.removeEventListener("auth:session-expired", handleSessionExpired);
+      window.removeEventListener("auth:token-refreshed", handleTokenRefreshed);
+    };
+  }, [navigate, showToast]);
+
   const updateUser = useCallback((updatedUserData) => {
     setUser((prev) => {
       const merged = { ...prev, ...updatedUserData };

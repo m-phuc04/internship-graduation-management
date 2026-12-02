@@ -8,6 +8,7 @@ import Lecturer from "../models/Lecturer.js";
 import Company from "../models/Company.js";
 import User from "../models/User.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 
 // Hàm bổ trợ: Định dạng ngày tháng DD/MM/YYYY
 const formatDate = (date) => {
@@ -92,19 +93,10 @@ const exportInternships = async ({
 }) => {
   const query = {};
 
-  // 1. Filter by Academic Term
-  let termInfo = null;
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-    termInfo = await AcademicTerm.findById(academicTermId).lean();
-  } else {
-    // Nếu không chỉ định, lấy học kỳ đang hoạt động
-    const active = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
-    if (active) {
-      query.academicTermId = active._id;
-      termInfo = active;
-    }
-  }
+  // 1. Filter by Academic Term (dùng resolveTargetTerm — không bao giờ rò rỉ toàn bộ học kỳ khi thiếu ID)
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: false });
+  Object.assign(query, termFilter(scope));
+  const termInfo = scope.term || null;
 
   // 2. Lọc theo trạng thái
   if (status && status !== "ALL") {
@@ -375,18 +367,10 @@ const exportTheses = async ({
 }) => {
   const query = {};
 
-  // 1. Filter by Academic Term
-  let termInfo = null;
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-    termInfo = await AcademicTerm.findById(academicTermId).lean();
-  } else {
-    const active = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
-    if (active) {
-      query.academicTermId = active._id;
-      termInfo = active;
-    }
-  }
+  // 1. Filter by Academic Term (dùng resolveTargetTerm — không bao giờ rò rỉ toàn bộ học kỳ khi thiếu ID)
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: false });
+  Object.assign(query, termFilter(scope));
+  const termInfo = scope.term || null;
 
   // 2. Filter by Status
   if (status && status !== "ALL") {

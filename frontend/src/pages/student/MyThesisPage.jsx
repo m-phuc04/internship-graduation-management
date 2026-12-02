@@ -70,7 +70,11 @@ const MyThesisPage = () => {
   }, [currentTerm?._id]);
 
   const fetchMyThesis = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
@@ -373,11 +377,19 @@ const MyThesisPage = () => {
     (thesis.studentId?._id?.toString() === student._id.toString() ||
       thesis.studentId?.toString() === student._id.toString());
 
-  const isStudent2 =
-    student?._id &&
+  const isStudent2 = Boolean(
     thesis?.secondStudentId &&
-    (thesis.secondStudentId?._id?.toString() === student._id.toString() ||
-      thesis.secondStudentId?.toString() === student._id.toString());
+      ((student?._id &&
+        (thesis.secondStudentId?._id?.toString() === student._id.toString() ||
+          thesis.secondStudentId?.toString() === student._id.toString())) ||
+        (user?._id &&
+          thesis.secondStudentId?.userId &&
+          String(thesis.secondStudentId.userId?._id || thesis.secondStudentId.userId) ===
+            String(user._id)) ||
+        (student?.studentCode &&
+          thesis.secondStudentId?.studentCode &&
+          thesis.secondStudentId.studentCode === student.studentCode))
+  );
 
   // Scroll to evaluation section if URL has ?view=evaluation
   useEffect(() => {
@@ -418,29 +430,41 @@ const MyThesisPage = () => {
   const isSupervisorApproved = ['APPROVED', 'ASSIGNED_REVIEWERS', 'IN_PROGRESS', 'SUBMITTED', 'GRADED', 'COMPLETED'].includes(thesis?.status);
   const canCancelRegistration = thesis && !isSupervisorApproved && !['REJECTED'].includes(thesis?.status);
 
-  // Calculations for Thesis Evaluation
+  const isGroupThesis = Boolean(thesis?.studentCount > 1 || thesis?.secondStudentId);
+
+  // Calculations for Thesis Evaluation (tách riêng điểm SV1/SV2 cho đề tài nhóm 2 sinh viên)
   const supervisorScore = (() => {
-    if (isStudent2 && thesis?.scores?.student2SupervisorScore !== null && thesis?.scores?.student2SupervisorScore !== undefined) {
-      return Number(thesis.scores.student2SupervisorScore);
+    const personal = isStudent2
+      ? thesis?.scores?.student2SupervisorScore
+      : thesis?.scores?.student1SupervisorScore;
+    if (personal !== null && personal !== undefined) {
+      return Number(personal);
     }
-    if (!isStudent2 && thesis?.scores?.student1SupervisorScore !== null && thesis?.scores?.student1SupervisorScore !== undefined) {
-      return Number(thesis.scores.student1SupervisorScore);
-    }
-    if (thesis?.scores?.supervisorScore !== null && thesis?.scores?.supervisorScore !== undefined) {
-      return Number(thesis.scores.supervisorScore);
-    }
-    return null;
+    const fallback = isGroupThesis ? null : (thesis?.scores?.supervisorScore ?? null);
+    return fallback !== null && fallback !== undefined ? Number(fallback) : null;
   })();
 
-  const reviewer1Score =
-    thesis?.scores?.reviewer1Score !== null && thesis?.scores?.reviewer1Score !== undefined
-      ? Number(thesis.scores.reviewer1Score)
-      : null;
+  const reviewer1Score = (() => {
+    const personal = isStudent2
+      ? thesis?.scores?.student2Reviewer1Score
+      : thesis?.scores?.student1Reviewer1Score;
+    if (personal !== null && personal !== undefined) {
+      return Number(personal);
+    }
+    const fallback = isGroupThesis ? null : (thesis?.scores?.reviewer1Score ?? null);
+    return fallback !== null && fallback !== undefined ? Number(fallback) : null;
+  })();
 
-  const reviewer2Score =
-    thesis?.scores?.reviewer2Score !== null && thesis?.scores?.reviewer2Score !== undefined
-      ? Number(thesis.scores.reviewer2Score)
-      : null;
+  const reviewer2Score = (() => {
+    const personal = isStudent2
+      ? thesis?.scores?.student2Reviewer2Score
+      : thesis?.scores?.student1Reviewer2Score;
+    if (personal !== null && personal !== undefined) {
+      return Number(personal);
+    }
+    const fallback = isGroupThesis ? null : (thesis?.scores?.reviewer2Score ?? null);
+    return fallback !== null && fallback !== undefined ? Number(fallback) : null;
+  })();
 
   const isAssignedPB1 = Boolean(
     thesis?.reviewer1Id ||
@@ -455,6 +479,9 @@ const MyThesisPage = () => {
   // - Nếu phân công 2 GVPB: trung bình cộng khi cả 2 đã chấm
   // - Nếu phân công 1 GVPB: lấy điểm của 1 GVPB đó
   let privateReviewerScore = null;
+  const personalReviewerRaw = isStudent2
+    ? thesis?.scores?.student2ReviewerScore
+    : thesis?.scores?.student1ReviewerScore;
   if (isAssignedPB1 && isAssignedPB2) {
     if (reviewer1Score !== null && reviewer2Score !== null) {
       privateReviewerScore = Number(((reviewer1Score + reviewer2Score) / 2).toFixed(2));
@@ -467,18 +494,32 @@ const MyThesisPage = () => {
     if (reviewer2Score !== null) {
       privateReviewerScore = reviewer2Score;
     }
-  } else if (thesis?.scores?.reviewerScore !== null && thesis?.scores?.reviewerScore !== undefined) {
+  } else if (personalReviewerRaw !== null && personalReviewerRaw !== undefined) {
+    privateReviewerScore = Number(personalReviewerRaw);
+  } else if (!isGroupThesis && thesis?.scores?.reviewerScore !== null && thesis?.scores?.reviewerScore !== undefined) {
     privateReviewerScore = Number(thesis.scores.reviewerScore);
   }
 
-  // 3. Điểm Hội đồng (20%) = Trung bình cộng các GV Hội đồng
+  // 3. Điểm Hội đồng (20%) = Trung bình cộng các GV Hội đồng (tách riêng SV1/SV2)
   let councilScore = null;
-  if (thesis?.scores?.councilScore !== null && thesis?.scores?.councilScore !== undefined) {
+  const personalCouncilRaw = isStudent2
+    ? thesis?.scores?.student2CouncilScore
+    : thesis?.scores?.student1CouncilScore;
+  if (personalCouncilRaw !== null && personalCouncilRaw !== undefined) {
+    councilScore = Number(personalCouncilRaw);
+  } else if (!isGroupThesis && thesis?.scores?.councilScore !== null && thesis?.scores?.councilScore !== undefined) {
     councilScore = Number(thesis.scores.councilScore);
   } else if (Array.isArray(thesis?.scores?.councilLecturerScores) && thesis.scores.councilLecturerScores.length > 0) {
-    const validScores = thesis.scores.councilLecturerScores.filter((s) => s && s.score !== null && s.score !== undefined);
+    const validScores = thesis.scores.councilLecturerScores
+      .map((s) => {
+        if (!s) return null;
+        const p = isStudent2 ? s.student2Score : s.student1Score;
+        if (p !== null && p !== undefined) return Number(p);
+        return !isGroupThesis && s.score !== null && s.score !== undefined ? Number(s.score) : null;
+      })
+      .filter((v) => v !== null && !Number.isNaN(v));
     if (validScores.length > 0) {
-      const sum = validScores.reduce((acc, curr) => acc + Number(curr.score), 0);
+      const sum = validScores.reduce((acc, curr) => acc + curr, 0);
       councilScore = Number((sum / validScores.length).toFixed(2));
     }
   }
@@ -488,22 +529,30 @@ const MyThesisPage = () => {
   if (privateReviewerScore !== null) scoredCount++;
   if (councilScore !== null) scoredCount++;
 
-  const currentStudentIndex = (
-    (thesis?.secondStudentId && student?.userId?._id && String(thesis.secondStudentId._id || thesis.secondStudentId) === String(student.userId._id)) ||
-    (thesis?.secondStudentId && user?._id && String(thesis.secondStudentId.userId?._id || thesis.secondStudentId.userId || thesis.secondStudentId) === String(user._id)) ||
-    (thesis?.secondStudentId && student?.studentCode && (thesis.secondStudentId.studentCode === student.studentCode)) ||
-    (thesis?.secondStudentId && user?.studentCode && (thesis.secondStudentId.studentCode === user.studentCode))
-  ) ? 2 : 1;
-  const isFailedStudent = (currentStudentIndex === 2 ? thesis?.scores?.isStudent2Failed : thesis?.scores?.isStudent1Failed) || (thesis?.status === 'REJECTED' && (thesis?.scores?.isStudent1Failed || thesis?.scores?.isStudent2Failed || (thesis?.scores?.finalScore !== null && thesis?.scores?.finalScore !== undefined)));
+  const currentStudentIndex = isStudent2 ? 2 : 1;
+  const isFailedStudent = Boolean(
+    currentStudentIndex === 2
+      ? thesis?.scores?.isStudent2Failed
+      : thesis?.scores?.isStudent1Failed
+  );
   const isFullGraded = supervisorScore !== null && privateReviewerScore !== null && councilScore !== null;
   let finalScore = null;
+  const isTwoStudentThesis = Boolean(thesis?.studentCount === 2 && thesis?.secondStudentId);
+  const personalFinalRaw = isStudent2
+    ? thesis?.scores?.student2FinalScore
+    : thesis?.scores?.student1FinalScore;
+
   if (isFailedStudent) {
     finalScore = 0;
+  } else if (personalFinalRaw !== null && personalFinalRaw !== undefined) {
+    finalScore = Number(personalFinalRaw);
   } else if (isFullGraded) {
     finalScore = Number((supervisorScore * 0.5 + privateReviewerScore * 0.3 + councilScore * 0.2).toFixed(2));
-  } else if (thesis?.scores?.finalScore !== null && thesis?.scores?.finalScore !== undefined) {
+  } else if (!isTwoStudentThesis && thesis?.scores?.finalScore !== null && thesis?.scores?.finalScore !== undefined) {
     finalScore = Number(thesis.scores.finalScore);
   }
+
+  const isFailedByResult = isFailedStudent || (finalScore !== null && finalScore < 4.0);
 
   const termId = thesis?.academicTermId?._id || thesis?.academicTermId || currentTerm?._id || 'default';
 
@@ -536,9 +585,9 @@ const MyThesisPage = () => {
     text: 'Chưa công bố điểm',
     className: 'bg-slate-100 text-slate-700 border-slate-200',
   };
-  if (isFailedStudent && (isFinalPublished || hasAnyPublished)) {
+  if ((isFailedStudent && (isFinalPublished || hasAnyPublished)) || (isFinalPublished && isFailedByResult)) {
     evalStatusBadge = {
-      text: 'Không đạt (FAIL)',
+      text: 'Không đạt',
       className: 'bg-rose-50 text-rose-700 border-rose-200',
     };
   } else if (isAllPublished && isFullGraded) {
@@ -763,7 +812,7 @@ const MyThesisPage = () => {
               <RefreshCw className="w-4 h-4" />
             </button>
 
-            {canRegisterNew && !thesis?.scores?.isStudent1Failed && !thesis?.scores?.isStudent2Failed && (
+            {canRegisterNew && (
               <Link
                 to="/student/thesis/register"
                 className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-semibold rounded-xl shadow-sm transition"
@@ -1280,8 +1329,8 @@ const MyThesisPage = () => {
                     {/* 4. Điểm Tổng Kết */}
                     <div
                       className={`p-4 rounded-2xl border space-y-1 text-center relative flex flex-col justify-between ${
-                        isFinalPublished && (isFullGraded || isFailedStudent) && finalScore !== null
-                          ? isFailedStudent
+                        isFinalPublished && finalScore !== null
+                          ? isFailedByResult
                             ? 'bg-rose-600 text-white border-rose-700 shadow-md shadow-rose-200'
                             : 'bg-emerald-600 text-white border-emerald-700 shadow-md shadow-emerald-200'
                           : 'bg-slate-50 text-slate-700 border-slate-200'
@@ -1290,8 +1339,8 @@ const MyThesisPage = () => {
                       <div>
                         <div
                           className={`text-[11px] font-bold uppercase tracking-wider ${
-                            isFinalPublished && (isFullGraded || isFailedStudent) && finalScore !== null
-                              ? isFailedStudent ? 'text-rose-100' : 'text-emerald-100'
+                            isFinalPublished && finalScore !== null
+                              ? isFailedByResult ? 'text-rose-100' : 'text-emerald-100'
                               : 'text-slate-600'
                           }`}
                         >
@@ -1305,10 +1354,10 @@ const MyThesisPage = () => {
                             <span className="inline-block w-2 h-2 rounded-full bg-slate-300"></span>
                             <span>Chưa công bố</span>
                           </div>
-                        ) : (isFullGraded || isFailedStudent) && finalScore !== null ? (
+                        ) : finalScore !== null ? (
                           <div className="font-mono text-2xl font-black text-white">
                             {finalScore.toFixed(2)}{' '}
-                            <span className={`text-xs font-normal ${isFailedStudent ? 'text-rose-200' : 'text-emerald-200'}`}>/ 10</span>
+                            <span className={`text-xs font-normal ${isFailedByResult ? 'text-rose-200' : 'text-emerald-200'}`}>/ 10</span>
                           </div>
                         ) : (
                           <div className="text-xs font-semibold text-slate-500 py-1">
@@ -1319,8 +1368,8 @@ const MyThesisPage = () => {
 
                       <div
                         className={`text-[10.5px] pt-1 border-t ${
-                          isFinalPublished && (isFullGraded || isFailedStudent) && finalScore !== null
-                            ? isFailedStudent
+                          isFinalPublished && finalScore !== null
+                            ? isFailedByResult
                               ? 'border-rose-500/60 text-rose-100 font-bold'
                               : 'border-emerald-500/60 text-emerald-100 font-medium'
                             : 'border-slate-200 text-slate-400'
@@ -1328,8 +1377,18 @@ const MyThesisPage = () => {
                       >
                         {!isFinalPublished ? (
                           <span className="text-slate-400">—</span>
-                        ) : (isFullGraded || isFailedStudent) && finalScore !== null ? (
-                          <span>{isFailedStudent ? 'Không đạt (FAIL)' : finalScore >= 8.5 ? 'Xuất sắc' : finalScore >= 8.0 ? 'Giỏi' : finalScore >= 7.0 ? 'Khá' : 'Đạt'}</span>
+                        ) : finalScore !== null ? (
+                          <span>
+                            {isFailedByResult
+                              ? 'Không đạt'
+                              : finalScore >= 8.5
+                                ? 'Xuất sắc'
+                                : finalScore >= 8.0
+                                  ? 'Giỏi'
+                                  : finalScore >= 7.0
+                                    ? 'Khá'
+                                    : 'Đạt'}
+                          </span>
                         ) : (
                           <span>Chưa hoàn tất các cột điểm</span>
                         )}

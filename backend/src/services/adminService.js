@@ -128,7 +128,12 @@ const updateLecturerPermissions = async (lecturerId, { permissions, role }) => {
     }
     const user = await User.findById(userId);
     if (user) {
+      const roleChanged = user.role !== role;
       user.role = role;
+      if (roleChanged) {
+        // Thu hồi refresh token khi thay đổi quyền để tránh tái sử dụng phiên cũ (BUG-009)
+        user.refreshToken = null;
+      }
       await user.save();
     }
   }
@@ -232,6 +237,10 @@ const toggleUserStatus = async (userId) => {
   }
 
   user.isActive = !user.isActive;
+  if (!user.isActive) {
+    // Thu hồi ngay refresh token khi Admin khóa tài khoản (BUG-009)
+    user.refreshToken = null;
+  }
   await user.save();
 
   // Đồng bộ trạng thái nếu là giảng viên hoặc sinh viên

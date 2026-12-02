@@ -8,6 +8,7 @@ import { useToast } from '../../context/ToastContext';
 import SearchInput from '../../components/common/SearchInput';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
+import { downloadSecuredFile } from '../../utils/fileUrlHelper';
 import {
   FileText,
   Trash2,
@@ -265,17 +266,12 @@ const LecturerThesisDocumentsPage = () => {
     }
   };
 
-  const handleDownload = (doc) => {
-    const fileUrl = doc.fileUrl.startsWith('http')
-      ? doc.fileUrl
-      : `${window.location.origin}${doc.fileUrl.startsWith('/') ? '' : '/'}${doc.fileUrl}`;
-    const link = document.createElement('a');
-    link.href = fileUrl;
-    link.setAttribute('download', doc.fileName || 'tai-lieu-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownload = async (doc) => {
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'tai-lieu-khoa-luan');
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Không thể tải tài liệu', 'error');
+    }
   };
 
   return (

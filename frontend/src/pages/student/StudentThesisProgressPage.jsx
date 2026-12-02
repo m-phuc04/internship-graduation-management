@@ -7,7 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import StatusBadge from '../../components/common/StatusBadge';
 import Modal from '../../components/common/Modal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import getFileUrl from '../../utils/fileUrlHelper';
+import getFileUrl, { handleSecuredFileClick } from '../../utils/fileUrlHelper';
 
 import {
   PlusCircle,
@@ -151,7 +151,11 @@ const StudentThesisProgressPage = () => {
   }, [currentTerm?._id]);
 
   const fetchProgress = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
@@ -895,17 +899,16 @@ const StudentThesisProgressPage = () => {
                             <div className="flex items-center gap-2 shrink-0">
                               <a
                                 href={getFileUrl(p.file.fileUrl)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 rounded-lg text-xs font-semibold text-[#102d7d] transition"
+                                onClick={(e) => handleSecuredFileClick(e, p.file.fileUrl, p.file.originalName || p.file.fileName)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 rounded-lg text-xs font-semibold text-[#102d7d] transition cursor-pointer"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Xem file</span>
                               </a>
                               <a
                                 href={getFileUrl(p.file.fileUrl)}
-                                download={p.file.originalName || p.file.fileName}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#123891] hover:bg-[#102d7d] text-white rounded-lg text-xs font-semibold transition"
+                                onClick={(e) => handleSecuredFileClick(e, p.file.fileUrl, p.file.originalName || p.file.fileName, { download: true })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#123891] hover:bg-[#102d7d] text-white rounded-lg text-xs font-semibold transition cursor-pointer"
                               >
                                 <Download className="w-3 h-3" />
                                 <span>Tải về</span>
@@ -1149,17 +1152,16 @@ const StudentThesisProgressPage = () => {
                   <div className="flex items-center gap-2 shrink-0">
                     <a
                       href={getFileUrl(selectedProgress.file.fileUrl)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 text-[#102d7d] rounded-xl text-xs font-semibold transition shadow-xs"
+                      onClick={(e) => handleSecuredFileClick(e, selectedProgress.file.fileUrl, selectedProgress.file.originalName || selectedProgress.file.fileName)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#123891] hover:text-white border border-blue-200 text-[#102d7d] rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Xem file</span>
                     </a>
                     <a
                       href={getFileUrl(selectedProgress.file.fileUrl)}
-                      download={selectedProgress.file.originalName || selectedProgress.file.fileName}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#123891] hover:bg-[#102d7d] text-white rounded-xl text-xs font-bold transition shadow-xs"
+                      onClick={(e) => handleSecuredFileClick(e, selectedProgress.file.fileUrl, selectedProgress.file.originalName || selectedProgress.file.fileName, { download: true })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#123891] hover:bg-[#102d7d] text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Tải về</span>
@@ -1483,9 +1485,8 @@ const StudentThesisProgressPage = () => {
                   </div>
                   <a
                     href={getFileUrl(progressToConfirm.file.fileUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-[#123891] hover:text-[#0d2a75] font-bold shrink-0 ml-2"
+                    onClick={(e) => handleSecuredFileClick(e, progressToConfirm.file.fileUrl, progressToConfirm.file.originalName || progressToConfirm.file.fileName)}
+                    className="inline-flex items-center gap-1 text-xs text-[#123891] hover:text-[#0d2a75] font-bold shrink-0 ml-2 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Xem file</span>

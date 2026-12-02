@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import internshipApi from '../../api/internshipApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
@@ -16,10 +16,11 @@ import {
 } from 'lucide-react';
 
 const RegisterInternshipPage = () => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
   const [profileData, setProfileData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const fetchSeqRef = useRef(0);
 
   // Tính toán thời hạn và trạng thái khóa cổng đăng ký
   const isRegistrationLocked = Boolean(currentTerm?.internship?.isRegistrationLocked);
@@ -96,24 +97,37 @@ const RegisterInternshipPage = () => {
 
   // Tải thông tin hồ sơ & điều kiện đăng ký từ Backend theo học kỳ ACTIVE hiện tại
   useEffect(() => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setProfileData(null);
+      setLoading(false);
+      return;
+    }
+
+    const reqId = ++fetchSeqRef.current;
     const fetchData = async () => {
       setLoading(true);
       try {
-        const myRes = await internshipApi.getMyInternship(
-          currentTerm?._id ? { academicTermId: currentTerm._id } : {},
-        );
+        const myRes = await internshipApi.getMyInternship({
+          academicTermId: currentTerm._id,
+        });
+        if (reqId !== fetchSeqRef.current) return;
         if (myRes.success) {
           setProfileData(myRes.data);
         }
       } catch (err) {
-        showToast(err.message || 'Không thể tải thông tin đăng ký', 'error');
+        if (reqId === fetchSeqRef.current) {
+          showToast(err.message || 'Không thể tải thông tin đăng ký', 'error');
+        }
       } finally {
-        setLoading(false);
+        if (reqId === fetchSeqRef.current) {
+          setLoading(false);
+        }
       }
     };
 
     fetchData();
-  }, [currentTerm?._id, showToast]);
+  }, [currentTerm?._id, termLoading, showToast]);
 
   const computeEndDate = (startDateStr, weeks) => {
     if (!startDateStr || !weeks) return '';

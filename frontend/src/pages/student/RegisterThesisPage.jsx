@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import thesisApi from '../../api/thesisApi';
 import { useToast } from '../../context/ToastContext';
@@ -24,7 +24,9 @@ import {
 const RegisterThesisPage = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
+  const profileSeqRef = useRef(0);
+  const topicsSeqRef = useRef(0);
 
   // Registration Window & Lock calculation
   const isRegistrationLocked = Boolean(currentTerm?.thesis?.isRegistrationLocked);
@@ -114,11 +116,22 @@ const RegisterThesisPage = () => {
 
   // 1. Fetch Current Student Info & Check Eligibility for ACTIVE term
   const fetchStudentProfile = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setStudent1(null);
+      setThesisEligibility(null);
+      setExistingThesis(null);
+      setLoadingStudent1(false);
+      return;
+    }
+
+    const reqId = ++profileSeqRef.current;
     setLoadingStudent1(true);
     try {
-      const myThesisRes = await thesisApi.getMyThesis(
-        currentTerm?._id ? { academicTermId: currentTerm._id } : {},
-      );
+      const myThesisRes = await thesisApi.getMyThesis({
+        academicTermId: currentTerm._id,
+      });
+      if (reqId !== profileSeqRef.current) return;
       if (myThesisRes.success) {
         setStudent1(myThesisRes.student);
         setThesisEligibility(myThesisRes.eligibility || null);
@@ -129,29 +142,46 @@ const RegisterThesisPage = () => {
         }
       }
     } catch (err) {
-      console.warn('Student profile fetch error:', err.message);
+      if (reqId === profileSeqRef.current) {
+        console.warn('Student profile fetch error:', err.message);
+      }
     } finally {
-      setLoadingStudent1(false);
+      if (reqId === profileSeqRef.current) {
+        setLoadingStudent1(false);
+      }
     }
-  }, [currentTerm?._id]);
+  }, [currentTerm?._id, termLoading]);
 
   // 2. Fetch Approved Topics
   const fetchApprovedTopics = useCallback(async () => {
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setApprovedTopics([]);
+      setLoadingApprovedTopics(false);
+      return;
+    }
+
+    const reqId = ++topicsSeqRef.current;
     setLoadingApprovedTopics(true);
     try {
       const res = await thesisApi.getApprovedTopics({
         search: topicSearch,
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
+      if (reqId !== topicsSeqRef.current) return;
       if (res.success) {
         setApprovedTopics(res.data || []);
       }
     } catch (err) {
-      console.warn('Cannot fetch approved topics:', err.message);
+      if (reqId === topicsSeqRef.current) {
+        console.warn('Cannot fetch approved topics:', err.message);
+      }
     } finally {
-      setLoadingApprovedTopics(false);
+      if (reqId === topicsSeqRef.current) {
+        setLoadingApprovedTopics(false);
+      }
     }
-  }, [topicSearch, currentTerm?._id]);
+  }, [topicSearch, currentTerm?._id, termLoading]);
 
   useEffect(() => {
     fetchStudentProfile();

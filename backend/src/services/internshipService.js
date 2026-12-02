@@ -22,6 +22,7 @@ import {
   assertDocTermWritable,
 } from "../utils/termGuard.js";
 import { checkInternshipEligibility } from "./eligibilityService.js";
+import { normalizeEndBoundaryVN } from "../utils/vnDateUtils.js";
 import {
   isInternshipScorePublished,
   sanitizeInternshipEvaluationForStudent,
@@ -152,11 +153,8 @@ const createInternship = async ({
     }
   }
   if (activeTerm.internship?.registrationEnd) {
-    const regEnd = new Date(activeTerm.internship.registrationEnd);
-    if (regEnd.getUTCHours() === 0 && regEnd.getUTCMinutes() === 0 && regEnd.getUTCSeconds() === 0) {
-      regEnd.setUTCHours(23, 59, 59, 999);
-    }
-    if (now > regEnd) {
+    const regEnd = normalizeEndBoundaryVN(activeTerm.internship.registrationEnd);
+    if (regEnd && now > regEnd) {
       throw new AppError(
         "Đã hết thời gian đăng ký Thực tập Doanh nghiệp cho học kỳ này.",
         400,
@@ -876,7 +874,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
       hasPassedInternship: eligibility.status === "PASSED",
       isScorePublished: false,
       canRegisterNew: false,
-      eligibility,
+      eligibility: sanitizeEligibilityForStudent(eligibility),
       diaryStatus: null,
     };
   }
@@ -1280,14 +1278,12 @@ const getSupervisionConfirmationDocument = async ({
     throw new AppError("Không tìm thấy thông tin giảng viên yêu cầu", 404);
   }
 
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: false, userRole });
   const query = {
     lecturerId: lecturer._id,
     status: { $in: ["APPROVED", "INTERNING", "COMPLETED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   if (companyId) {
     query.companyId = companyId;

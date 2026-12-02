@@ -55,7 +55,11 @@ const StudentManagement = () => {
   const { currentTerm, loading: termLoading } = useAcademicTerm();
 
   const fetchStudents = useCallback(async () => {
-    if (termLoading || !currentTerm?._id) return;
+    if (termLoading) return;
+    if (!currentTerm?._id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await studentApi.getAll({

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import thesisApi from '../../api/thesisApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
-import getFileUrl from '../../utils/fileUrlHelper';
+import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
@@ -547,29 +547,29 @@ const TbmThesisEvaluationManagement = () => {
     return <FileText className="w-5 h-5 text-slate-500" />;
   }, []);
 
-  const handlePreviewSubmissionFile = useCallback((sub) => {
+  const handlePreviewSubmissionFile = useCallback(async (sub) => {
     if (!sub?.fileUrl) {
       showToast('Không tìm thấy đường dẫn tệp tài liệu', 'error');
       return;
     }
-    const fullUrl = getFileUrl(sub.fileUrl);
-    window.open(fullUrl, '_blank', 'noopener,noreferrer');
+    try {
+      await openSecuredFile(sub.fileUrl, sub.fileName);
+    } catch (err) {
+      showToast(err.message || 'Không thể mở tệp tài liệu', 'error');
+    }
   }, [showToast]);
 
-  const handleDownloadSubmissionFile = useCallback((e, doc) => {
+  const handleDownloadSubmissionFile = useCallback(async (e, doc) => {
     e.stopPropagation();
     if (!doc?.fileUrl) {
       showToast('Không tìm thấy đường dẫn tệp tài liệu để tải về', 'error');
       return;
     }
-    const fullUrl = getFileUrl(doc.fileUrl);
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.setAttribute('download', doc.fileName || 'file-nop-khoa-luan');
-    link.setAttribute('target', '_blank');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      await downloadSecuredFile(doc.fileUrl, doc.fileName || 'file-nop-khoa-luan');
+    } catch (err) {
+      showToast(err.message || 'Không thể tải tệp tài liệu', 'error');
+    }
   }, [showToast]);
 
   const handleOpenSubmissionModal = useCallback(async (thesis) => {

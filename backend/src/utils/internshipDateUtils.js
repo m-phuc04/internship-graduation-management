@@ -1,3 +1,5 @@
+import { endOfDayVN, VN_OFFSET_MS } from "./vnDateUtils.js";
+
 /**
  * Các hàm tiện ích tính toán thời lượng thực tập, khoảng thời gian các tuần và quy tắc khóa báo cáo (TTDN).
  */
@@ -27,9 +29,7 @@ export const getWeekEndDate = (internshipStartDate, weekNumber, explicitWeekEndD
   if (explicitWeekEndDate) {
     const exp = new Date(explicitWeekEndDate);
     if (!isNaN(exp.getTime())) {
-      const d = new Date(exp);
-      d.setHours(23, 59, 59, 999);
-      return d;
+      return endOfDayVN(exp);
     }
   }
 
@@ -37,22 +37,30 @@ export const getWeekEndDate = (internshipStartDate, weekNumber, explicitWeekEndD
   const start = new Date(internshipStartDate);
   if (isNaN(start.getTime())) return null;
 
-  const endDate = new Date(start);
-  endDate.setDate(endDate.getDate() + (weekNumber * 7 - 1));
-  endDate.setHours(23, 59, 59, 999);
-  return endDate;
+  const shifted = new Date(start.getTime() + VN_OFFSET_MS);
+  const endUtc = new Date(
+    Date.UTC(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth(),
+      shifted.getUTCDate() + (weekNumber * 7 - 1),
+      23,
+      59,
+      59,
+      999,
+    ) - VN_OFFSET_MS,
+  );
+  return endUtc;
 };
 
 /**
  * Kiểm tra xem một tuần thực tập đã kết thúc hay chưa (đã bị khóa).
- * So sánh thời gian hiện tại với thời điểm 23:59:59.999 của weekEndDate.
+ * So sánh thời gian hiện tại với thời điểm 23:59:59.999+07:00 của weekEndDate.
  */
 export const isWeekEnded = (weekEndDate) => {
   if (!weekEndDate) return false;
-  const end = new Date(weekEndDate);
-  if (isNaN(end.getTime())) return false;
-  end.setHours(23, 59, 59, 999);
-  return new Date().getTime() > end.getTime();
+  const end = endOfDayVN(weekEndDate);
+  if (!end) return false;
+  return Date.now() > end.getTime();
 };
 
 /**

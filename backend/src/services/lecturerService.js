@@ -485,7 +485,13 @@ const updateLecturer = async (id, updateData, requestingUser = null) => {
   // Cập nhật các trường thông tin User
   if (fullName !== undefined) user.fullName = fullName.trim();
   if (phone !== undefined) user.phone = phone ? phone.trim() : null;
-  if (isActive !== undefined) user.isActive = Boolean(isActive);
+  if (isActive !== undefined) {
+    const activeBool = Boolean(isActive);
+    user.isActive = activeBool;
+    if (!activeBool) {
+      user.refreshToken = null;
+    }
+  }
   await user.save();
 
   // Cập nhật các trường thông tin Giảng viên
@@ -595,7 +601,10 @@ const toggleLecturerActive = async (id, isActive) => {
   await lecturer.save();
 
   if (lecturer.userId) {
-    await User.findByIdAndUpdate(lecturer.userId, { isActive: activeBool });
+    await User.findByIdAndUpdate(
+      lecturer.userId,
+      activeBool ? { isActive: true } : { isActive: false, refreshToken: null },
+    );
   }
 
   return await Lecturer.findById(lecturer._id).populate({

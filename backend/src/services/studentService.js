@@ -364,8 +364,12 @@ const updateStudent = async (id, updateData) => {
   if (fullName !== undefined) user.fullName = fullName.trim();
   if (phone !== undefined) user.phone = phone ? phone.trim() : null;
   if (isActive !== undefined) {
-    user.isActive = Boolean(isActive);
-    student.isActive = Boolean(isActive);
+    const activeBool = Boolean(isActive);
+    user.isActive = activeBool;
+    student.isActive = activeBool;
+    if (!activeBool) {
+      user.refreshToken = null;
+    }
   }
   await user.save();
 
@@ -397,6 +401,7 @@ const deleteStudent = async (id) => {
   const user = await User.findById(student.userId);
   if (user) {
     user.isActive = false;
+    user.refreshToken = null;
     await user.save();
   }
 
@@ -423,6 +428,9 @@ const toggleStudentActive = async (id, isActive) => {
   const activeState = Boolean(isActive);
   student.isActive = activeState;
   user.isActive = activeState;
+  if (!activeState) {
+    user.refreshToken = null;
+  }
 
   await Promise.all([student.save(), user.save()]);
 

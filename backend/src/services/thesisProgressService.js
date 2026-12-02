@@ -11,6 +11,16 @@ import {
   assertDocTermWritable,
   sameTerm,
 } from "../utils/termGuard.js";
+import { sanitizeThesisForStudent } from "../utils/scoreSanitizer.js";
+
+const sanitizeProgressDocForStudent = (doc) => {
+  if (!doc) return doc;
+  const obj = typeof doc.toObject === "function" ? doc.toObject() : { ...doc };
+  if (obj.thesisId && typeof obj.thesisId === "object" && !obj.thesisId._bsontype) {
+    obj.thesisId = sanitizeThesisForStudent(obj.thesisId);
+  }
+  return obj;
+};
 
 // ====================
 // Allowed Thesis Statuses For Progress / Diary
@@ -258,7 +268,7 @@ const createProgress = async ({
     }
   }
 
-  return await ThesisProgress.findById(progress._id)
+  const created = await ThesisProgress.findById(progress._id)
     .populate({
       path: "studentId",
       populate: { path: "userId", select: "fullName email phone" },
@@ -268,6 +278,7 @@ const createProgress = async ({
       populate: { path: "userId", select: "fullName email phone" },
     })
     .populate("thesisId");
+  return sanitizeProgressDocForStudent(created);
 };
 
 // ====================
@@ -373,7 +384,7 @@ const updateProgress = async ({
 
   await progress.save();
 
-  return await ThesisProgress.findById(progress._id)
+  const updated = await ThesisProgress.findById(progress._id)
     .populate({
       path: "studentId",
       populate: { path: "userId", select: "fullName email phone" },
@@ -383,6 +394,7 @@ const updateProgress = async ({
       populate: { path: "userId", select: "fullName email phone" },
     })
     .populate("thesisId");
+  return sanitizeProgressDocForStudent(updated);
 };
 
 // ====================
@@ -487,7 +499,7 @@ const confirmProgressByStudent2 = async (progressId, userId, { action, rejection
 
   await progress.save();
 
-  return await ThesisProgress.findById(progress._id)
+  const confirmed = await ThesisProgress.findById(progress._id)
     .populate({
       path: "studentId",
       populate: { path: "userId", select: "fullName email phone" },
@@ -497,6 +509,7 @@ const confirmProgressByStudent2 = async (progressId, userId, { action, rejection
       populate: { path: "userId", select: "fullName email phone" },
     })
     .populate("thesisId");
+  return sanitizeProgressDocForStudent(confirmed);
 };
 
 const calculateWeeks = (startDate, endDate) => {
@@ -684,7 +697,7 @@ const getMyThesisProgress = async (userId, academicTermId) => {
 
   return {
     student,
-    thesis: thesisObj,
+    thesis: sanitizeThesisForStudent(thesisObj),
     weeks,
     allWeeks,
     progressList,
@@ -773,7 +786,7 @@ const submitDraftProgress = async (progressId, userId) => {
   }
 
   await progress.save();
-  return progress;
+  return sanitizeProgressDocForStudent(progress);
 };
 
 // ====================
@@ -1040,6 +1053,9 @@ const getProgressByThesis = async (thesisId, requestingUser, academicTermId) => 
     })
     .sort({ weekNumber: 1, submittedAt: -1, createdAt: -1 });
 
+  if (requestingUser?.role === "STUDENT") {
+    return progress.map(sanitizeProgressDocForStudent);
+  }
   return progress;
 };
 
