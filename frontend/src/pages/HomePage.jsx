@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 
 const HomePage = ({ initialMode = 'LOGIN' }) => {
-  const { user, isAuthenticated, loading: authLoading, login, logout } = useAuth();
+  const { user, isAuthenticated, loading: authLoading, login, logout, updateUser } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 

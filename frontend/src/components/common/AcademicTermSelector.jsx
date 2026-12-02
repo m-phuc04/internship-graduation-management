@@ -32,7 +32,7 @@ const AcademicTermSelector = () => {
           <select
             value={currentTerm?._id || ''}
             onChange={(e) => setCurrentTerm(e.target.value)}
-            className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer max-w-40"
+            className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer min-w-48 max-w-64 pr-1"
             aria-label="Chọn học kỳ"
           >
             {terms.map((t) => (
