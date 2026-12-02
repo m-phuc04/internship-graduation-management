@@ -1,7 +1,146 @@
+import mongoose from "mongoose";
 import AcademicTerm, { calculateInternshipGradingDates } from "../models/AcademicTerm.js";
 import Internship from "../models/Internship.js";
 import Thesis from "../models/Thesis.js";
 import AppError from "../utils/AppError.js";
+
+const isValidObjectId = (id) => {
+  if (!id) return false;
+  return mongoose.Types.ObjectId.isValid(String(id));
+};
+
+// ====================
+// Helper dùng chung: Chuẩn hóa & xác thực academicTermId cho truy vấn
+// ====================
+const resolveTargetTermId = async (
+  rawTermId,
+  {
+    allowAll = false,
+    allowDefaultActive = false,
+    required = true,
+    verifyExists = true,
+    userRole = null,
+    allowedAllRoles = ["ADMIN", "TBM"],
+  } = {},
+) => {
+  const normalized =
+    rawTermId && typeof rawTermId === "object" && rawTermId._id
+      ? String(rawTermId._id).trim()
+      : rawTermId !== null && rawTermId !== undefined
+        ? String(rawTermId).trim()
+        : "";
+
+  // Trường hợp truyền tường minh "ALL"
+  if (normalized.toUpperCase() === "ALL") {
+    if (!allowAll) {
+      throw new AppError(
+        "API này không hỗ trợ truy vấn tất cả học kỳ. Vui lòng chọn một học kỳ cụ thể.",
+        400,
+        "ACADEMIC_TERM_ALL_NOT_ALLOWED",
+      );
+    }
+    if (userRole && Array.isArray(allowedAllRoles) && allowedAllRoles.length > 0 && !allowedAllRoles.includes(userRole)) {
+      throw new AppError(
+        "Bạn không có quyền xem dữ liệu của tất cả học kỳ.",
+        403,
+        "FORBIDDEN_ALL_TERMS",
+      );
+    }
+    return { isAll: true, termId: null, term: null };
+  }
+
+  // Trường hợp thiếu / rỗng / "null" / "undefined"
+  if (!normalized || normalized === "null" || normalized === "undefined") {
+    if (allowDefaultActive) {
+      const activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
+      if (activeTerm) {
+        return { isAll: false, termId: activeTerm._id, term: activeTerm };
+      }
+      if (required) {
+        throw new AppError(
+          "Hiện không có học kỳ nào đang hoạt động. Vui lòng chọn học kỳ hoặc liên hệ quản trị viên.",
+          404,
+          "NO_ACTIVE_ACADEMIC_TERM",
+        );
+      }
+      return { isAll: false, termId: null, term: null };
+    }
+
+    if (required) {
+      throw new AppError(
+        "Thiếu thông tin học kỳ (academicTermId).",
+        400,
+        "ACADEMIC_TERM_REQUIRED",
+      );
+    }
+    return { isAll: false, termId: null, term: null };
+  }
+
+  // Kiểm tra định dạng ObjectId
+  if (!isValidObjectId(normalized)) {
+    throw new AppError(
+      "Mã học kỳ (academicTermId) không hợp lệ.",
+      400,
+      "INVALID_ACADEMIC_TERM_ID",
+    );
+  }
+
+  if (verifyExists) {
+    const term = await AcademicTerm.findById(normalized).lean();
+    if (!term) {
+      throw new AppError("Không tìm thấy học kỳ yêu cầu.", 404, "ACADEMIC_TERM_NOT_FOUND");
+    }
+    return { isAll: false, termId: term._id, term };
+  }
+
+  return { isAll: false, termId: new mongoose.Types.ObjectId(normalized), term: null };
+};
+
+// ====================
+// Helper dùng chung: Kiểm tra học kỳ có cho phép ghi dữ liệu hay không (Chặn CLOSED)
+// ====================
+const assertTermIsWritable = async (
+  termIdOrObj,
+  { requireActive = false, actionName = "thực hiện thao tác này" } = {},
+) => {
+  const id =
+    termIdOrObj && typeof termIdOrObj === "object" && termIdOrObj._id
+      ? String(termIdOrObj._id).trim()
+      : termIdOrObj !== null && termIdOrObj !== undefined
+        ? String(termIdOrObj).trim()
+        : "";
+
+  if (!id || !isValidObjectId(id)) {
+    throw new AppError(
+      "Không xác định được học kỳ hợp lệ để thực hiện thao tác.",
+      400,
+      "ACADEMIC_TERM_REQUIRED",
+    );
+  }
+
+  const term = await AcademicTerm.findById(id).lean();
+  if (!term) {
+    throw new AppError("Không tìm thấy học kỳ liên quan.", 404, "ACADEMIC_TERM_NOT_FOUND");
+  }
+
+  if (term.status === "CLOSED") {
+    throw new AppError(
+      `Học kỳ ${term.code || term.name} đã đóng. Không thể ${actionName}.`,
+      403,
+      "TERM_CLOSED",
+    );
+  }
+
+  if (requireActive && term.status !== "ACTIVE") {
+    throw new AppError(
+      `Học kỳ ${term.code || term.name} hiện không ở trạng thái đang hoạt động (ACTIVE). Không thể ${actionName}.`,
+      403,
+      "TERM_NOT_ACTIVE",
+    );
+  }
+
+  return term;
+};
 
 // ====================
 // 1. Lấy danh sách tất cả học kỳ
@@ -59,28 +198,9 @@ const getAllTerms = async ({ status = "", academicYear = "", search = "" } = {})
 };
 
 // ====================
-// 2. Lấy học kỳ hiện tại (Tự động khớp theo ngày hoặc trạng thái ACTIVE)
+// 2. Lấy học kỳ hiện tại (Ưu tiên tuyệt đối trạng thái ACTIVE, không bao giờ trả CLOSED)
 // ====================
-const getCurrentAcademicTerm = async (targetDate = new Date()) => {
-  const date = new Date(targetDate);
-
-  // 1. Tìm học kỳ bao trùm ngày mục tiêu: startDate <= date <= endDate
-  const dateMatchingTerms = await AcademicTerm.find({
-    startDate: { $lte: date },
-    endDate: { $gte: date },
-  })
-    .populate({ path: "createdBy", select: "fullName email role" })
-    .lean();
-
-  if (dateMatchingTerms.length > 0) {
-    const active = dateMatchingTerms.find((t) => t.status === "ACTIVE");
-    if (active) return active;
-    const nonClosed = dateMatchingTerms.find((t) => t.status !== "CLOSED");
-    if (nonClosed) return nonClosed;
-    return dateMatchingTerms[0];
-  }
-
-  // 2. Dự phòng: Tìm học kỳ đang có trạng thái ACTIVE
+const getCurrentAcademicTerm = async () => {
   const activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" })
     .populate({ path: "createdBy", select: "fullName email role" })
     .lean();
@@ -89,11 +209,10 @@ const getCurrentAcademicTerm = async (targetDate = new Date()) => {
     return activeTerm;
   }
 
-  // 3. Báo lỗi nếu không có học kỳ nào phù hợp
   throw new AppError(
-    "Không xác định được học kỳ hiện tại. Vui lòng liên hệ quản trị viên.",
+    "Hiện không có học kỳ nào đang hoạt động. Vui lòng liên hệ quản trị viên.",
     404,
-    "NO_ACTIVE_ACADEMIC_TERM"
+    "NO_ACTIVE_ACADEMIC_TERM",
   );
 };
 
@@ -444,6 +563,13 @@ const toggleThesisRegistrationLock = async (id, { isLocked, newDeadline = null, 
   if (!term) {
     throw new AppError("Không tìm thấy học kỳ", 404);
   }
+  if (term.status === "CLOSED") {
+    throw new AppError(
+      `Học kỳ ${term.code || term.name} đã đóng. Không thể thay đổi trạng thái khóa đăng ký KLTN.`,
+      403,
+      "TERM_CLOSED",
+    );
+  }
 
   if (!term.thesis) {
     term.thesis = {};
@@ -483,14 +609,14 @@ const toggleThesisRegistrationLock = async (id, { isLocked, newDeadline = null, 
 };
 
 // ====================
-// 9. Khởi tạo dữ liệu học kỳ mặc định ban đầu
+// 9. Khởi tạo dữ liệu học kỳ mặc định ban đầu (Chỉ khi DB chưa có học kỳ nào; KHÔNG tự mở lại học kỳ đã đóng)
 // ====================
 const ensureDefaultActiveTerm = async () => {
   try {
-    // Đảm bảo học kỳ HK1-2026-2027 đã tồn tại
-    let hk1 = await AcademicTerm.findOne({ code: "HK1-2026-2027" });
-    if (!hk1) {
-      hk1 = await AcademicTerm.create({
+    const existingCount = await AcademicTerm.countDocuments();
+
+    if (existingCount === 0) {
+      const hk1 = await AcademicTerm.create({
         name: "Học kỳ 1",
         academicYear: "2026-2027",
         code: "HK1-2026-2027",
@@ -514,12 +640,8 @@ const ensureDefaultActiveTerm = async () => {
         },
       });
       console.log("Created default AcademicTerm: HK1-2026-2027 (ACTIVE)");
-    }
 
-    // Đảm bảo học kỳ HK2-2026-2027 đã tồn tại
-    let hk2 = await AcademicTerm.findOne({ code: "HK2-2026-2027" });
-    if (!hk2) {
-      hk2 = await AcademicTerm.create({
+      await AcademicTerm.create({
         name: "Học kỳ 2",
         academicYear: "2026-2027",
         code: "HK2-2026-2027",
@@ -543,39 +665,16 @@ const ensureDefaultActiveTerm = async () => {
         },
       });
       console.log("Created default AcademicTerm: HK2-2026-2027 (UPCOMING)");
+
+      return hk1;
     }
 
-    let activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" });
+    const activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
     if (!activeTerm) {
-      if (hk1) {
-        hk1.status = "ACTIVE";
-        await hk1.save();
-        activeTerm = hk1;
-      } else {
-        hk2.status = "ACTIVE";
-        await hk2.save();
-        activeTerm = hk2;
-      }
-    }
-
-    // Di chuyển an toàn: Liên kết các hồ sơ chưa gán học kỳ vào học kỳ kích hoạt
-    if (activeTerm?._id) {
-      const [iRes, tRes] = await Promise.all([
-        Internship.updateMany(
-          { $or: [{ academicTermId: null }, { academicTermId: { $exists: false } }] },
-          { $set: { academicTermId: activeTerm._id } },
-        ),
-        Thesis.updateMany(
-          { $or: [{ academicTermId: null }, { academicTermId: { $exists: false } }] },
-          { $set: { academicTermId: activeTerm._id } },
-        ),
-      ]);
-
-      if (iRes.modifiedCount > 0 || tRes.modifiedCount > 0) {
-        console.log(
-          `Safe AcademicTerm Migration: Associated ${iRes.modifiedCount} Internships & ${tRes.modifiedCount} Theses to ${activeTerm.code}`,
-        );
-      }
+      console.warn(
+        "AcademicTerm notice: Hiện không có học kỳ nào ở trạng thái ACTIVE. Hệ thống không tự kích hoạt lại học kỳ đã đóng.",
+      );
+      return null;
     }
 
     return activeTerm;
@@ -585,7 +684,12 @@ const ensureDefaultActiveTerm = async () => {
   }
 };
 
+export { isValidObjectId, resolveTargetTermId, assertTermIsWritable };
+
 export default {
+  isValidObjectId,
+  resolveTargetTermId,
+  assertTermIsWritable,
   getAllTerms,
   getCurrentAcademicTerm,
   getActiveTerm,

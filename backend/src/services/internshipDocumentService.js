@@ -11,6 +11,13 @@ import Evaluation from "../models/Evaluation.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import {
+  resolveTargetTerm,
+  termFilter,
+  assertTermIsWritable,
+  assertDocTermWritable,
+  sameTerm,
+} from "../utils/termGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,29 +44,19 @@ const unlinkFileSafe = (fileUrl) => {
 // ==========================================
 
 export const getAllDocuments = async ({ academicTermId = null, search = "" } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
   const query = {
     documentType: { $in: ["DEPARTMENT", null] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.$or = [{ academicTermId }, { academicTermId: null }];
-  }
 
   if (search && search.trim()) {
     const searchRegex = { $regex: search.trim(), $options: "i" };
-    const textFilter = {
-      $or: [
-        { fileName: searchRegex },
-        { title: searchRegex },
-        { description: searchRegex },
-      ],
-    };
-    if (query.$or) {
-      query.$and = [{ $or: query.$or }, textFilter];
-      delete query.$or;
-    } else {
-      query.$or = textFilter.$or;
-    }
+    query.$or = [
+      { fileName: searchRegex },
+      { title: searchRegex },
+      { description: searchRegex },
+    ];
   }
 
   const documents = await InternshipDocument.find(query)
@@ -82,9 +79,18 @@ export const createDocument = async ({
   }
 
   const fileUrl = `/uploads/internship-documents/${file.filename}`;
+  let targetTermId = null;
+  try {
+    const scope = await resolveTargetTerm(academicTermId, { allowDefaultActive: true, required: true });
+    await assertTermIsWritable(scope.termId, "tải lên tài liệu thực tập");
+    targetTermId = scope.termId;
+  } catch (err) {
+    unlinkFileSafe(fileUrl);
+    throw err;
+  }
 
   const doc = await InternshipDocument.create({
-    academicTermId: academicTermId || null,
+    academicTermId: targetTermId,
     documentType: "DEPARTMENT",
     title: typeof title === "string" && title.trim() ? title.trim() : file.originalname,
     fileName: file.originalname,
@@ -104,6 +110,10 @@ export const deleteDocument = async (id, userId = null) => {
     throw new AppError("Không tìm thấy tệp tài liệu để xóa", 404);
   }
 
+  if (doc.academicTermId) {
+    await assertTermIsWritable(doc.academicTermId, "xóa tài liệu thực tập");
+  }
+
   unlinkFileSafe(doc.fileUrl);
   await InternshipDocument.findByIdAndDelete(id);
 
@@ -117,6 +127,7 @@ export const deleteDocument = async (id, userId = null) => {
 // 2.1 Lấy danh sách hồ sơ thực tập đang giám sát (dùng cho dropdown chọn sinh viên/hồ sơ)
 export const getLecturerSupervisedInternships = async (userId, academicTermId = null) => {
   if (!userId) return [];
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findOne({ userId });
   if (!lecturer) {
     return [];
@@ -125,11 +136,8 @@ export const getLecturerSupervisedInternships = async (userId, academicTermId = 
   const query = {
     lecturerId: lecturer._id,
     status: { $nin: ["CANCELLED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   const internships = await Internship.find(query)
     .populate({
@@ -210,11 +218,8 @@ export const getLecturerGuides = async (
     });
   }
 
-  if (academicTermId && academicTermId !== "ALL") {
-    queryConditions.push({
-      $or: [{ academicTermId }, { academicTermId: null }],
-    });
-  }
+  const scope = await resolveTargetTerm(academicTermId);
+  queryConditions.push(termFilter(scope));
 
   if (search && search.trim()) {
     const searchRegex = { $regex: search.trim(), $options: "i" };
@@ -278,32 +283,37 @@ export const createLecturerGuide = async ({
     throw new AppError("Vui lòng chọn tệp tài liệu để tải lên", 400);
   }
 
-  let targetTermId = academicTermId;
-  if (!targetTermId || targetTermId === "ALL") {
-    try {
-      const activeTerm = await academicTermService.getCurrentAcademicTerm();
-      targetTermId = activeTerm?._id || null;
-    } catch {}
-  }
-
+  const fileUrl = `/uploads/internship-documents/${file.filename}`;
+  let targetTermId = null;
   const normalizedScope = scope === "SPECIFIC" ? "SPECIFIC" : "ALL";
   let targetInternshipId = null;
 
-  if (normalizedScope === "SPECIFIC") {
-    if (!internshipId) {
-      throw new AppError("Vui lòng chọn sinh viên / hồ sơ thực tập cụ thể", 400);
-    }
-    const internship = await Internship.findOne({
-      _id: internshipId,
-      lecturerId: lecturer._id,
-    });
-    if (!internship) {
-      throw new AppError("Không tìm thấy hồ sơ thực tập do bạn hướng dẫn", 404);
-    }
-    targetInternshipId = internship._id;
-  }
+  try {
+    const termScope = await resolveTargetTerm(academicTermId, { allowDefaultActive: true, required: true });
+    targetTermId = termScope.termId;
+    await assertTermIsWritable(targetTermId, "tải lên tài liệu hướng dẫn thực tập");
 
-  const fileUrl = `/uploads/internship-documents/${file.filename}`;
+    if (normalizedScope === "SPECIFIC") {
+      if (!internshipId) {
+        throw new AppError("Vui lòng chọn sinh viên / hồ sơ thực tập cụ thể", 400);
+      }
+      const internship = await Internship.findOne({
+        _id: internshipId,
+        lecturerId: lecturer._id,
+      });
+      if (!internship) {
+        throw new AppError("Không tìm thấy hồ sơ thực tập do bạn hướng dẫn", 404);
+      }
+      await assertDocTermWritable(internship, "tải lên tài liệu hướng dẫn thực tập");
+      if (internship.academicTermId && !sameTerm(internship.academicTermId, targetTermId)) {
+        throw new AppError("Hồ sơ thực tập không thuộc học kỳ đang chọn", 400, "TERM_MISMATCH");
+      }
+      targetInternshipId = internship._id;
+    }
+  } catch (err) {
+    unlinkFileSafe(fileUrl);
+    throw err;
+  }
 
   const doc = await InternshipDocument.create({
     academicTermId: targetTermId || null,
@@ -343,10 +353,8 @@ export const createLecturerGuide = async ({
       const queryInternships = {
         lecturerId: lecturer._id,
         status: { $nin: ["CANCELLED"] },
+        academicTermId: targetTermId,
       };
-      if (academicTermId && academicTermId !== "ALL") {
-        queryInternships.academicTermId = academicTermId;
-      }
       const supervisedList = await Internship.find(queryInternships)
         .populate({ path: "studentId", select: "userId" })
         .populate({ path: "secondStudentId", select: "userId" });
@@ -403,6 +411,15 @@ export const updateLecturerGuide = async (
 
   if (!isOwner) {
     throw new AppError("Bạn không có quyền chỉnh sửa tài liệu này", 403);
+  }
+
+  if (doc.academicTermId) {
+    await assertTermIsWritable(doc.academicTermId, "chỉnh sửa tài liệu hướng dẫn thực tập");
+  } else if (doc.internshipId) {
+    const parentIntern = await Internship.findById(doc.internshipId).lean();
+    if (parentIntern) {
+      await assertDocTermWritable(parentIntern, "chỉnh sửa tài liệu hướng dẫn thực tập");
+    }
   }
 
   if (typeof title === "string" && title.trim()) {
@@ -472,10 +489,15 @@ export const deleteLecturerGuide = async (id, userId) => {
     throw new AppError("Bạn không có quyền xóa tài liệu này", 403);
   }
 
+  if (doc.academicTermId) {
+    await assertTermIsWritable(doc.academicTermId, "xóa tài liệu thực tập");
+  }
+
   // Kiểm soát quyền gỡ file theo trạng thái điểm sinh viên nếu là tài liệu nộp
   if (doc.internshipId) {
     const internship = await Internship.findById(doc.internshipId);
     if (internship) {
+      await assertDocTermWritable(internship, "xóa tài liệu thực tập");
       if (internship.isScorePublished || internship.scorePublishStatus === "PUBLISHED") {
         throw new AppError("Không thể gỡ file vì điểm đã được công bố", 400);
       }
@@ -512,14 +534,13 @@ export const getLecturerSubmissions = async (
     return { submissions: [], stats: { totalStudents: 0, submittedCount: 0, notSubmittedCount: 0 }, studentsStatus: [] };
   }
 
-  // 1. Lấy toàn bộ danh sách sinh viên đang giám sát
+  // 1. Lấy toàn bộ danh sách sinh viên đang giám sát trong đúng học kỳ
+  const scope = await resolveTargetTerm(academicTermId);
   const internshipQuery = {
     lecturerId: lecturer._id,
     status: { $nin: ["CANCELLED"] },
+    ...termFilter(scope),
   };
-  if (academicTermId && academicTermId !== "ALL") {
-    internshipQuery.academicTermId = academicTermId;
-  }
 
   const supervisedInternships = await Internship.find(internshipQuery)
     .populate({
@@ -535,18 +556,17 @@ export const getLecturerSubmissions = async (
     .populate("companyId", "name code")
     .sort({ createdAt: -1 });
 
-  // 2. Lấy danh sách submissions
+  const supervisedInternshipIds = supervisedInternships.map((i) => i._id);
+
+  // 2. Lấy danh sách submissions CHỈ thuộc các hồ sơ thực tập trong học kỳ này
   const submissionQuery = {
-    supervisorId: lecturer._id,
     documentType: "SUBMISSION",
+    internshipId: { $in: supervisedInternshipIds },
   };
 
-  if (academicTermId && academicTermId !== "ALL") {
-    submissionQuery.$or = [{ academicTermId }, { academicTermId: null }];
-  }
-
   if (internshipId && internshipId !== "ALL") {
-    submissionQuery.internshipId = internshipId;
+    const allowed = supervisedInternshipIds.some((id) => String(id) === String(internshipId));
+    submissionQuery.internshipId = allowed ? internshipId : { $in: [] };
   }
 
   let submissions = await InternshipDocument.find(submissionQuery)
@@ -568,9 +588,7 @@ export const getLecturerSubmissions = async (
   for (const i of supervisedInternships) {
     if (i.reportFile?.fileUrl) {
       const alreadyInDocs = submissions.some(
-        (s) =>
-          (s.internshipId?._id && s.internshipId._id.toString() === i._id.toString()) ||
-          (s.studentId?._id && i.studentId?._id && s.studentId._id.toString() === i.studentId._id.toString())
+        (s) => s.internshipId?._id && s.internshipId._id.toString() === i._id.toString()
       );
 
       if (!alreadyInDocs) {
@@ -632,14 +650,14 @@ export const getLecturerSubmissions = async (
     return true;
   });
 
-  // Khử trùng lặp file báo cáo cho cùng 1 sinh viên (chỉ giữ bản mới nhất đang có hiệu lực)
-  const seenReportByStudent = new Set();
+  // Khử trùng lặp file báo cáo cho cùng 1 hồ sơ thực tập (chỉ giữ bản mới nhất đang có hiệu lực)
+  const seenReportByInternship = new Set();
   submissions = submissions.filter((s) => {
     if (/báo cáo/i.test(s.category || "")) {
-      const sId = s.studentId?._id ? s.studentId._id.toString() : s.studentId?.toString();
-      if (sId) {
-        if (seenReportByStudent.has(sId)) return false;
-        seenReportByStudent.add(sId);
+      const iId = s.internshipId?._id ? s.internshipId._id.toString() : s.internshipId?.toString();
+      if (iId) {
+        if (seenReportByInternship.has(iId)) return false;
+        seenReportByInternship.add(iId);
       }
     }
     return true;
@@ -806,22 +824,14 @@ export const getStudentGuides = async (
     };
   }
 
-  let targetTermId = academicTermId;
-  if (!targetTermId || targetTermId === "ALL") {
-    try {
-      const activeTerm = await academicTermService.getCurrentAcademicTerm();
-      targetTermId = activeTerm?._id || null;
-    } catch {}
-  }
+  const scope = await resolveTargetTerm(academicTermId);
+  const targetTermId = scope.termId;
 
-  // Tìm hồ sơ thực tập của sinh viên (ưu tiên hồ sơ theo kỳ nếu có, hoặc mới nhất)
+  // Tìm hồ sơ thực tập của sinh viên CHỈ trong học kỳ được chọn (KHÔNG fallback sang học kỳ cũ)
   const internshipQuery = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+    ...termFilter(scope),
   };
-
-  if (targetTermId && targetTermId !== "ALL") {
-    internshipQuery.academicTermId = targetTermId;
-  }
 
   const populateSupervisor = {
     path: "lecturerId",
@@ -829,19 +839,10 @@ export const getStudentGuides = async (
     select: "academicTitle userId lecturerCode",
   };
 
-  let internship = await Internship.findOne(internshipQuery)
+  const internship = await Internship.findOne(internshipQuery)
     .populate(populateSupervisor)
     .populate("companyId", "name code address")
     .sort({ createdAt: -1 });
-
-  if (!internship && targetTermId) {
-    internship = await Internship.findOne({
-      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-    })
-      .populate(populateSupervisor)
-      .populate("companyId", "name code address")
-      .sort({ createdAt: -1 });
-  }
 
   const hasInternship = Boolean(internship);
   const isApproved =
@@ -900,12 +901,8 @@ export const getStudentGuides = async (
 
   const queryConditions = [guideTypeFilter, scopeFilter];
 
-  // 3. Lọc theo học kỳ (nếu có, hoặc tài liệu dùng chung toàn trường không gắn kỳ)
-  if (targetTermId && targetTermId !== "ALL") {
-    queryConditions.push({
-      $or: [{ academicTermId: targetTermId }, { academicTermId: null }],
-    });
-  }
+  // 3. Lọc chặt theo học kỳ đang chọn
+  queryConditions.push(termFilter(scope));
 
   // 4. Tìm kiếm từ khóa nếu người dùng nhập
   if (typeof search === "string" && search.trim()) {
@@ -955,43 +952,22 @@ export const getStudentSubmissions = async (userId, { academicTermId = null } = 
   }
 
   // 1. Xác định học kỳ mục tiêu
-  let targetTermId = academicTermId;
-  if (!targetTermId || targetTermId === "ALL") {
-    try {
-      const activeTerm = await academicTermService.getCurrentAcademicTerm();
-      targetTermId = activeTerm?._id || null;
-    } catch {}
-  }
+  const scope = await resolveTargetTerm(academicTermId);
 
-  // 2. Tìm hồ sơ thực tập đang hoạt động của sinh viên (ưu tiên theo kỳ học hiện tại)
-  const activeQuery = {
+  // 2. Tìm hồ sơ thực tập của sinh viên CHỈ trong học kỳ được chọn (KHÔNG fallback sang học kỳ khác)
+  let internship = await Internship.findOne({
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $in: ["INTERNING", "APPROVED", "PENDING_SUPERVISOR_ACCEPTANCE"] },
-  };
-  if (targetTermId && targetTermId !== "ALL") {
-    activeQuery.academicTermId = targetTermId;
-  }
+    ...termFilter(scope),
+  }).sort({ createdAt: -1 });
 
-  let internship = await Internship.findOne(activeQuery).sort({ createdAt: -1 });
-
-  // Nếu không tìm thấy hồ sơ đang hoạt động theo kỳ, tìm hồ sơ đang hoạt động bất kỳ
-  if (!internship && targetTermId && targetTermId !== "ALL") {
+  // Nếu không có hồ sơ đang thực tập trong kỳ này, tìm hồ sơ hợp lệ (VD: COMPLETED) trong CÙNG học kỳ này
+  if (!internship) {
     internship = await Internship.findOne({
       $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-      status: { $in: ["INTERNING", "APPROVED", "PENDING_SUPERVISOR_ACCEPTANCE"] },
-    }).sort({ createdAt: -1 });
-  }
-
-  // Nếu vẫn không có, tìm hồ sơ hợp lệ mới nhất không bị hủy / từ chối
-  if (!internship) {
-    const fallbackQuery = {
-      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
       status: { $nin: ["CANCELLED", "REJECTED"] },
-    };
-    if (targetTermId && targetTermId !== "ALL") {
-      fallbackQuery.academicTermId = targetTermId;
-    }
-    internship = await Internship.findOne(fallbackQuery).sort({ createdAt: -1 });
+      ...termFilter(scope),
+    }).sort({ createdAt: -1 });
   }
 
   // Nếu không có hồ sơ thực tập nào hợp lệ, sinh viên chưa có tài liệu nào để hiển thị
@@ -1046,9 +1022,13 @@ export const createStudentSubmission = async ({
   title,
   description,
   category,
+  academicTermId = null,
+  internshipId = null,
 }) => {
+  const uploadedFileUrl = file?.filename ? `/uploads/internship-documents/${file.filename}` : null;
   const student = await Student.findOne({ userId }).populate("userId", "fullName");
   if (!student) {
+    unlinkFileSafe(uploadedFileUrl);
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
   }
 
@@ -1056,42 +1036,52 @@ export const createStudentSubmission = async ({
     throw new AppError("Vui lòng chọn tệp tài liệu để nộp", 400);
   }
 
-  // 1. Kiểm tra điều kiện bắt buộc: Phải có hồ sơ thực tập hợp lệ đã được duyệt
-  let activeTermId = null;
+  // 1. Xác định ĐÚNG hồ sơ thực tập thuộc học kỳ đang chọn (KHÔNG fallback sang học kỳ khác)
+  let internship = null;
   try {
-    const activeTerm = await academicTermService.getCurrentAcademicTerm();
-    activeTermId = activeTerm?._id || null;
-  } catch {}
+    if (internshipId) {
+      internship = await Internship.findOne({
+        _id: internshipId,
+        $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+      });
+      if (!internship) {
+        throw new AppError("Không tìm thấy hồ sơ thực tập hợp lệ của bạn.", 404);
+      }
+      if (academicTermId) {
+        const scope = await resolveTargetTerm(academicTermId);
+        if (!sameTerm(internship.academicTermId, scope.termId)) {
+          throw new AppError("Hồ sơ thực tập không thuộc học kỳ đang chọn.", 400, "TERM_MISMATCH");
+        }
+      }
+    } else {
+      const scope = await resolveTargetTerm(academicTermId, { allowDefaultActive: true, required: true });
+      internship = await Internship.findOne({
+        $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+        status: { $in: ["INTERNING", "APPROVED", "PENDING_SUPERVISOR_ACCEPTANCE"] },
+        ...termFilter(scope),
+      }).sort({ createdAt: -1 });
 
-  const activeQuery = {
-    $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-    status: { $in: ["INTERNING", "APPROVED", "PENDING_SUPERVISOR_ACCEPTANCE"] },
-  };
-  if (activeTermId) {
-    activeQuery.academicTermId = activeTermId;
-  }
+      if (!internship) {
+        internship = await Internship.findOne({
+          $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+          status: { $nin: ["CANCELLED", "REJECTED"] },
+          ...termFilter(scope),
+        }).sort({ createdAt: -1 });
+      }
+    }
 
-  let internship = await Internship.findOne(activeQuery).sort({ createdAt: -1 });
+    if (!internship) {
+      throw new AppError(
+        "Bạn chưa đăng ký thực tập doanh nghiệp trong học kỳ này. Vui lòng đăng ký thực tập trước khi nộp file tài liệu.",
+        403,
+      );
+    }
 
-  if (!internship && activeTermId) {
-    internship = await Internship.findOne({
-      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-      status: { $in: ["INTERNING", "APPROVED", "PENDING_SUPERVISOR_ACCEPTANCE"] },
-    }).sort({ createdAt: -1 });
-  }
-
-  if (!internship) {
-    internship = await Internship.findOne({
-      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-      status: { $nin: ["CANCELLED", "REJECTED"] },
-    }).sort({ createdAt: -1 });
-  }
-
-  if (!internship) {
-    throw new AppError(
-      "Bạn chưa đăng ký thực tập doanh nghiệp. Vui lòng đăng ký thực tập trước khi nộp file tài liệu.",
-      403,
-    );
+    // Chặn nộp tài liệu vào học kỳ đã đóng (CLOSED)
+    await assertDocTermWritable(internship, "nộp tài liệu thực tập");
+  } catch (err) {
+    unlinkFileSafe(uploadedFileUrl);
+    throw err;
   }
 
   const isApproved =
@@ -1311,10 +1301,16 @@ export const deleteStudentSubmission = async (id, userId) => {
   const deletedFileUrl = doc.fileUrl;
   const deletedFileName = doc.fileName;
 
+  // Kiểm tra học kỳ của hồ sơ cha không ở trạng thái CLOSED
+  if (doc.academicTermId) {
+    await assertTermIsWritable(doc.academicTermId, "gỡ tài liệu thực tập");
+  }
+
   // Kiểm soát quyền gỡ file theo trạng thái điểm sinh viên
   if (targetInternshipId) {
     const internship = await Internship.findById(targetInternshipId);
     if (internship) {
+      await assertDocTermWritable(internship, "gỡ tài liệu thực tập");
       if (internship.isScorePublished || internship.scorePublishStatus === "PUBLISHED") {
         throw new AppError("Không thể gỡ file vì điểm đã được công bố", 400);
       }

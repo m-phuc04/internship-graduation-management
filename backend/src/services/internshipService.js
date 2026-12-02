@@ -14,6 +14,7 @@ import { logActivity } from "./logService.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter, assertTermIsWritable, assertDocTermWritable } from "../utils/termGuard.js";
 import {
   calculateInternshipWeeks,
   checkInternshipDiaryCompletion,
@@ -49,20 +50,7 @@ const ACTIVE_STATUSES = ["PENDING", "PENDING_SUPERVISOR_ACCEPTANCE", "APPROVED",
 // ====================
 const ensureInternshipTermNotClosed = async (internship, actionName = "thao tác này") => {
   if (!internship) return;
-  let term = null;
-  const termId = internship.academicTermId?._id || internship.academicTermId;
-  if (termId) {
-    term = await AcademicTerm.findById(termId).lean();
-  }
-  if (!term && internship.startDate) {
-    term = await AcademicTerm.findOne({
-      startDate: { $lte: internship.startDate },
-      endDate: { $gte: internship.startDate },
-    }).lean();
-  }
-  if (term && term.status === "CLOSED") {
-    throw new AppError(`Học kỳ đã kết thúc (CLOSED). Không thể thực hiện ${actionName}.`, 400);
-  }
+  await assertDocTermWritable(internship, actionName);
 };
 
 // ====================
@@ -145,9 +133,7 @@ const createInternship = async ({
     throw new AppError("Không tìm thấy học kỳ hoạt động", 404);
   }
 
-  if (activeTerm.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể đăng ký thực tập.", 400);
-  }
+  await assertTermIsWritable(activeTerm._id, { actionName: "đăng ký thực tập" });
 
   // Kiểm tra thời gian mở cổng đăng ký (nếu có cấu hình)
   const now = new Date();
@@ -332,12 +318,8 @@ const getAllInternships = async ({
   status = "",
   academicTermId = "",
 }) => {
-  const query = {};
-
-  // Bộ lọc theo học kỳ
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
+  const query = { ...termFilter(scope) };
 
   // Bộ lọc theo trạng thái
   if (status && status !== "ALL") {
@@ -886,6 +868,7 @@ const completeInternship = async (internshipId, requestingUser) => {
 // Lấy thông tin hồ sơ thực tập của sinh viên đăng nhập (theo học kỳ)
 // ====================
 const getMyInternship = async (userId, academicTermId = null) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const student = await Student.findOne({ userId }).populate({
     path: "userId",
     select: "fullName email phone",
@@ -897,10 +880,8 @@ const getMyInternship = async (userId, academicTermId = null) => {
 
   const query = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+    ...termFilter(scope),
   };
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   const internship = await Internship.findOne(query)
     .sort({ createdAt: -1 })
@@ -1048,11 +1029,8 @@ const getSupervisedInternships = async (
     throw new AppError("Không tìm thấy thông tin hồ sơ giảng viên của tài khoản này", 404);
   }
 
-  const query = { lecturerId: lecturer._id };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId);
+  const query = { lecturerId: lecturer._id, ...termFilter(scope) };
 
   // Tìm kiếm theo MSSV, tên sinh viên, tên doanh nghiệp
   if (search && search.trim()) {
@@ -1119,25 +1097,13 @@ const getSupervisedInternships = async (
     reportMap.get(key).push(rep);
   });
 
-  let currentAcademicTerm = null;
-  if (academicTermId && academicTermId !== "ALL") {
-    currentAcademicTerm = await AcademicTerm.findById(academicTermId).lean();
-  } else {
-    currentAcademicTerm = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
-  }
+  const currentAcademicTerm = scope.term || null;
   const commonReportCycle = currentAcademicTerm?.internship?.reportCycle || 1;
 
-  // Lấy danh sách tài liệu Báo cáo thực tập từ InternshipDocument để đồng bộ trạng thái nộp
-  const studentIds = internships
-    .map((i) => i.studentId?._id || i.studentId)
-    .filter(Boolean);
-
+  // Lấy danh sách tài liệu Báo cáo thực tập từ InternshipDocument CHỈ theo internshipId (không fallback theo studentId để tránh rò rỉ file giữa các kỳ)
   const reportDocs = await InternshipDocument.find({
     documentType: "SUBMISSION",
-    $or: [
-      { internshipId: { $in: internshipIds } },
-      { studentId: { $in: studentIds } },
-    ],
+    internshipId: { $in: internshipIds },
     category: { $regex: /báo cáo/i },
   })
     .sort({ createdAt: -1 })
@@ -1149,10 +1115,6 @@ const getSupervisedInternships = async (
       const key = d.internshipId.toString();
       if (!docMap.has(key)) docMap.set(key, d);
     }
-    if (d.studentId) {
-      const sKey = d.studentId.toString();
-      if (!docMap.has(sKey)) docMap.set(sKey, d);
-    }
   });
 
   const enrichedInternships = internships.map((item) => {
@@ -1161,11 +1123,9 @@ const getSupervisedInternships = async (
     const diaryStatus = checkInternshipDiaryCompletion(itemWithCycle, reports);
     const pretestPassed = Boolean(item.pretest?.isPassed);
 
-    // Chuẩn hóa và fallback file báo cáo nếu chưa có trong internship.reportFile
+    // Chuẩn hóa file báo cáo theo đúng internshipId
     let reportFile = item.reportFile;
-    const fallbackDoc =
-      docMap.get(item._id.toString()) ||
-      (item.studentId?._id ? docMap.get(item.studentId._id.toString()) : null);
+    const fallbackDoc = docMap.get(item._id.toString()) || null;
 
     if ((!reportFile || !reportFile.fileUrl) && fallbackDoc?.fileUrl) {
       reportFile = {
@@ -1216,10 +1176,8 @@ const getSupervisedInternships = async (
   const activeQuery = {
     lecturerId: lecturer._id,
     status: { $in: ["PENDING_SUPERVISOR_ACCEPTANCE", "APPROVED", "INTERNING", "COMPLETED"] },
+    ...termFilter(scope),
   };
-  if (academicTermId && academicTermId !== "ALL") {
-    activeQuery.academicTermId = academicTermId;
-  }
 
   const activeCount = await Internship.countDocuments(activeQuery);
 
@@ -1288,7 +1246,8 @@ const getInternshipById = async (internshipId, requestingUser) => {
   }
 
   const evalDoc = await Evaluation.findOne({
-    targetId: internship.studentId._id,
+    evaluationType: "INTERNSHIP",
+    targetId: internship._id,
   }).lean();
 
   const internshipObj = internship.toObject ? internship.toObject() : internship;
@@ -1434,20 +1393,13 @@ const updateAcademicTermReportCycle = async (termId, requestingUser, reportCycle
     throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
   }
 
-  let term = null;
-  if (termId && termId !== "ALL") {
-    term = await AcademicTerm.findById(termId);
-  }
-  if (!term) {
-    term = await AcademicTerm.findOne({ status: "ACTIVE" });
-  }
+  const scope = await resolveTargetTerm(termId, { allowDefaultActive: true, required: true });
+  const term = await AcademicTerm.findById(scope.termId);
   if (!term) {
     throw new AppError("Không tìm thấy học kỳ hợp lệ để thiết lập chu kỳ nộp nhật ký", 404);
   }
 
-  if (term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể thiết lập chu kỳ nộp nhật ký.", 400);
-  }
+  await assertTermIsWritable(term._id, { actionName: "thiết lập chu kỳ nộp nhật ký" });
 
   if (!term.internship) {
     term.internship = {};
@@ -1535,9 +1487,11 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
   if (internshipId) {
     internship = await Internship.findById(internshipId);
   } else {
+    const scope = await resolveTargetTerm(null, { allowDefaultActive: true, required: true });
     internship = await Internship.findOne({
       studentId: student._id,
       status: { $ne: "CANCELLED" },
+      ...termFilter(scope),
     }).sort({ createdAt: -1 });
   }
 
@@ -1726,9 +1680,11 @@ const deleteReportFile = async ({ internshipId = null, userId, reason = "" }) =>
     if (!student) {
       throw new AppError("Không tìm thấy thông tin sinh viên", 404);
     }
+    const scope = await resolveTargetTerm(null, { allowDefaultActive: true, required: true });
     internship = await Internship.findOne({
       studentId: student._id,
       status: { $ne: "CANCELLED" },
+      ...termFilter(scope),
     })
       .populate({
         path: "studentId",

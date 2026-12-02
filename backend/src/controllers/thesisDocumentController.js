@@ -133,13 +133,15 @@ export const getStudentSubmissions = async (req, res, next) => {
 
 export const createStudentSubmission = async (req, res, next) => {
   try {
-    const { description } = req.body;
+    const { description, academicTermId, thesisId } = req.body;
     const file = req.file;
 
     const doc = await thesisDocumentService.createStudentSubmission({
       userId: getUserId(req),
       file,
       description,
+      academicTermId,
+      thesisId,
     });
 
     res.status(201).json({

@@ -115,7 +115,9 @@ const RegisterThesisPage = () => {
   const fetchStudentProfile = useCallback(async () => {
     setLoadingStudent1(true);
     try {
-      const myThesisRes = await thesisApi.getMyThesis();
+      const myThesisRes = await thesisApi.getMyThesis(
+        currentTerm?._id ? { academicTermId: currentTerm._id } : {},
+      );
       if (myThesisRes.success) {
         setStudent1(myThesisRes.student);
         if (myThesisRes.data && !['REJECTED'].includes(myThesisRes.data.status)) {
@@ -168,7 +170,10 @@ const RegisterThesisPage = () => {
 
     setSearchingStudents(true);
     try {
-      const res = await thesisApi.searchStudents({ query: keyword.trim() });
+      const res = await thesisApi.searchStudents({
+        query: keyword.trim(),
+        ...(currentTerm?._id ? { academicTermId: currentTerm._id } : {}),
+      });
       if (res.success) {
         setTopicSearchResults(res.data || []);
       }

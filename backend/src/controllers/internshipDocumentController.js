@@ -247,13 +247,15 @@ export const getStudentSubmissions = async (req, res, next) => {
 
 export const createStudentSubmission = async (req, res, next) => {
   try {
-    const { title, description, category } = req.body;
+    const { title, description, category, academicTermId, internshipId } = req.body;
     const doc = await internshipDocumentService.createStudentSubmission({
       userId: getUserId(req),
       file: req.file,
       title,
       description,
       category,
+      academicTermId,
+      internshipId,
     });
     res.status(201).json({
       success: true,

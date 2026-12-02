@@ -624,26 +624,26 @@ const TbmThesisManagement = () => {
     setDetailModalOpen(true);
   }, [theses, currentTerm]);
 
-  const thesisCouncilStorageKey = `tbm_thesis_councils_${currentTerm?._id || 'default'}`;
-  const [thesisCouncilMap, setThesisCouncilMap] = useState(() => {
-    try {
-      const saved = localStorage.getItem(thesisCouncilStorageKey);
-      if (saved) return JSON.parse(saved) || {};
-    } catch {}
-    return {};
-  });
+  const thesisCouncilStorageKey = currentTerm?._id ? `tbm_thesis_councils_${currentTerm._id}` : null;
+  const [thesisCouncilMap, setThesisCouncilMap] = useState({});
 
   useEffect(() => {
+    if (!thesisCouncilStorageKey) {
+      setThesisCouncilMap({});
+      return;
+    }
     try {
       const saved = localStorage.getItem(thesisCouncilStorageKey);
-      if (saved) setThesisCouncilMap(JSON.parse(saved) || {});
-    } catch {}
+      setThesisCouncilMap(saved ? JSON.parse(saved) || {} : {});
+    } catch {
+      setThesisCouncilMap({});
+    }
   }, [thesisCouncilStorageKey]);
 
   const getCouncilsList = useCallback(() => {
+    if (!currentTerm?._id) return [];
     try {
-      const storageKey = `tbm_councils_${currentTerm?._id || 'default'}`;
-      const raw = localStorage.getItem(storageKey) || localStorage.getItem('tbm_councils_default');
+      const raw = localStorage.getItem(`tbm_councils_${currentTerm._id}`);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -670,11 +670,12 @@ const TbmThesisManagement = () => {
       thesisIds.forEach((tid) => {
         next[tid] = cIdStr;
       });
-      try {
-        localStorage.setItem(thesisCouncilStorageKey, JSON.stringify(next));
-        localStorage.setItem('tbm_thesis_councils_default', JSON.stringify(next));
-        window.dispatchEvent(new Event('storage'));
-      } catch {}
+      if (thesisCouncilStorageKey) {
+        try {
+          localStorage.setItem(thesisCouncilStorageKey, JSON.stringify(next));
+          window.dispatchEvent(new Event('storage'));
+        } catch {}
+      }
       return next;
     });
     await fetchTheses();
@@ -699,7 +700,7 @@ const TbmThesisManagement = () => {
 
     // Persist to MongoDB
     councilApi.assignThesis({ thesisId, councilId }).catch((err) => {
-      console.warn('Error assigning council to thesis in MongoDB:', err.message);
+      showToast(err?.message || 'Không thể phân công hội đồng cho đề tài', 'error');
     });
 
     setThesisCouncilMap((prev) => {
@@ -709,22 +710,12 @@ const TbmThesisManagement = () => {
       } else {
         delete next[thesisId];
       }
-      try {
-        localStorage.setItem(thesisCouncilStorageKey, JSON.stringify(next));
-        localStorage.setItem('tbm_thesis_councils_default', JSON.stringify(next));
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.startsWith('tbm_thesis_councils_')) {
-            try {
-              const cur = JSON.parse(localStorage.getItem(k) || '{}');
-              if (councilId) cur[thesisId] = councilId;
-              else delete cur[thesisId];
-              localStorage.setItem(k, JSON.stringify(cur));
-            } catch {}
-          }
-        }
-        window.dispatchEvent(new Event('storage'));
-      } catch {}
+      if (thesisCouncilStorageKey) {
+        try {
+          localStorage.setItem(thesisCouncilStorageKey, JSON.stringify(next));
+          window.dispatchEvent(new Event('storage'));
+        } catch {}
+      }
       return next;
     });
   };

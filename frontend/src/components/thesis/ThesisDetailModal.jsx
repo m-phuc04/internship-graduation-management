@@ -165,9 +165,8 @@ const ThesisDetailModal = ({
     }
 
     try {
-      const termId = thesis?.academicTermId?._id || thesis?.academicTermId || 'default';
-      const storageKey = `tbm_councils_${termId}`;
-      const raw = localStorage.getItem(storageKey) || localStorage.getItem('tbm_councils_default');
+      const termId = thesis?.academicTermId?._id || thesis?.academicTermId;
+      const raw = termId ? localStorage.getItem(`tbm_councils_${termId}`) : null;
       if (raw && cIdStr) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {

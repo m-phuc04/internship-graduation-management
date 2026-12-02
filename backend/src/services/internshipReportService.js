@@ -8,6 +8,7 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
 import { logActivity } from "./logService.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter, assertDocTermWritable } from "../utils/termGuard.js";
 import {
   getWeekEndDate,
   isWeekEnded,
@@ -60,20 +61,7 @@ const createReport = async ({
   }
 
   // Kiểm tra nếu học kỳ đã kết thúc (CLOSED)
-  let termDoc = null;
-  const termId = internship.academicTermId?._id || internship.academicTermId;
-  if (termId) {
-    termDoc = await AcademicTerm.findById(termId).lean();
-  }
-  if (!termDoc && internship.startDate) {
-    termDoc = await AcademicTerm.findOne({
-      startDate: { $lte: internship.startDate },
-      endDate: { $gte: internship.startDate },
-    }).lean();
-  }
-  if (termDoc && termDoc.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể tạo hoặc nộp nhật ký thực tập.", 400);
-  }
+  await assertDocTermWritable(internship, "tạo hoặc nộp nhật ký thực tập");
 
   const isApprovedByTBM =
     (Boolean(internship.approvedAt) ||
@@ -298,20 +286,7 @@ const updateReport = async ({
   }
 
   // Kiểm tra nếu học kỳ đã kết thúc (CLOSED)
-  let termDoc = null;
-  const termId = internship.academicTermId?._id || internship.academicTermId;
-  if (termId) {
-    termDoc = await AcademicTerm.findById(termId).lean();
-  }
-  if (!termDoc && internship.startDate) {
-    termDoc = await AcademicTerm.findOne({
-      startDate: { $lte: internship.startDate },
-      endDate: { $gte: internship.startDate },
-    }).lean();
-  }
-  if (termDoc && termDoc.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể chỉnh sửa hoặc nộp nhật ký thực tập.", 400);
-  }
+  await assertDocTermWritable(internship, "chỉnh sửa hoặc nộp nhật ký thực tập");
 
   const isApprovedByTBM =
     (Boolean(internship.approvedAt) ||
@@ -444,9 +419,10 @@ const confirmReportByStudent2 = async () => {
 };
 
 // ====================
-// 4. Sinh viên xem danh sách báo cáo của mình
+// 4. Sinh viên xem danh sách báo cáo của mình (theo đúng học kỳ)
 // ====================
-const getReportsForStudent = async (userId) => {
+const getReportsForStudent = async (userId, { academicTermId } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const student = await Student.findOne({ userId }).populate({
     path: "userId",
     select: "fullName email phone",
@@ -457,6 +433,7 @@ const getReportsForStudent = async (userId) => {
 
   const internship = await Internship.findOne({
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+    ...termFilter(scope),
   })
     .sort({ createdAt: -1 })
     .populate("companyId")
@@ -521,8 +498,9 @@ const getReportsForStudent = async (userId) => {
 // ====================
 const getReportsForLecturer = async (
   userId,
-  { page = 1, limit = 10, search = "", status = "", reportType = "", fileCategory = "" } = {},
+  { page = 1, limit = 10, search = "", status = "", reportType = "", fileCategory = "", academicTermId } = {},
 ) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findOne({ userId }).populate({
     path: "userId",
     select: "fullName email phone",
@@ -531,9 +509,10 @@ const getReportsForLecturer = async (
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
-  // Tìm tất cả hồ sơ thực tập do giảng viên này giám sát
+  // Tìm tất cả hồ sơ thực tập do giảng viên này giám sát trong đúng học kỳ
   const supervisedInternships = await Internship.find({
     lecturerId: lecturer._id,
+    ...termFilter(scope),
   }).select("_id studentId secondStudentId companyId");
 
   const internshipIds = supervisedInternships.map((i) => i._id);
@@ -703,8 +682,15 @@ const getAllReportsForTbm = async ({
   search = "",
   status = "",
   reportType = "",
+  academicTermId,
 } = {}) => {
-  const query = {};
+  const scope = await resolveTargetTerm(academicTermId);
+  const termInternships = await Internship.find({ ...termFilter(scope) }).select("_id").lean();
+  const termInternshipIds = termInternships.map((i) => i._id);
+
+  const query = {
+    internshipId: { $in: termInternshipIds },
+  };
 
   if (status && status.trim()) {
     query.status = status.trim();
@@ -857,22 +843,7 @@ const reviewReport = async (
 
   // Kiểm tra nếu học kỳ đã kết thúc (CLOSED)
   const internship = report.internshipId;
-  if (internship) {
-    let termDoc = null;
-    const termId = internship.academicTermId?._id || internship.academicTermId;
-    if (termId) {
-      termDoc = await AcademicTerm.findById(termId).lean();
-    }
-    if (!termDoc && internship.startDate) {
-      termDoc = await AcademicTerm.findOne({
-        startDate: { $lte: internship.startDate },
-        endDate: { $gte: internship.startDate },
-      }).lean();
-    }
-    if (termDoc && termDoc.status === "CLOSED") {
-      throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể đánh giá báo cáo thực tập.", 400);
-    }
-  }
+  await assertDocTermWritable(internship, "đánh giá báo cáo thực tập");
 
   if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
@@ -1098,6 +1069,8 @@ const unlockDiaryWeek = async ({ internshipId, weekNumber, requestingUser, reaso
     throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
   }
 
+  await assertDocTermWritable(internship, "mở khóa tuần nhật ký thực tập");
+
   // 1. Phân quyền: Chỉ GVHD được phân công giám sát sinh viên này mới được phép mở khóa
   if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
@@ -1193,6 +1166,8 @@ const relockDiaryWeek = async ({ internshipId, weekNumber, requestingUser, reaso
   if (!internship) {
     throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
   }
+
+  await assertDocTermWritable(internship, "khóa lại tuần nhật ký thực tập");
 
   if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });

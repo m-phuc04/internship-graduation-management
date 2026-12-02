@@ -374,8 +374,15 @@ const LecturerThesesPage = () => {
   };
 
   const loadCouncilData = useCallback(async () => {
+    const termId = currentTerm?._id;
+    if (!termId) {
+      setCouncils([]);
+      setCouncilsMap({});
+      setThesisCouncilMap({});
+      setPublishedScores({});
+      return;
+    }
     try {
-      const termId = currentTerm?._id || 'default';
       const storageKey = `tbm_councils_${termId}`;
 
       let loadedCouncils = [];
@@ -383,7 +390,7 @@ const LecturerThesesPage = () => {
 
       // 1. Fetch directly from MongoDB councils collection
       try {
-        const res = await councilApi.getAll({ academicTermId: currentTerm?._id || '' });
+        const res = await councilApi.getAll({ academicTermId: termId });
         if (res.success && Array.isArray(res.data)) {
           apiSuccess = true;
           loadedCouncils = res.data.map((c) => ({
@@ -405,10 +412,8 @@ const LecturerThesesPage = () => {
               : [],
           }));
 
-          // Always synchronize local cache with authoritative MongoDB councils data
           try {
             localStorage.setItem(storageKey, JSON.stringify(loadedCouncils));
-            localStorage.setItem('tbm_councils_default', JSON.stringify(loadedCouncils));
           } catch {}
         }
       } catch (apiErr) {
@@ -432,10 +437,7 @@ const LecturerThesesPage = () => {
           return null;
         };
 
-        loadedCouncils =
-          tryParseCouncils(localStorage.getItem(storageKey)) ||
-          tryParseCouncils(localStorage.getItem('tbm_councils_default')) ||
-          [];
+        loadedCouncils = tryParseCouncils(localStorage.getItem(storageKey)) || [];
       }
 
       const finalCouncils = loadedCouncils;
@@ -449,23 +451,17 @@ const LecturerThesesPage = () => {
       setCouncils(finalCouncils);
       setCouncilsMap(map);
 
-      // 3. Load thesis-council mappings
+      // 3. Load thesis-council mappings CHỈ cho học kỳ hiện tại
       let mergedThesisCouncils = {};
-      try {
-        const defaultTc = JSON.parse(localStorage.getItem('tbm_thesis_councils_default') || '{}');
-        if (defaultTc && typeof defaultTc === 'object') {
-          mergedThesisCouncils = { ...defaultTc };
-        }
-      } catch (e) {}
       try {
         const exactTc = JSON.parse(localStorage.getItem(`tbm_thesis_councils_${termId}`) || '{}');
         if (exactTc && typeof exactTc === 'object') {
-          mergedThesisCouncils = { ...mergedThesisCouncils, ...exactTc };
+          mergedThesisCouncils = { ...exactTc };
         }
       } catch (e) {}
       setThesisCouncilMap(mergedThesisCouncils);
 
-      // 4. Load published scores
+      // 4. Load published scores CHỈ cho học kỳ hiện tại
       let mergedPub = {};
       try {
         const savedPub = JSON.parse(localStorage.getItem(`tbm_published_scores_${termId}`) || '{}');

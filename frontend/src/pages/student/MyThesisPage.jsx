@@ -33,7 +33,8 @@ import {
 
 const MyThesisPage = () => {
   const { user } = useAuth();
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const [searchParams] = useSearchParams();
   const isEvaluationView = searchParams.get('view') === 'evaluation';
   const evaluationSectionRef = useRef(null);
@@ -63,23 +64,31 @@ const MyThesisPage = () => {
   const { showToast } = useToast();
   const navigate = useNavigate();
 
+  useEffect(() => {
+    setThesis(null);
+  }, [currentTerm?._id]);
+
   const fetchMyThesis = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
       const res = await thesisApi.getMyThesis({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res.success) {
         setThesis(res.data || null);
         setStudent(res.student || null);
         setCanRegisterNew(res.canRegisterNew);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải thông tin khóa luận', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [currentTerm?._id, showToast]);
+  }, [termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchMyThesis();
@@ -502,63 +511,20 @@ const MyThesisPage = () => {
   let isCouncilPublished = false;
   let isFinalPublished = false;
 
-  try {
-    let globalPub = {};
-    let thesisPub = {};
+  // Single Source of Truth từ Backend (thesis.publishedScores), không đọc localStorage toàn cục
+  const thesisPub =
+    thesis?.publishedScores && typeof thesis.publishedScores === 'object'
+      ? thesis.publishedScores
+      : {};
 
-    // 1. Direct global published scores
-    const directGlobal =
-      localStorage.getItem('tbm_global_published_scores') ||
-      localStorage.getItem('tbm_published_scores_global');
-    if (directGlobal) {
-      try {
-        const parsed = JSON.parse(directGlobal);
-        if (parsed && typeof parsed === 'object') {
-          globalPub = { ...globalPub, ...parsed };
-        }
-      } catch (e) {}
-    }
-
-    // 2. Scan all localStorage keys
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && (k.startsWith('tbm_published_scores') || k.startsWith('tbm_global_published'))) {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
-          if (parsed && typeof parsed === 'object') {
-            if (parsed['GLOBAL_ALL']) {
-              globalPub = { ...globalPub, ...parsed['GLOBAL_ALL'] };
-            }
-            if (thesis?._id && parsed[thesis._id]) {
-              thesisPub = { ...thesisPub, ...parsed[thesis._id] };
-            }
-            if (parsed.supervisorScore !== undefined) {
-              globalPub = { ...globalPub, ...parsed };
-            }
-          }
-        } catch (e) {}
-      }
-    }
-
-    // 3. From backend database thesis object
-    if (thesis?.publishedScores && typeof thesis.publishedScores === 'object') {
-      thesisPub = { ...thesisPub, ...thesis.publishedScores };
-    }
-
-    isSupervisorPublished = !!(globalPub.supervisorScore || thesisPub.supervisorScore);
-    isReviewerPublished = !!(
-      globalPub.reviewer1Score ||
-      globalPub.reviewerScore ||
-      globalPub.reviewer2Score ||
-      thesisPub.reviewer1Score ||
+  isSupervisorPublished = Boolean(thesisPub.supervisorScore);
+  isReviewerPublished = Boolean(
+    thesisPub.reviewer1Score ||
       thesisPub.reviewerScore ||
       thesisPub.reviewer2Score
-    );
-    isCouncilPublished = !!(globalPub.councilScore || thesisPub.councilScore);
-    isFinalPublished = !!(globalPub.finalScore || thesisPub.finalScore);
-  } catch (e) {
-    // ignore
-  }
+  );
+  isCouncilPublished = Boolean(thesisPub.councilScore);
+  isFinalPublished = Boolean(thesisPub.finalScore);
 
   const hasAnyPublished = isSupervisorPublished || isReviewerPublished || isCouncilPublished || isFinalPublished;
   const isAllPublished = isSupervisorPublished && isReviewerPublished && isCouncilPublished && isFinalPublished;
@@ -756,7 +722,13 @@ const MyThesisPage = () => {
                 {thesis && <StatusBadge status={thesis.status} size="md" />}
               </div>
               <div className="text-xs text-slate-500 font-medium mt-1 flex flex-wrap items-center gap-2">
-                <span>Học kỳ 1 — Năm học 2026 - 2027</span>
+                <span>
+                  {thesis?.academicTermId?.name && thesis?.academicTermId?.academicYear
+                    ? `${thesis.academicTermId.name} — Năm học ${thesis.academicTermId.academicYear}`
+                    : currentTerm?.name && currentTerm?.academicYear
+                      ? `${currentTerm.name} — Năm học ${currentTerm.academicYear}`
+                      : currentTerm?.code || 'Học kỳ hiện tại'}
+                </span>
                 <span>•</span>
                 <span>Khoa Công nghệ Thông tin (IUH)</span>
                 {thesis && (

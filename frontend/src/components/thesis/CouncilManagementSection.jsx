@@ -25,19 +25,21 @@ const CouncilManagementSection = ({
   onBatchAssignCouncil,
   onRefreshTheses,
 }) => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading, isReadOnly } = useAcademicTerm();
   const { showToast } = useToast();
 
-  const storageKey = `tbm_councils_${currentTerm?._id || 'default'}`;
-  const colsStorageKey = `tbm_council_cols_${currentTerm?._id || 'default'}`;
+  const termId = currentTerm?._id || '';
+  const storageKey = termId ? `tbm_councils_${termId}` : null;
+  const colsStorageKey = termId ? `tbm_council_cols_${termId}` : null;
 
   const [councils, setCouncils] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const fetchCouncils = useCallback(async () => {
+    if (termLoading || !termId) return;
     setLoading(true);
     try {
-      const res = await councilApi.getAll({ academicTermId: currentTerm?._id || '' });
+      const res = await councilApi.getAll({ academicTermId: termId });
       if (res.success) {
         const list = (res.data || []).map((c) => ({
           ...c,
@@ -58,17 +60,26 @@ const CouncilManagementSection = ({
             : [],
         }));
         setCouncils(list);
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(list));
-          localStorage.setItem('tbm_councils_default', JSON.stringify(list));
-        } catch {}
+        if (storageKey) {
+          try {
+            localStorage.setItem(storageKey, JSON.stringify(list));
+          } catch {}
+        }
       }
     } catch (err) {
       console.warn('Error fetching councils from MongoDB:', err.message);
     } finally {
       setLoading(false);
     }
-  }, [currentTerm?._id, storageKey]);
+  }, [termLoading, termId, storageKey]);
+
+  useEffect(() => {
+    setCouncils([]);
+    setMasterReportDate('');
+    setMasterReportTime('');
+    setMasterStartTime('08:00');
+    setMasterEndTime('11:30');
+  }, [termId]);
 
   useEffect(() => {
     fetchCouncils();
@@ -76,7 +87,7 @@ const CouncilManagementSection = ({
 
   const [lecturerColumnCount, setLecturerColumnCount] = useState(() => {
     try {
-      const savedCols = localStorage.getItem(colsStorageKey) || localStorage.getItem('tbm_council_cols_default');
+      const savedCols = colsStorageKey ? localStorage.getItem(colsStorageKey) : null;
       if (savedCols) {
         const num = parseInt(savedCols, 10);
         if (!isNaN(num) && num >= 2) return num;
@@ -127,8 +138,12 @@ const CouncilManagementSection = ({
   }, [councils]);
 
   const handleSaveMasterTime = async ({ reportDate, reportStartTime, reportEndTime, reportTime }) => {
+    if (!termId || isReadOnly) {
+      showToast('Không thể cập nhật lịch bảo vệ trong học kỳ đã đóng hoặc chưa xác định học kỳ.', 'warning');
+      return;
+    }
     await councilApi.bulkUpdateDate({
-      academicTermId: currentTerm?._id || '',
+      academicTermId: termId,
       reportDate,
       reportStartTime,
       reportEndTime,
@@ -147,6 +162,10 @@ const CouncilManagementSection = ({
   };
 
   const handleOpenAssignThesesModal = (council) => {
+    if (isReadOnly) {
+      showToast('Học kỳ đã đóng (chế độ chỉ xem). Không thể phân công đề tài.', 'warning');
+      return;
+    }
     if (isCouncilReportTimeExpired(council)) {
       showToast('Phòng hội đồng đã kết thúc thời gian báo cáo, không thể phân công đề tài!', 'warning');
       return;
@@ -156,24 +175,23 @@ const CouncilManagementSection = ({
   };
 
   const handleClearAllCouncils = async () => {
-    if (window.confirm('Bạn có chắc chắn muốn xóa TOÀN BỘ danh sách phòng hội đồng và các phân công liên quan để nhập lại từ đầu không?')) {
+    if (!termId || isReadOnly) {
+      showToast('Không thể xóa hội đồng trong học kỳ đã đóng hoặc chưa xác định học kỳ.', 'warning');
+      return;
+    }
+    if (window.confirm('Bạn có chắc chắn muốn xóa TOÀN BỘ danh sách phòng hội đồng và các phân công liên quan của học kỳ hiện tại không?')) {
       try {
-        await councilApi.clearAll({ academicTermId: currentTerm?._id || '' });
-        localStorage.removeItem(storageKey);
-        localStorage.removeItem('tbm_councils_default');
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && (k.startsWith('tbm_councils_') || k.startsWith('tbm_thesis_councils_') || k.startsWith('tbm_published_scores_') || k.startsWith('tbm_council_cols_'))) {
-            localStorage.removeItem(k);
-          }
+        await councilApi.clearAll({ academicTermId: termId });
+        if (storageKey) {
+          localStorage.setItem(storageKey, JSON.stringify([]));
         }
-        localStorage.setItem(storageKey, JSON.stringify([]));
-        localStorage.setItem('tbm_councils_default', JSON.stringify([]));
-        localStorage.setItem(`tbm_thesis_councils_${currentTerm?._id || 'default'}`, JSON.stringify({}));
-        localStorage.setItem('tbm_thesis_councils_default', JSON.stringify({}));
+        localStorage.setItem(`tbm_thesis_councils_${termId}`, JSON.stringify({}));
         setCouncils([]);
+        if (onRefreshTheses) {
+          await onRefreshTheses();
+        }
         window.dispatchEvent(new Event('storage'));
-        showToast('Đã xóa toàn bộ dữ liệu phòng hội đồng và phân công đề tài!', 'success');
+        showToast('Đã xóa toàn bộ dữ liệu phòng hội đồng và phân công đề tài của học kỳ hiện tại!', 'success');
       } catch (err) {
         showToast(err.message || 'Lỗi khi xóa toàn bộ phòng hội đồng', 'error');
       }
@@ -183,10 +201,11 @@ const CouncilManagementSection = ({
   const handleAddLecturerColumn = () => {
     setLecturerColumnCount((prev) => {
       const next = prev + 1;
-      try {
-        localStorage.setItem(colsStorageKey, String(next));
-        localStorage.setItem('tbm_council_cols_default', String(next));
-      } catch {}
+      if (colsStorageKey) {
+        try {
+          localStorage.setItem(colsStorageKey, String(next));
+        } catch {}
+      }
       showToast(`Đã thêm cột Giảng viên ${next}`, 'info');
       return next;
     });
@@ -265,27 +284,23 @@ const CouncilManagementSection = ({
       try {
         await councilApi.delete(councilId);
 
-        // Clean up any local thesis assignments
-        try {
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (k && (k.startsWith('tbm_thesis_councils') || k.includes('thesis_council'))) {
-              try {
-                const cur = JSON.parse(localStorage.getItem(k) || '{}');
-                let changed = false;
-                Object.keys(cur).forEach((tid) => {
-                  if (String(cur[tid]) === String(councilId)) {
-                    delete cur[tid];
-                    changed = true;
-                  }
-                });
-                if (changed) {
-                  localStorage.setItem(k, JSON.stringify(cur));
-                }
-              } catch {}
+        // Clean up local thesis assignments CHỈ cho học kỳ hiện tại
+        if (termId) {
+          try {
+            const k = `tbm_thesis_councils_${termId}`;
+            const cur = JSON.parse(localStorage.getItem(k) || '{}');
+            let changed = false;
+            Object.keys(cur).forEach((tid) => {
+              if (String(cur[tid]) === String(councilId)) {
+                delete cur[tid];
+                changed = true;
+              }
+            });
+            if (changed) {
+              localStorage.setItem(k, JSON.stringify(cur));
             }
-          }
-        } catch {}
+          } catch {}
+        }
 
         showToast(`Đã xóa ${cleanName}`, 'info');
         await fetchCouncils();

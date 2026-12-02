@@ -812,7 +812,8 @@ const TbmThesisEvaluationManagement = () => {
   };
 
   const handleSavePublishedScores = async (selectedScores, targetThesisIds = null) => {
-    const termId = currentTerm?._id || 'default';
+    const termId = currentTerm?._id;
+    if (!termId) return;
     const key = `tbm_published_scores_${termId}`;
     const updated = { ...publishedScores };
 
@@ -839,25 +840,19 @@ const TbmThesisEvaluationManagement = () => {
       theses.forEach((t) => {
         updated[t._id] = { ...selectedScores };
       });
-      updated['GLOBAL_ALL'] = { ...selectedScores };
     }
+
+    await thesisApi.publishScores({
+      academicTermId: termId,
+      selectedScores,
+      thesisIds: targetThesisIds,
+    });
 
     setPublishedScores(updated);
-    localStorage.setItem(key, JSON.stringify(updated));
-    localStorage.setItem('tbm_published_scores_default', JSON.stringify(updated));
-    localStorage.setItem('tbm_global_published_scores', JSON.stringify(selectedScores));
-    localStorage.setItem('tbm_published_scores_global', JSON.stringify(selectedScores));
-    window.dispatchEvent(new Event('storage'));
-
     try {
-      await thesisApi.publishScores({
-        academicTermId: currentTerm?._id || '',
-        selectedScores,
-        thesisIds: targetThesisIds,
-      });
-    } catch (err) {
-      console.warn('Could not sync published scores to database:', err);
-    }
+      localStorage.setItem(key, JSON.stringify(updated));
+    } catch {}
+    window.dispatchEvent(new Event('storage'));
   };
 
   // Batch Availability of currently published scores for the Hide Scores Modal
@@ -890,7 +885,8 @@ const TbmThesisEvaluationManagement = () => {
   };
 
   const handleHidePublishedScores = async (selectedScoresToHide, targetThesisIds) => {
-    const termId = currentTerm?._id || 'default';
+    const termId = currentTerm?._id;
+    if (!termId) return;
     const key = `tbm_published_scores_${termId}`;
     const updated = { ...publishedScores };
 
@@ -909,26 +905,23 @@ const TbmThesisEvaluationManagement = () => {
       });
     }
 
-    setPublishedScores(updated);
-    localStorage.setItem(key, JSON.stringify(updated));
-    localStorage.setItem('tbm_published_scores_default', JSON.stringify(updated));
-    window.dispatchEvent(new Event('storage'));
+    const hidePayload = {};
+    Object.keys(selectedScoresToHide).forEach((k) => {
+      if (selectedScoresToHide[k]) {
+        hidePayload[k] = false;
+      }
+    });
+    await thesisApi.publishScores({
+      academicTermId: termId,
+      selectedScores: hidePayload,
+      thesisIds: targetThesisIds,
+    });
 
+    setPublishedScores(updated);
     try {
-      const hidePayload = {};
-      Object.keys(selectedScoresToHide).forEach((k) => {
-        if (selectedScoresToHide[k]) {
-          hidePayload[k] = false;
-        }
-      });
-      await thesisApi.publishScores({
-        academicTermId: currentTerm?._id || '',
-        selectedScores: hidePayload,
-        thesisIds: targetThesisIds,
-      });
-    } catch (err) {
-      console.warn('Could not sync hidden scores to database:', err);
-    }
+      localStorage.setItem(key, JSON.stringify(updated));
+    } catch {}
+    window.dispatchEvent(new Event('storage'));
   };
 
   // ==========================================

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import studentApi from '../../api/studentApi';
 import { useToast } from '../../context/ToastContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
 import StatusBadge from '../../components/common/StatusBadge';
 import Pagination from '../../components/common/Pagination';
@@ -49,8 +50,10 @@ const StudentManagement = () => {
   const [actionLoading, setActionLoading] = useState(false);
 
   const { showToast } = useToast();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
 
   const fetchStudents = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
     setLoading(true);
     try {
       const res = await studentApi.getAll({
@@ -61,6 +64,7 @@ const StudentManagement = () => {
         prerequisiteCompleted,
         internshipRegistered,
         thesisRegistered,
+        academicTermId: currentTerm._id,
       });
 
       if (res.success) {
@@ -75,7 +79,7 @@ const StudentManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, search, className, prerequisiteCompleted, internshipRegistered, thesisRegistered, showToast]);
+  }, [page, search, className, prerequisiteCompleted, internshipRegistered, thesisRegistered, termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchStudents();

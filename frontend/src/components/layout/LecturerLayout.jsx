@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import notificationApi from '../../api/notificationApi';
 import LecturerSidebar from './LecturerSidebar';
 import NotificationDropdown from '../common/NotificationDropdown';
+import AcademicTermSelector from '../common/AcademicTermSelector';
 import EmailNotificationModal from '../common/EmailNotificationModal';
 import Footer from './Footer';
 
@@ -171,6 +172,7 @@ const LecturerLayout = () => {
           {/* Bên phải: Thao tác nhanh, thông báo và menu người dùng */}
           <div className="flex items-center gap-3">
             {/* Menu chuông thông báo */}
+            <AcademicTermSelector />
             <NotificationDropdown />
 
             {/* Menu người dùng */}

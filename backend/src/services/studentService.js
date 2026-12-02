@@ -4,6 +4,7 @@ import User from "../models/User.js";
 import Internship from "../models/Internship.js";
 import Thesis from "../models/Thesis.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 import { generateSecurePassword } from "../utils/passwordGenerator.js";
 import emailService from "./emailService.js";
 import emailSettingService from "./emailSettingService.js";
@@ -19,13 +20,44 @@ const getAllStudents = async ({
   prerequisiteCompleted,
   internshipRegistered,
   thesisRegistered,
+  academicTermId = null,
 }) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const limitNum = Math.max(1, parseInt(limit, 10) || 10);
   const skip = (pageNum - 1) * limitNum;
 
+  // Tính tập sinh viên thực sự đã đăng ký TTDN / KLTN trong học kỳ đang chọn
+  const [termInternships, termTheses] = await Promise.all([
+    Internship.find({
+      ...termFilter(scope),
+      status: { $nin: ["REJECTED", "CANCELLED"] },
+    })
+      .select("studentId secondStudentId")
+      .lean(),
+    Thesis.find({
+      ...termFilter(scope),
+      status: { $nin: ["REJECTED", "CANCELLED"] },
+    })
+      .select("studentId secondStudentId")
+      .lean(),
+  ]);
+
+  const internStudentIdSet = new Set();
+  termInternships.forEach((i) => {
+    if (i.studentId) internStudentIdSet.add(String(i.studentId));
+    if (i.secondStudentId) internStudentIdSet.add(String(i.secondStudentId));
+  });
+
+  const thesisStudentIdSet = new Set();
+  termTheses.forEach((t) => {
+    if (t.studentId) thesisStudentIdSet.add(String(t.studentId));
+    if (t.secondStudentId) thesisStudentIdSet.add(String(t.secondStudentId));
+  });
+
   // Xây dựng câu truy vấn lọc sinh viên
   const studentQuery = {};
+  const andConditions = [];
 
   if (className) {
     studentQuery.className = className.trim();
@@ -36,11 +68,19 @@ const getAllStudents = async ({
   }
 
   if (internshipRegistered !== undefined && internshipRegistered !== "") {
-    studentQuery.internshipRegistered = internshipRegistered === "true" || internshipRegistered === true;
+    const isReg = internshipRegistered === "true" || internshipRegistered === true;
+    const ids = Array.from(internStudentIdSet);
+    andConditions.push(isReg ? { _id: { $in: ids } } : { _id: { $nin: ids } });
   }
 
   if (thesisRegistered !== undefined && thesisRegistered !== "") {
-    studentQuery.thesisRegistered = thesisRegistered === "true" || thesisRegistered === true;
+    const isReg = thesisRegistered === "true" || thesisRegistered === true;
+    const ids = Array.from(thesisStudentIdSet);
+    andConditions.push(isReg ? { _id: { $in: ids } } : { _id: { $nin: ids } });
+  }
+
+  if (andConditions.length > 0) {
+    studentQuery.$and = andConditions;
   }
 
   // Tìm kiếm theo MSSV, Lớp hoặc Người dùng (họ tên, email)
@@ -62,7 +102,7 @@ const getAllStudents = async ({
     ];
   }
 
-  const [students, total] = await Promise.all([
+  const [rawStudents, total] = await Promise.all([
     Student.find(studentQuery)
       .populate({
         path: "userId",
@@ -74,6 +114,12 @@ const getAllStudents = async ({
       .lean(),
     Student.countDocuments(studentQuery),
   ]);
+
+  const students = rawStudents.map((s) => ({
+    ...s,
+    internshipRegistered: internStudentIdSet.has(String(s._id)),
+    thesisRegistered: thesisStudentIdSet.has(String(s._id)),
+  }));
 
   const totalPages = Math.ceil(total / limitNum) || 1;
 
@@ -95,9 +141,10 @@ const getAllStudents = async ({
 };
 
 // ====================
-// Lấy thông tin sinh viên theo ID
+// Lấy thông tin sinh viên theo ID (theo học kỳ đang chọn)
 // ====================
-const getStudentById = async (id) => {
+const getStudentById = async (id, academicTermId = null) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
   const student = await Student.findById(id).populate({
     path: "userId",
     select: "fullName email phone isActive createdAt updatedAt",
@@ -107,19 +154,29 @@ const getStudentById = async (id) => {
     throw new AppError("Không tìm thấy sinh viên", 404);
   }
 
-  // Lấy tóm tắt hồ sơ thực tập và khóa luận đang hoạt động nếu có
+  // Lấy tóm tắt hồ sơ thực tập và khóa luận trong học kỳ đang chọn
   const [internship, thesis] = await Promise.all([
-    Internship.findOne({ studentId: student._id })
+    Internship.findOne({
+      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+      status: { $nin: ["REJECTED", "CANCELLED"] },
+      ...termFilter(scope),
+    })
       .populate("companyId", "name code")
       .populate("lecturerId", "lecturerCode")
       .lean(),
-    Thesis.findOne({ studentId: student._id })
+    Thesis.findOne({
+      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+      status: { $nin: ["REJECTED", "CANCELLED"] },
+      ...termFilter(scope),
+    })
       .populate("supervisorId", "lecturerCode")
       .lean(),
   ]);
 
   return {
     ...student.toObject(),
+    internshipRegistered: Boolean(internship),
+    thesisRegistered: Boolean(thesis),
     internshipDetails: internship || null,
     thesisDetails: thesis || null,
   };

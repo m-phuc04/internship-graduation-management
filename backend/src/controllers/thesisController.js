@@ -37,9 +37,11 @@ const createThesis = async (req, res, next) => {
 const lookupStudent = async (req, res, next) => {
   try {
     const { studentCode } = req.params;
+    const { academicTermId } = req.query;
     const result = await thesisService.lookupStudentByCode(
       studentCode,
       req.user?.userId,
+      academicTermId || null,
     );
 
     res.status(200).json({
@@ -57,10 +59,11 @@ const lookupStudent = async (req, res, next) => {
 // ====================
 const searchStudents = async (req, res, next) => {
   try {
-    const { query } = req.query;
+    const { query, academicTermId } = req.query;
     const result = await thesisService.searchStudentsForGroup(
       query,
       req.user?.userId,
+      academicTermId || null,
     );
 
     res.status(200).json({
@@ -78,7 +81,8 @@ const searchStudents = async (req, res, next) => {
 // ====================
 const getAvailableSupervisors = async (req, res, next) => {
   try {
-    const supervisors = await thesisService.getAvailableSupervisors();
+    const { academicTermId } = req.query;
+    const supervisors = await thesisService.getAvailableSupervisors(academicTermId || null);
 
     res.status(200).json({
       success: true,

@@ -39,12 +39,12 @@ export const thesisApi = {
   removeStudent2: (id) =>
     axiosClient.patch(`/theses/${id}/remove-student2`),
 
-  // Get available supervisor lecturers with capacity stats
-  getAvailableSupervisors: () => axiosClient.get('/theses/available-supervisors'),
+  // Get available supervisor lecturers with capacity stats (scoped by academicTermId)
+  getAvailableSupervisors: (params = {}) => axiosClient.get('/theses/available-supervisors', { params }),
 
-  // Lookup student by MSSV for group partner
-  lookupStudent: (studentCode) =>
-    axiosClient.get(`/theses/lookup-student/${studentCode}`),
+  // Lookup student by MSSV for group partner (scoped by academicTermId)
+  lookupStudent: (studentCode, params = {}) =>
+    axiosClient.get(`/theses/lookup-student/${studentCode}`, { params }),
 
   // Search students for group partner from database
   searchStudents: (params) =>

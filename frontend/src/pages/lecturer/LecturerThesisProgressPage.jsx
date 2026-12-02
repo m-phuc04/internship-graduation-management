@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import thesisProgressApi from '../../api/thesisProgressApi';
 import internshipApi from '../../api/internshipApi';
 import { useAuth } from '../../context/AuthContext';
@@ -30,13 +30,15 @@ import {
 const LecturerThesisProgressPage = () => {
   const { user } = useAuth();
   const [lecturerInfo, setLecturerInfo] = useState(null);
-  const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
+  const { currentTerm, terms, setCurrentTerm, loading: termLoading } = useAcademicTerm();
   const isPastTerm = currentTerm?.status !== 'ACTIVE';
+  const fetchReqRef = useRef(0);
 
   useEffect(() => {
+    if (termLoading || !currentTerm?._id) return;
     const fetchLecturerProfile = async () => {
       try {
-        const res = await internshipApi.getSupervised({ limit: 1 });
+        const res = await internshipApi.getSupervised({ limit: 1, academicTermId: currentTerm._id });
         if (res.success && res.lecturer) {
           setLecturerInfo(res.lecturer);
         }
@@ -45,7 +47,7 @@ const LecturerThesisProgressPage = () => {
       }
     };
     fetchLecturerProfile();
-  }, []);
+  }, [termLoading, currentTerm?._id]);
 
   const [theses, setTheses] = useState([]);
   const [selectedThesisId, setSelectedThesisId] = useState('ALL');
@@ -70,21 +72,31 @@ const LecturerThesisProgressPage = () => {
 
   const { showToast } = useToast();
 
+  useEffect(() => {
+    setSelectedThesisId('ALL');
+    setCurrentPage(1);
+    setTheses([]);
+  }, [currentTerm?._id]);
+
   const fetchSupervisedProgress = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
       const res = await thesisProgressApi.getSupervisedTheses({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res.success) {
         setTheses(res.data || []);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách đề tài hướng dẫn', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [currentTerm?._id, showToast]);
+  }, [termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchSupervisedProgress();

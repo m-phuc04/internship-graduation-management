@@ -9,6 +9,7 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import InternshipReport from "../models/InternshipReport.js";
 import InternshipDocument from "../models/InternshipDocument.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 import notificationService from "./notificationService.js";
 import { checkInternshipDiaryCompletion } from "../utils/internshipDateUtils.js";
 
@@ -28,18 +29,12 @@ export const resolveAcademicTermForInternship = async (internship, explicitTermI
     term = await AcademicTerm.findById(explicitTermId).lean();
   }
   if (!term) {
-    term = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
-  }
-  if (!term) {
-    const now = new Date();
-    term = await AcademicTerm.findOne({
-      startDate: { $lte: now },
-      endDate: { $gte: now },
-      status: { $ne: "CLOSED" },
-    }).lean();
-  }
-  if (!term) {
-    term = await AcademicTerm.findOne().sort({ createdAt: -1 }).lean();
+    // Không fallback sang học kỳ ACTIVE/mới nhất: hồ sơ thiếu học kỳ ⇒ từ chối.
+    throw new AppError(
+      "Hồ sơ thực tập chưa được gắn với học kỳ nào nên không thể thực hiện thao tác này.",
+      400,
+      "TERM_MISSING",
+    );
   }
   return term;
 };
@@ -52,7 +47,7 @@ export const validateInternshipGradingWindow = (term, checkDate = new Date()) =>
     throw new AppError("Không tìm thấy thông tin học kỳ để kiểm tra thời gian chấm điểm.", 400);
   }
   if (term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể chấm điểm thực tập.", 400);
+    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể chấm điểm thực tập.", 403, "TERM_CLOSED");
   }
   const internshipCfg = term.internship || {};
   const startRaw = internshipCfg.gradingStart;
@@ -250,8 +245,9 @@ const getEvaluationById = async (evaluationId, requestingUser) => {
 // ====================
 const getEvaluationsForLecturer = async (
   userId,
-  { page = 1, limit = 10, search = "" } = {},
+  { page = 1, limit = 10, search = "", academicTermId } = {},
 ) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findOne({ userId });
   if (!lecturer) {
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
@@ -259,6 +255,7 @@ const getEvaluationsForLecturer = async (
 
   const internships = await Internship.find({
     lecturerId: lecturer._id,
+    ...termFilter(scope),
   }).select("_id");
 
   const internshipIds = internships.map((i) => i._id);
@@ -293,15 +290,13 @@ const getAllEvaluationsForTbm = async ({
   limit = 10,
   search = "",
   status = "",
-  academicTermId = "",
+  academicTermId,
 } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const query = {
     status: { $in: ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE", "COMPLETED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   if (search && search.trim()) {
     const searchRegex = { $regex: search.trim(), $options: "i" };
@@ -323,6 +318,7 @@ const getAllEvaluationsForTbm = async ({
 
     query.$and = [{ status: { $in: ["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE", "COMPLETED"] } }, { $or: searchCondition }];
     delete query.status;
+    // (academicTermId vẫn nằm trong query gốc nên search không rò sang kỳ khác)
   }
 
   const skip = (Number(page) - 1) * Number(limit);
@@ -453,10 +449,13 @@ const tbmDeleteEvaluation = async (targetIdOrEvalId) => {
 
   // Kiểm tra nếu học kỳ đã kết thúc (CLOSED)
   const internship = await Internship.findById(internshipId);
-  if (internship) {
+  if (!internship) {
+    throw new AppError("Không tìm thấy hồ sơ thực tập của kết quả đánh giá.", 404);
+  }
+  {
     const term = await resolveAcademicTermForInternship(internship);
     if (term && term.status === "CLOSED") {
-      throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể xóa kết quả đánh giá.", 400);
+      throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể xóa kết quả đánh giá.", 403, "TERM_CLOSED");
     }
   }
 
@@ -519,7 +518,7 @@ const gradeInternshipByLecturer = async ({
 
   const term = await resolveAcademicTermForInternship(internship);
   if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể chấm điểm thực tập.", 400);
+    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể chấm điểm thực tập.", 403, "TERM_CLOSED");
   }
 
   // Đảm bảo giảng viên này là GVGS được phân công cho hồ sơ thực tập
@@ -707,7 +706,7 @@ const publishInternshipScore = async ({ internshipId, tbmUserId, requestingUser 
 
   const term = await resolveAcademicTermForInternship(internship);
   if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể công bố điểm.", 400);
+    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể công bố điểm.", 403, "TERM_CLOSED");
   }
 
   // Phân quyền: Nếu người thực hiện là GIẢNG VIÊN, phải là GVGS được phân công
@@ -891,7 +890,7 @@ const hideInternshipScore = async ({ id, tbmUserId, reason = "" }) => {
 
   const term = await resolveAcademicTermForInternship(internship);
   if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể ẩn điểm.", 400);
+    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể ẩn điểm.", 403, "TERM_CLOSED");
   }
 
   const evaluation = await Evaluation.findOne({
@@ -1035,7 +1034,7 @@ const republishInternshipScore = async ({ id, tbmUserId, reason = "" }) => {
 
   const term = await resolveAcademicTermForInternship(internship);
   if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể công bố lại điểm.", 400);
+    throw new AppError("Học kỳ đã kết thúc (CLOSED). Không thể công bố lại điểm.", 403, "TERM_CLOSED");
   }
 
   const evaluation = await Evaluation.findOne({

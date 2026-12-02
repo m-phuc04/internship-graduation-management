@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { useToast } from '../../context/ToastContext';
@@ -68,7 +68,8 @@ const formatLecturerDisplay = (title, name) => {
 };
 
 const StudentThesisDocumentsPage = () => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading, isReadOnly } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState('GUIDES'); // 'GUIDES' | 'SUBMISSIONS'
@@ -99,45 +100,62 @@ const StudentThesisDocumentsPage = () => {
   const [deleting, setDeleting] = useState(false);
 
   // Fetch Guides from supervisor
-  const fetchGuides = useCallback(async () => {
+  const fetchGuides = useCallback(async (reqId) => {
+    if (!currentTerm?._id) return;
     try {
       const res = await thesisDocumentApi.getStudentGuides({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
         search,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
         setGuidesData(res.data || { hasThesis: false, thesis: null, supervisor: null, documents: [] });
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải tài liệu hướng dẫn khóa luận', 'error');
     }
   }, [currentTerm?._id, search, showToast]);
 
   // Fetch Submissions
-  const fetchSubmissions = useCallback(async () => {
+  const fetchSubmissions = useCallback(async (reqId) => {
+    if (!currentTerm?._id) return;
     try {
       const res = await thesisDocumentApi.getStudentSubmissions({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
         setSubmissions(res.data || []);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách file đã nộp', 'error');
     }
   }, [currentTerm?._id, showToast]);
 
+  useEffect(() => {
+    setGuidesData({ hasThesis: false, thesis: null, supervisor: null, documents: [] });
+    setSubmissions([]);
+  }, [currentTerm?._id]);
+
   const loadData = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
-    await Promise.all([fetchGuides(), fetchSubmissions()]);
-    setLoading(false);
-  }, [fetchGuides, fetchSubmissions]);
+    await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
+    if (reqId === fetchReqRef.current) setLoading(false);
+  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const handleOpenSubmitModal = () => {
+    if (isReadOnly) {
+      showToast('Học kỳ đã đóng (chế độ chỉ xem). Không thể nộp thêm tài liệu.', 'warning');
+      return;
+    }
     setSelectedFile(null);
     setDescription('');
     setFormError('');
@@ -170,12 +188,18 @@ const StudentThesisDocumentsPage = () => {
       const formData = new FormData();
       formData.append('file', selectedFile);
       formData.append('description', description.trim());
+      if (currentTerm?._id) {
+        formData.append('academicTermId', currentTerm._id);
+      }
+      if (guidesData?.thesis?._id) {
+        formData.append('thesisId', guidesData.thesis._id);
+      }
 
       const res = await thesisDocumentApi.createStudentSubmission(formData);
       if (res?.success) {
         showToast('Nộp file tài liệu khóa luận thành công!', 'success');
         setSubmitModalOpen(false);
-        fetchSubmissions();
+        loadData();
       }
     } catch (err) {
       setFormError(err.response?.data?.message || err.message || 'Lỗi khi nộp file');

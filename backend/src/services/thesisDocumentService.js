@@ -10,6 +10,13 @@ import User from "../models/User.js";
 import ThesisTopic from "../models/ThesisTopic.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import {
+  resolveTargetTerm,
+  termFilter,
+  assertTermIsWritable,
+  assertDocTermWritable,
+  sameTerm,
+} from "../utils/termGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +41,7 @@ const unlinkFileSafe = (fileUrl) => {
 // 1. Get list of theses supervised by lecturer (for selection dropdown)
 export const getLecturerSupervisedTheses = async (userId, academicTermId = null) => {
   if (!userId) return [];
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findOne({ userId });
   if (!lecturer) {
     return [];
@@ -42,11 +50,8 @@ export const getLecturerSupervisedTheses = async (userId, academicTermId = null)
   const query = {
     supervisorId: lecturer._id,
     status: { $nin: ["REJECTED", "CANCELLED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
 
   const theses = await Thesis.find(query)
     .populate({
@@ -79,6 +84,7 @@ export const getLecturerGuides = async (
   { academicTermId = null, search = "", thesisId = null } = {},
 ) => {
   if (!userId) return [];
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findOne({ userId });
   if (!lecturer) {
     return [];
@@ -87,11 +93,8 @@ export const getLecturerGuides = async (
   const query = {
     supervisorId: lecturer._id,
     documentType: "GUIDE",
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.$or = [{ academicTermId }, { academicTermId: null }];
-  }
 
   if (thesisId && thesisId !== "ALL") {
     query.thesisId = thesisId;
@@ -99,19 +102,11 @@ export const getLecturerGuides = async (
 
   if (search && search.trim()) {
     const searchRegex = { $regex: search.trim(), $options: "i" };
-    const textFilter = {
-      $or: [
-        { fileName: searchRegex },
-        { title: searchRegex },
-        { description: searchRegex },
-      ],
-    };
-    if (query.$or) {
-      query.$and = [{ $or: query.$or }, textFilter];
-      delete query.$or;
-    } else {
-      query.$or = textFilter.$or;
-    }
+    query.$or = [
+      { fileName: searchRegex },
+      { title: searchRegex },
+      { description: searchRegex },
+    ];
   }
 
   const docs = await ThesisDocument.find(query)
@@ -140,27 +135,43 @@ export const createLecturerGuide = async ({
     throw new AppError("Vui lòng chọn tệp tài liệu để tải lên", 400);
   }
 
+  const fileUrl = `/uploads/thesis-documents/${file.filename}`;
   const normalizedScope = scope === "SPECIFIC" ? "SPECIFIC" : "ALL";
   let targetThesisId = null;
+  let targetTermId = null;
 
-  if (normalizedScope === "SPECIFIC") {
-    if (!thesisId) {
-      throw new AppError(
-        "Vui lòng chọn đề tài cụ thể khi chọn phạm vi áp dụng riêng",
-        400,
-      );
+  try {
+    const termScope = await resolveTargetTerm(academicTermId, {
+      allowDefaultActive: true,
+      required: true,
+    });
+    targetTermId = termScope.termId;
+    await assertTermIsWritable(targetTermId, "tải lên tài liệu hướng dẫn khóa luận");
+
+    if (normalizedScope === "SPECIFIC") {
+      if (!thesisId) {
+        throw new AppError(
+          "Vui lòng chọn đề tài cụ thể khi chọn phạm vi áp dụng riêng",
+          400,
+        );
+      }
+      const thesis = await Thesis.findById(thesisId);
+      if (!thesis) {
+        throw new AppError("Không tìm thấy đề tài khóa luận được chọn", 404);
+      }
+      await assertDocTermWritable(thesis, "tải lên tài liệu hướng dẫn khóa luận");
+      if (thesis.academicTermId && !sameTerm(thesis.academicTermId, targetTermId)) {
+        throw new AppError("Đề tài khóa luận không thuộc học kỳ đang chọn", 400, "TERM_MISMATCH");
+      }
+      targetThesisId = thesis._id;
     }
-    const thesis = await Thesis.findById(thesisId);
-    if (!thesis) {
-      throw new AppError("Không tìm thấy đề tài khóa luận được chọn", 404);
-    }
-    targetThesisId = thesis._id;
+  } catch (err) {
+    unlinkFileSafe(fileUrl);
+    throw err;
   }
 
-  const fileUrl = `/uploads/thesis-documents/${file.filename}`;
-
   const doc = await ThesisDocument.create({
-    academicTermId: academicTermId || null,
+    academicTermId: targetTermId,
     supervisorId: lecturer._id,
     thesisId: targetThesisId,
     documentType: "GUIDE",
@@ -199,10 +210,8 @@ export const createLecturerGuide = async ({
       const queryTheses = {
         supervisorId: lecturer._id,
         status: { $nin: ["REJECTED", "CANCELLED"] },
+        academicTermId: targetTermId,
       };
-      if (academicTermId && academicTermId !== "ALL") {
-        queryTheses.academicTermId = academicTermId;
-      }
       const supervisedTheses = await Thesis.find(queryTheses)
         .populate({ path: "studentId", select: "userId" })
         .populate({ path: "secondStudentId", select: "userId" });
@@ -251,6 +260,15 @@ export const deleteLecturerGuide = async (id, userId) => {
     throw new AppError("Bạn không có quyền xóa tài liệu của giảng viên khác", 403);
   }
 
+  if (doc.academicTermId) {
+    await assertTermIsWritable(doc.academicTermId, "xóa tài liệu hướng dẫn khóa luận");
+  } else if (doc.thesisId) {
+    const parentThesis = await Thesis.findById(doc.thesisId).lean();
+    if (parentThesis) {
+      await assertDocTermWritable(parentThesis, "xóa tài liệu hướng dẫn khóa luận");
+    }
+  }
+
   unlinkFileSafe(doc.fileUrl);
   await ThesisDocument.findByIdAndDelete(id);
 
@@ -272,12 +290,19 @@ export const getLecturerSubmissions = async (
 
   if (thesisId && thesisId !== "ALL") {
     query.thesisId = thesisId;
+    const thesis = await Thesis.findById(thesisId);
+    if (!thesis) return [];
+
+    if (academicTermId && academicTermId !== "ALL") {
+      const scope = await resolveTargetTerm(academicTermId);
+      if (!sameTerm(thesis.academicTermId, scope.termId)) {
+        return [];
+      }
+    }
 
     // Nếu người dùng không phải Admin/TBM, kiểm tra quyền xem đề tài này
     if (user?.role !== "ADMIN" && user?.role !== "TBM") {
       if (!lecturer) return [];
-      const thesis = await Thesis.findById(thesisId);
-      if (!thesis) return [];
 
       const lecIdStr = lecturer._id.toString();
       const isSupervisor = thesis.supervisorId?.toString() === lecIdStr;
@@ -314,10 +339,19 @@ export const getLecturerSubmissions = async (
       }
     }
   } else {
+    const scope = await resolveTargetTerm(academicTermId);
     if (!lecturer) {
       if (user?.role !== "ADMIN" && user?.role !== "TBM") return [];
+      const termTheses = await Thesis.find({ ...termFilter(scope) }).select("_id").lean();
+      query.thesisId = { $in: termTheses.map((t) => t._id) };
     } else {
-      query.supervisorId = lecturer._id;
+      const termTheses = await Thesis.find({
+        supervisorId: lecturer._id,
+        ...termFilter(scope),
+      })
+        .select("_id")
+        .lean();
+      query.thesisId = { $in: termTheses.map((t) => t._id) };
     }
   }
 
@@ -370,15 +404,13 @@ export const getStudentGuides = async (
     };
   }
 
-  // Tìm đề tài KLTN của sinh viên
+  // Tìm đề tài KLTN của sinh viên CHỈ trong học kỳ đang chọn (KHÔNG fallback sang học kỳ cũ)
+  const scope = await resolveTargetTerm(academicTermId);
   const thesisQuery = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $nin: ["REJECTED", "CANCELLED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    thesisQuery.academicTermId = academicTermId;
-  }
 
   const populateSupervisor = {
     path: "supervisorId",
@@ -386,14 +418,7 @@ export const getStudentGuides = async (
     select: "academicTitle userId",
   };
 
-  let thesis = await Thesis.findOne(thesisQuery).populate(populateSupervisor);
-  if (!thesis && academicTermId) {
-    // Dự phòng tìm kiếm không ràng buộc học kỳ
-    thesis = await Thesis.findOne({
-      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-      status: { $nin: ["REJECTED", "CANCELLED"] },
-    }).populate(populateSupervisor);
-  }
+  const thesis = await Thesis.findOne(thesisQuery).populate(populateSupervisor);
 
   if (!thesis || !thesis.supervisorId) {
     return {
@@ -407,6 +432,7 @@ export const getStudentGuides = async (
   const query = {
     supervisorId: thesis.supervisorId,
     documentType: "GUIDE",
+    ...termFilter(scope),
     $or: [{ scope: "ALL" }, { thesisId: thesis._id }],
   };
 
@@ -454,22 +480,14 @@ export const getStudentSubmissions = async (userId, { academicTermId = null } = 
     return [];
   }
 
+  const scope = await resolveTargetTerm(academicTermId);
   const thesisQuery = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $nin: ["REJECTED", "CANCELLED"] },
+    ...termFilter(scope),
   };
 
-  if (academicTermId && academicTermId !== "ALL") {
-    thesisQuery.academicTermId = academicTermId;
-  }
-
-  let thesis = await Thesis.findOne(thesisQuery);
-  if (!thesis && academicTermId) {
-    thesis = await Thesis.findOne({
-      $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-      status: { $nin: ["REJECTED", "CANCELLED"] },
-    });
-  }
+  const thesis = await Thesis.findOne(thesisQuery);
 
   if (!thesis) {
     return [];
@@ -495,9 +513,13 @@ export const createStudentSubmission = async ({
   userId,
   file,
   description = "",
+  academicTermId = null,
+  thesisId = null,
 }) => {
+  const uploadedFileUrl = file?.filename ? `/uploads/thesis-documents/${file.filename}` : null;
   const student = await Student.findOne({ userId }).populate("userId", "fullName");
   if (!student) {
+    unlinkFileSafe(uploadedFileUrl);
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
   }
 
@@ -505,18 +527,51 @@ export const createStudentSubmission = async ({
     throw new AppError("Vui lòng chọn tệp tài liệu để nộp", 400);
   }
 
-  const thesis = await Thesis.findOne({
-    $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-    status: { $nin: ["REJECTED", "CANCELLED"] },
-  })
-    .populate({ path: "studentId", populate: { path: "userId", select: "fullName" } })
-    .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName" } });
+  let thesis = null;
+  try {
+    if (thesisId) {
+      thesis = await Thesis.findOne({
+        _id: thesisId,
+        $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+        status: { $nin: ["REJECTED", "CANCELLED"] },
+      })
+        .populate({ path: "studentId", populate: { path: "userId", select: "fullName" } })
+        .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName" } });
 
-  if (!thesis) {
-    throw new AppError("Bạn chưa có đề tài khóa luận được duyệt để nộp file", 400);
+      if (!thesis) {
+        throw new AppError("Không tìm thấy đề tài khóa luận hợp lệ của bạn.", 404);
+      }
+      if (academicTermId) {
+        const scope = await resolveTargetTerm(academicTermId);
+        if (!sameTerm(thesis.academicTermId, scope.termId)) {
+          throw new AppError("Đề tài khóa luận không thuộc học kỳ đang chọn.", 400, "TERM_MISMATCH");
+        }
+      }
+    } else {
+      const scope = await resolveTargetTerm(academicTermId, {
+        allowDefaultActive: true,
+        required: true,
+      });
+      thesis = await Thesis.findOne({
+        $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+        status: { $nin: ["REJECTED", "CANCELLED"] },
+        ...termFilter(scope),
+      })
+        .populate({ path: "studentId", populate: { path: "userId", select: "fullName" } })
+        .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName" } });
+    }
+
+    if (!thesis) {
+      throw new AppError("Bạn chưa có đề tài khóa luận hợp lệ trong học kỳ này để nộp file", 400);
+    }
+
+    await assertDocTermWritable(thesis, "nộp tài liệu khóa luận");
+  } catch (err) {
+    unlinkFileSafe(uploadedFileUrl);
+    throw err;
   }
 
-  const fileUrl = `/uploads/thesis-documents/${file.filename}`;
+  const fileUrl = uploadedFileUrl;
 
   const doc = await ThesisDocument.create({
     academicTermId: thesis.academicTermId || null,
@@ -603,6 +658,15 @@ export const deleteStudentSubmission = async (id, userId) => {
 
   if (!isOwner) {
     throw new AppError("Bạn không có quyền xóa file do thành viên khác nộp", 403);
+  }
+
+  if (doc.academicTermId) {
+    await assertTermIsWritable(doc.academicTermId, "gỡ tài liệu khóa luận");
+  } else if (doc.thesisId) {
+    const parentThesis = await Thesis.findById(doc.thesisId).lean();
+    if (parentThesis) {
+      await assertDocTermWritable(parentThesis, "gỡ tài liệu khóa luận");
+    }
   }
 
   unlinkFileSafe(doc.fileUrl);

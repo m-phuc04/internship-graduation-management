@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import thesisProgressApi from '../../api/thesisProgressApi';
 import { useToast } from '../../context/ToastContext';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -34,6 +35,8 @@ import {
 
 const StudentThesisProgressPage = () => {
   const { user } = useAuth();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const { showToast } = useToast();
 
   const [thesis, setThesis] = useState(null);
@@ -140,10 +143,22 @@ const StudentThesisProgressPage = () => {
     return { generatedWeeks: all, allGeneratedWeeks: all };
   };
 
+  useEffect(() => {
+    setThesis(null);
+    setProgressList([]);
+    setWeeks([]);
+    setAllWeeks([]);
+  }, [currentTerm?._id]);
+
   const fetchProgress = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
-      const res = await thesisProgressApi.getMyProgress();
+      const res = await thesisProgressApi.getMyProgress({
+        academicTermId: currentTerm._id,
+      });
+      if (reqId !== fetchReqRef.current) return;
       if (res.success) {
         const fetchedThesis = res.thesis || null;
         setThesis(fetchedThesis);
@@ -183,11 +198,12 @@ const StudentThesisProgressPage = () => {
         }
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải nhật ký khóa luận', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [showToast]);
+  }, [termLoading, currentTerm?._id, showToast]);
 
 
   useEffect(() => {
@@ -529,13 +545,35 @@ const StudentThesisProgressPage = () => {
                 {thesis && <StatusBadge status={thesis.status} size="md" />}
               </div>
               <div className="text-xs text-slate-500 font-medium mt-1 flex flex-wrap items-center gap-2">
-                <span>Học kỳ 1 — Năm học 2026 - 2027</span>
+                <span>
+                  {thesis?.academicTermId?.name && thesis?.academicTermId?.academicYear
+                    ? `${thesis.academicTermId.name} — Năm học ${thesis.academicTermId.academicYear}`
+                    : currentTerm?.name && currentTerm?.academicYear
+                      ? `${currentTerm.name} — Năm học ${currentTerm.academicYear}`
+                      : currentTerm?.code || 'Học kỳ hiện tại'}
+                </span>
                 <span>•</span>
                 <span>Khoa Công nghệ Thông tin (IUH)</span>
-                <span>•</span>
-                <span>Nhóm 2 SV</span>
-                <span>•</span>
-                <span>Thời gian KLTN: 01/08/2026 — 15/01/2027</span>
+                {thesis && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      {thesis.studentCount === 2 || thesis.secondStudentId ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                    </span>
+                  </>
+                )}
+                {(thesis?.startDate || thesis?.academicTermId?.startDate || currentTerm?.startDate) &&
+                  (thesis?.endDate || thesis?.academicTermId?.endDate || currentTerm?.endDate) && (
+                    <>
+                      <span>•</span>
+                      <span>
+                        Thời gian KLTN:{' '}
+                        {new Date(thesis?.startDate || thesis?.academicTermId?.startDate || currentTerm?.startDate).toLocaleDateString('vi-VN')}{' '}
+                        —{' '}
+                        {new Date(thesis?.endDate || thesis?.academicTermId?.endDate || currentTerm?.endDate).toLocaleDateString('vi-VN')}
+                      </span>
+                    </>
+                  )}
               </div>
             </div>
           </div>

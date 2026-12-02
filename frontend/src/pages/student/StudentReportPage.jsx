@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import reportApi from '../../api/reportApi';
 import internshipApi from '../../api/internshipApi';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
 import StudentReportModal from '../../components/reports/StudentReportModal';
@@ -68,6 +69,8 @@ const getDurationWeeks = (internship) => {
 
 const StudentReportPage = () => {
   const { user } = useAuth();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const [reports, setReports] = useState([]);
   const [internship, setInternship] = useState(null);
   const [student, setStudent] = useState(null);
@@ -85,13 +88,22 @@ const StudentReportPage = () => {
 
   const { showToast } = useToast();
 
+  useEffect(() => {
+    setReports([]);
+    setInternship(null);
+  }, [currentTerm?._id]);
+
   const fetchReports = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
       const [reportRes, internRes] = await Promise.allSettled([
-        reportApi.getMyReports(),
-        internshipApi.getMyInternship(),
+        reportApi.getMyReports({ academicTermId: currentTerm._id }),
+        internshipApi.getMyInternship({ academicTermId: currentTerm._id }),
       ]);
+
+      if (reqId !== fetchReqRef.current) return;
 
       let internData = null;
       if (internRes.status === 'fulfilled' && internRes.value?.success) {
@@ -107,11 +119,12 @@ const StudentReportPage = () => {
       }
       setInternship(internData);
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách nhật ký thực tập', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [showToast]);
+  }, [termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchReports();

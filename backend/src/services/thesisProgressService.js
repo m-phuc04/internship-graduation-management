@@ -5,6 +5,7 @@ import Lecturer from "../models/Lecturer.js";
 import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, assertDocTermWritable, sameTerm } from "../utils/termGuard.js";
 
 // ====================
 // Allowed Thesis Statuses For Progress / Diary
@@ -68,6 +69,7 @@ const createProgress = async ({
   userId,
   studentId: explicitStudentId,
   thesisId: explicitThesisId,
+  academicTermId: rawTermId,
   progressType = "WEEKLY",
   weekNumber = null,
   weekStartDate = null,
@@ -92,20 +94,39 @@ const createProgress = async ({
   }
 
   // 2. Identify Active Thesis
+  const populateFields = "studentId secondStudentId supervisorId academicTermId";
   let thesis = null;
   if (explicitThesisId) {
-    thesis = await Thesis.findById(explicitThesisId).populate("studentId secondStudentId supervisorId academicTermId");
+    thesis = await Thesis.findById(explicitThesisId).populate(populateFields);
+    if (thesis && rawTermId) {
+      const scope = await resolveTargetTerm(rawTermId);
+      if (!sameTerm(thesis.academicTermId, scope.termId)) {
+        throw new AppError("Đề tài không thuộc học kỳ đã chọn", 400);
+      }
+    }
   } else {
-    thesis = await Thesis.findOne({
+    const scope = await resolveTargetTerm(rawTermId);
+    const candidates = await Thesis.find({
       $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-      status: {
-        $in: ALLOWED_THESIS_STATUSES_FOR_PROGRESS,
-      },
-    }).populate("studentId secondStudentId supervisorId academicTermId");
+      academicTermId: scope.termId,
+      status: { $in: ALLOWED_THESIS_STATUSES_FOR_PROGRESS },
+    })
+      .sort({ createdAt: -1 })
+      .populate(populateFields);
+    if (candidates.length !== 1) {
+      throw new AppError(
+        candidates.length === 0
+          ? "Không tìm thấy đề tài khóa luận hợp lệ trong học kỳ đã chọn"
+          : "Có nhiều đề tài trong học kỳ này, vui lòng chỉ định thesisId",
+        400,
+      );
+    }
+    thesis = candidates[0];
   }
 
   // 3. Strict Verification of Eligibility
   checkThesisEligibilityForProgress(thesis, student);
+  await assertDocTermWritable(thesis, "tạo nhật ký khóa luận");
 
   // 5. Validate Progress Type & Numbers
   let validWeek = null;
@@ -279,10 +300,7 @@ const updateProgress = async ({
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
 
-  const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
-  if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ của khóa luận này đã kết thúc (CLOSED). Không thể chỉnh sửa nhật ký.", 400);
-  }
+  await assertDocTermWritable(thesis, "chỉnh sửa nhật ký khóa luận");
 
   if (title && title.trim()) progress.title = title.trim();
   if (description !== undefined) progress.description = description ? description.trim() : null;
@@ -386,6 +404,7 @@ const confirmProgressByStudent2 = async (progressId, userId, { action, rejection
 
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
+  await assertDocTermWritable(thesis, "xác nhận nhật ký khóa luận");
 
   // A student cannot confirm their own progress submission
   const isAuthor = (progress.studentId?._id || progress.studentId)?.toString() === student._id.toString();
@@ -516,14 +535,17 @@ const calculateWeeks = (startDate, endDate) => {
 // ====================
 // 4. Student Gets Own Thesis & Progress List
 // ====================
-const getMyThesisProgress = async (userId) => {
+const getMyThesisProgress = async (userId, academicTermId) => {
   const student = await Student.findOne({ userId }).populate("userId");
   if (!student) {
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
   }
 
+  const scope = await resolveTargetTerm(academicTermId);
+
   const thesis = await Thesis.findOne({
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+    academicTermId: scope.termId,
   })
     .sort({ createdAt: -1 })
     .populate({
@@ -699,6 +721,7 @@ const submitDraftProgress = async (progressId, userId) => {
 
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
+  await assertDocTermWritable(thesis, "nộp nhật ký khóa luận");
 
   if (progress.status !== "DRAFT") {
     throw new AppError(`Nhật ký đang ở trạng thái "${progress.status}", không thể nộp lại`, 400);
@@ -748,19 +771,18 @@ const submitDraftProgress = async (progressId, userId) => {
 // ====================
 // 6. Lecturer: Get Supervised Theses & Progress Reports (Only Confirmed / Submitted)
 // ====================
-const getSupervisedThesesProgress = async (userId, academicTermId = '') => {
+const getSupervisedThesesProgress = async (userId, academicTermId) => {
   const lecturer = await Lecturer.findOne({ userId }).populate("userId");
   if (!lecturer) {
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
+  const scope = await resolveTargetTerm(academicTermId);
   const query = {
     supervisorId: lecturer._id,
+    academicTermId: scope.termId,
     status: { $in: ALLOWED_THESIS_STATUSES_FOR_PROGRESS },
   };
-  if (academicTermId && academicTermId !== 'ALL') {
-    query.academicTermId = academicTermId;
-  }
 
   const theses = await Thesis.find(query)
     .sort({ createdAt: -1 })
@@ -873,10 +895,7 @@ const reviewProgress = async (
     throw new AppError(`Đề tài đang ở trạng thái "${thesis.status}", không thể đánh giá nhật ký`, 400);
   }
 
-  const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
-  if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ của khóa luận này đã kết thúc (CLOSED). Giảng viên chỉ được xem lại nhật ký, không thể chỉnh sửa nhận xét hoặc điểm đánh giá.", 400);
-  }
+  await assertDocTermWritable(thesis, "đánh giá nhật ký khóa luận");
 
   // Check Lecturer Access (must be supervisor, TBM, or ADMIN)
   if (userRole !== "TBM" && userRole !== "ADMIN") {
@@ -950,10 +969,15 @@ const reviewProgress = async (
 // ====================
 // 8. Get Progress By Thesis ID (Detail lookup)
 // ====================
-const getProgressByThesis = async (thesisId, requestingUser) => {
+const getProgressByThesis = async (thesisId, requestingUser, academicTermId) => {
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
+  }
+  // Nếu client gửi học kỳ thì phải khớp học kỳ của Thesis cha
+  if (academicTermId) {
+    const scope = await resolveTargetTerm(academicTermId);
+    if (!sameTerm(thesis.academicTermId, scope.termId)) return [];
   }
 
   // If caller is LECTURER, do not return progress if thesis hasn't been approved yet
@@ -1000,6 +1024,7 @@ const updateThesisTimeline = async (thesisId, { startDate, endDate }) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+  await assertDocTermWritable(thesis, "cập nhật thời gian thực hiện khóa luận");
 
   thesis.startDate = start;
   thesis.endDate = end;

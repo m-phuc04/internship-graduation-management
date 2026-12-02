@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams, useLocation } from 'react-router-dom';
 import internshipDocumentApi from '../../api/internshipDocumentApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
@@ -119,7 +119,8 @@ const renderSubmissionStatus = (status) => {
 };
 
 const StudentInternshipDocumentsPage = () => {
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, loading: termLoading, isReadOnly } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -166,12 +167,14 @@ const StudentInternshipDocumentsPage = () => {
   const [deleting, setDeleting] = useState(false);
 
   // Lấy danh sách tài liệu hướng dẫn from supervisor
-  const fetchGuides = useCallback(async () => {
+  const fetchGuides = useCallback(async (reqId) => {
+    if (!currentTerm?._id) return;
     try {
       const res = await internshipDocumentApi.getStudentGuides({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
         search,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
         setGuidesData(
           res.data || {
@@ -185,35 +188,57 @@ const StudentInternshipDocumentsPage = () => {
         );
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải tài liệu hướng dẫn thực tập', 'error');
     }
   }, [currentTerm?._id, search, showToast]);
 
   // Lấy danh sách tài liệu sinh viên đã nộp
-  const fetchSubmissions = useCallback(async () => {
+  const fetchSubmissions = useCallback(async (reqId) => {
+    if (!currentTerm?._id) return;
     try {
       const res = await internshipDocumentApi.getStudentSubmissions({
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
+      if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
         setSubmissions(res.data || []);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách file đã nộp', 'error');
     }
   }, [currentTerm?._id, showToast]);
 
+  useEffect(() => {
+    setGuidesData({
+      hasInternship: false,
+      internship: null,
+      supervisor: null,
+      documents: [],
+      canSubmit: false,
+      submitBlockReason: '',
+    });
+    setSubmissions([]);
+  }, [currentTerm?._id]);
+
   const loadData = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
-    await Promise.all([fetchGuides(), fetchSubmissions()]);
-    setLoading(false);
-  }, [fetchGuides, fetchSubmissions]);
+    await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
+    if (reqId === fetchReqRef.current) setLoading(false);
+  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const handleOpenSubmitModal = () => {
+    if (isReadOnly) {
+      showToast('Học kỳ đã đóng (chế độ chỉ xem). Không thể nộp thêm tài liệu.', 'warning');
+      return;
+    }
     if (!guidesData.canSubmit) {
       showToast(
         guidesData.submitBlockReason ||
@@ -302,6 +327,12 @@ const StudentInternshipDocumentsPage = () => {
       formData.append('file', selectedFile);
       formData.append('title', safeTitle);
       formData.append('category', safeCategory);
+      if (currentTerm?._id) {
+        formData.append('academicTermId', currentTerm._id);
+      }
+      if (guidesData?.internship?._id) {
+        formData.append('internshipId', guidesData.internship._id);
+      }
       if (safeDescription) {
         formData.append('description', safeDescription);
       }

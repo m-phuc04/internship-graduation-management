@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import authApi from '../../api/authApi';
 import StudentSidebar from './StudentSidebar';
 import NotificationDropdown from '../common/NotificationDropdown';
+import AcademicTermSelector from '../common/AcademicTermSelector';
 import EmailNotificationModal from '../common/EmailNotificationModal';
 import Footer from './Footer';
 import IUHLogo from '../common/IUHLogo';
@@ -188,6 +189,7 @@ const StudentLayout = () => {
 
               {/* Bên phải: Thông báo nhanh & hồ sơ người dùng */}
               <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+                <AcademicTermSelector />
                 <NotificationDropdown />
 
                 {/* Menu người dùng */}

@@ -17,7 +17,7 @@ const getAllStudents = async (req, res, next) => {
 
 const getStudentById = async (req, res, next) => {
   try {
-    const student = await studentService.getStudentById(req.params.id);
+    const student = await studentService.getStudentById(req.params.id, req.query.academicTermId || null);
     res.status(200).json({
       success: true,
       message: "Lấy chi tiết sinh viên thành công",

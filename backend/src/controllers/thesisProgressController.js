@@ -124,6 +124,7 @@ const getMyThesisProgress = async (req, res, next) => {
   try {
     const result = await thesisProgressService.getMyThesisProgress(
       req.user.userId,
+      req.query.academicTermId,
     );
 
     res.status(200).json({
@@ -170,7 +171,7 @@ const getSupervisedThesesProgress = async (req, res, next) => {
     const { academicTermId } = req.query;
     const result = await thesisProgressService.getSupervisedThesesProgress(
       req.user.userId,
-      academicTermId || '',
+      academicTermId,
     );
 
     res.status(200).json({
@@ -229,6 +230,7 @@ const getProgressByThesis = async (req, res, next) => {
     const progress = await thesisProgressService.getProgressByThesis(
       req.params.thesisId,
       req.user,
+      req.query.academicTermId,
     );
 
     res.status(200).json({

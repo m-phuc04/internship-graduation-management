@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import reportApi from '../../api/reportApi';
 import internshipApi from '../../api/internshipApi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
 import StatusBadge from '../../components/common/StatusBadge';
 import Pagination from '../../components/common/Pagination';
@@ -50,6 +51,8 @@ const REPORT_STATUS_CONFIG = {
 
 const LecturerReportPage = () => {
   const { user } = useAuth();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
+  const fetchReqRef = useRef(0);
   const [lecturerInfo, setLecturerInfo] = useState(null);
   const [reports, setReports] = useState([]);
   const [pagination, setPagination] = useState(null);
@@ -68,9 +71,16 @@ const LecturerReportPage = () => {
   const { showToast } = useToast();
 
   useEffect(() => {
+    setPage(1);
+    setReports([]);
+    setPagination(null);
+  }, [currentTerm?._id]);
+
+  useEffect(() => {
+    if (termLoading || !currentTerm?._id) return;
     const fetchLecturerProfile = async () => {
       try {
-        const res = await internshipApi.getSupervised({ limit: 1 });
+        const res = await internshipApi.getSupervised({ limit: 1, academicTermId: currentTerm._id });
         if (res.success && res.lecturer) {
           setLecturerInfo(res.lecturer);
         }
@@ -79,9 +89,11 @@ const LecturerReportPage = () => {
       }
     };
     fetchLecturerProfile();
-  }, []);
+  }, [termLoading, currentTerm?._id]);
 
   const fetchReports = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
       const res = await reportApi.getForLecturer({
@@ -90,7 +102,10 @@ const LecturerReportPage = () => {
         search,
         status,
         fileCategory,
+        academicTermId: currentTerm._id,
       });
+
+      if (reqId !== fetchReqRef.current) return;
 
       if (res.success) {
         setReports(res.data || []);
@@ -101,11 +116,12 @@ const LecturerReportPage = () => {
         }
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách báo cáo', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [page, search, status, fileCategory, showToast]);
+  }, [page, search, status, fileCategory, termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchReports();

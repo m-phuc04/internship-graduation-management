@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import lecturerApi from '../../api/lecturerApi';
 import researchFieldApi from '../../api/researchFieldApi';
 import { useToast } from '../../context/ToastContext';
+import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
 import StatusBadge from '../../components/common/StatusBadge';
 import Pagination from '../../components/common/Pagination';
@@ -60,6 +61,7 @@ const LecturerManagement = () => {
   });
 
   const { showToast } = useToast();
+  const { currentTerm, loading: termLoading } = useAcademicTerm();
 
   const fetchFieldRequests = useCallback(async () => {
     setRequestsLoading(true);
@@ -76,6 +78,7 @@ const LecturerManagement = () => {
   }, []);
 
   const fetchLecturers = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
     setLoading(true);
     try {
       const res = await lecturerApi.getAll({
@@ -83,6 +86,7 @@ const LecturerManagement = () => {
         limit: 10,
         search,
         isActive,
+        academicTermId: currentTerm._id,
       });
 
       if (res.success) {
@@ -97,7 +101,7 @@ const LecturerManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, search, isActive, showToast]);
+  }, [page, search, isActive, termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchLecturers();

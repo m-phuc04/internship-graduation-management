@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import evaluationApi from '../../api/evaluationApi';
 import internshipApi from '../../api/internshipApi';
 import { useToast } from '../../context/ToastContext';
@@ -38,8 +38,9 @@ const EVAL_STATUS_FILTERS = [
 ];
 
 const TbmEvaluationManagement = () => {
-  const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
+  const { currentTerm, terms, setCurrentTerm, loading: termLoading } = useAcademicTerm();
   const isTermActive = currentTerm?.status === 'ACTIVE';
+  const fetchReqRef = useRef(0);
 
   // Trạng thái danh sách đánh giá
   const [evaluations, setEvaluations] = useState([]);
@@ -124,30 +125,28 @@ const TbmEvaluationManagement = () => {
     }
   };
 
+  useEffect(() => {
+    setPage(1);
+    setEvaluations([]);
+    setPagination(null);
+  }, [currentTerm?._id]);
+
   const fetchEvaluations = useCallback(async () => {
+    if (termLoading || !currentTerm?._id) return;
+    const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
       let filterStatus = status;
 
-      let res = await evaluationApi.getForTbm({
+      const res = await evaluationApi.getForTbm({
         page,
         limit: 10,
         search,
         status: filterStatus,
-        academicTermId: currentTerm?._id || '',
+        academicTermId: currentTerm._id,
       });
 
-      if ((!res?.success || !res?.data?.length) && currentTerm?._id && !search && !filterStatus) {
-        const fallbackRes = await evaluationApi.getForTbm({
-          page,
-          limit: 10,
-          search,
-          status: filterStatus,
-        });
-        if (fallbackRes?.success && fallbackRes?.data?.length) {
-          res = fallbackRes;
-        }
-      }
+      if (reqId !== fetchReqRef.current) return;
 
       if (res?.success) {
         let list = res.data || [];
@@ -162,11 +161,12 @@ const TbmEvaluationManagement = () => {
         setPagination(res.pagination || null);
       }
     } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
       showToast(err.message || 'Không thể tải danh sách phiếu đánh giá', 'error');
     } finally {
-      setLoading(false);
+      if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [page, search, status, currentTerm?._id, showToast]);
+  }, [page, search, status, termLoading, currentTerm?._id, showToast]);
 
   useEffect(() => {
     fetchEvaluations();

@@ -10,6 +10,7 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
+import { resolveTargetTerm, termFilter, assertTermIsWritable, assertDocTermWritable, sameTerm } from "../utils/termGuard.js";
 import { formatTopicTitle } from "../utils/textUtils.js";
 import { logActivity } from "./logService.js";
 
@@ -340,7 +341,8 @@ const createThesis = async ({
 // ====================
 // Student Lookup by MSSV (for Group Partner Selection)
 // ====================
-const lookupStudentByCode = async (studentCode, requestingUserId = null) => {
+const lookupStudentByCode = async (studentCode, requestingUserId = null, academicTermId = null) => {
+  const scope = await resolveTargetTerm(academicTermId);
   if (!studentCode || !studentCode.trim()) {
     throw new AppError("Vui lòng cung cấp mã số sinh viên (MSSV)", 400);
   }
@@ -360,6 +362,7 @@ const lookupStudentByCode = async (studentCode, requestingUserId = null) => {
 
   // Check if student is already in an active thesis
   const activeThesis = await Thesis.findOne({
+    ...termFilter(scope),
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $in: ACTIVE_THESIS_STATUSES },
   }).select("thesisTitle status");
@@ -389,7 +392,8 @@ const lookupStudentByCode = async (studentCode, requestingUserId = null) => {
 // ====================
 // Get Available Supervisors (Lecturers with Capacity)
 // ====================
-const getAvailableSupervisors = async () => {
+const getAvailableSupervisors = async (academicTermId = null) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturers = await Lecturer.find({ isAvailable: true, isActive: { $ne: false } })
     .populate({
       path: "userId",
@@ -405,6 +409,7 @@ const getAvailableSupervisors = async () => {
   const results = await Promise.all(
     activeLecturers.map(async (lec) => {
       const activeTheses = await Thesis.find({
+        ...termFilter(scope),
         supervisorId: lec._id,
         status: {
           $in: [
@@ -452,6 +457,7 @@ const getAvailableSupervisors = async () => {
 // Get Current Student's Thesis Profile (AcademicTerm-aware)
 // ====================
 const getMyThesis = async (userId, academicTermId = null) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const student = await Student.findOne({ userId }).populate("userId");
   if (!student) {
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
@@ -473,13 +479,9 @@ const getMyThesis = async (userId, academicTermId = null) => {
   }
 
   const query = {
+    ...termFilter(scope),
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
-
   const thesis = await Thesis.findOne(query)
     .sort({ createdAt: -1 })
     .populate({
@@ -549,10 +551,13 @@ const getMyThesis = async (userId, academicTermId = null) => {
 // ====================
 // Get Thesis By Student ID
 // ====================
-const getThesisByStudent = async (studentId) => {
+const getThesisByStudent = async (studentId, academicTermId = null) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const thesis = await Thesis.findOne({
+    ...termFilter(scope),
     $or: [{ studentId }, { secondStudentId: studentId }],
   })
+    .sort({ createdAt: -1 })
     .populate({
       path: "studentId",
       populate: { path: "userId", select: "fullName email phone" },
@@ -608,6 +613,7 @@ const getThesisById = async (id) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   if (
     thesis.status === "REJECTED" &&
     (thesis.scores?.isStudent1Failed || thesis.scores?.isStudent2Failed || (thesis.scores?.finalScore !== null && thesis.scores?.finalScore !== undefined))
@@ -633,11 +639,8 @@ const getAllThesesForTbm = async ({
   status = "",
   academicTermId = "",
 }) => {
-  const query = {};
-
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId);
+  const query = { ...termFilter(scope) };
 
   if (status && status !== "ALL") {
     query.status = status;
@@ -703,7 +706,7 @@ const getAllThesesForTbm = async ({
   }
 
   const skip = (Number(page) - 1) * Number(limit);
-  const statQuery = academicTermId && academicTermId !== "ALL" ? { academicTermId } : {};
+  const statQuery = { ...termFilter(scope) };
 
   const [theses, total, counts] = await Promise.all([
     Thesis.find(query)
@@ -785,6 +788,8 @@ const approveThesis = async (thesisId, { supervisorId = null, tbmUserId }) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
+
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành và không thể phê duyệt lại.", 400);
   }
@@ -865,6 +870,7 @@ const rejectThesis = async (thesisId, { reason = null, tbmUserId = null }) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành và không thể hủy / từ chối.", 400);
@@ -972,6 +978,10 @@ const assignSupervisor = async (thesisId, { supervisorId, tbmUserId }) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  await assertDocTermWritable(thesis, "phân công giảng viên hướng dẫn");
+
+
+
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành và không thể thay đổi giảng viên hướng dẫn.", 400);
   }
@@ -989,9 +999,10 @@ const assignSupervisor = async (thesisId, { supervisorId, tbmUserId }) => {
     throw new AppError("Giảng viên này đã bị vô hiệu hóa, không thể phân công", 400);
   }
 
-  // Check Lecturer Max Capacity (Number of Students)
+  // Check Lecturer Max Capacity (Number of Students) CHỈ trong học kỳ của đề tài này
   const activeTheses = await Thesis.find({
     supervisorId: supervisor._id,
+    academicTermId: thesis.academicTermId,
     _id: { $ne: thesis._id },
     status: {
       $in: [
@@ -1092,6 +1103,10 @@ const assignReviewers = async (
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
+
+  await assertDocTermWritable(thesis, "phân công giảng viên phản biện");
+
 
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành và không thể chỉnh sửa phân công phản biện.", 400);
@@ -1369,13 +1384,18 @@ const assignReviewers = async (
 // TBM: Auto Assign Reviewers By Field (Tự động phân công phản biện theo lĩnh vực)
 // ==========================================
 const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
-  // 1. Tìm các đề tài trong học kỳ (hoặc toàn bộ đề tài đang hoạt động)
+  // 1. BẮT BUỘC xác định đúng học kỳ và kiểm tra không ở trạng thái CLOSED
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "tự động phân công giảng viên phản biện");
+
   const query = {
+    academicTermId: scope.termId,
     status: { $nin: ["REJECTED", "COMPLETED"] },
   };
-  if (academicTermId) {
-    query.academicTermId = academicTermId;
-  }
 
   const allTheses = await Thesis.find(query);
 
@@ -1582,6 +1602,7 @@ const supervisorAcceptThesis = async (thesisId, requestingUser) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   if (thesis.supervisorId._id.toString() !== lecturer._id.toString()) {
     throw new AppError("Bạn không phải là giảng viên được phân công cho đề tài này", 403);
   }
@@ -1664,6 +1685,7 @@ const supervisorRejectThesis = async (thesisId, requestingUser, { reason } = {})
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   if (thesis.supervisorId._id.toString() !== lecturer._id.toString()) {
     throw new AppError("Bạn không phải là giảng viên được phân công cho đề tài này", 403);
@@ -1758,6 +1780,7 @@ const supervisorCancelThesis = async (thesisId, requestingUser, { reason = null 
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
   if (term && term.status === "CLOSED") {
@@ -1902,16 +1925,14 @@ const getThesesForLecturerRole = async (
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
+  const scope = await resolveTargetTerm(academicTermId);
   // Base Query: Theses where lecturer is Supervisor OR Reviewer 1 (PB Kín) OR Reviewer 2 (PB Hội đồng)
   const baseQuery = {
     status: {
       $nin: ["WAITING_FOR_STUDENT2_CONFIRMATION", "WAITING_FOR_SUPERVISOR_REQUEST", "REJECTED"],
     },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    baseQuery.academicTermId = academicTermId;
-  }
 
   if (roleType === "SUPERVISOR") {
     baseQuery.supervisorId = lecturer._id;
@@ -2247,6 +2268,7 @@ const markStudentFail = async (
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   const term = thesis.academicTermId
     ? await AcademicTerm.findById(thesis.academicTermId)
     : null;
@@ -2463,6 +2485,7 @@ const unmarkStudentFail = async (thesisId, { studentIndex, requestingUserId, use
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
   if (term && term.status === "CLOSED") {
@@ -2698,11 +2721,9 @@ const gradeThesisByLecturer = async (
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   // 0. RULE: Permanent Lock if Term is CLOSED
-  const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
-  if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ của khóa luận này đã kết thúc (CLOSED). Giảng viên chỉ được xem lại điểm lịch sử, không thể chỉnh sửa điểm.", 400);
-  }
+  await assertDocTermWritable(thesis, "chấm điểm khóa luận");
 
   // 1. RULE: Permanent Lock if Thesis is COMPLETED or REJECTED
   if (thesis.status === "COMPLETED") {
@@ -3189,6 +3210,7 @@ const evaluateCriteriaBySupervisor = async (
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
   if (term && term.status === "CLOSED") {
     throw new AppError("Học kỳ của khóa luận này đã kết thúc (CLOSED). Giảng viên chỉ được xem lại dữ liệu lịch sử, không thể chỉnh sửa đánh giá tiêu chí.", 400);
@@ -3295,6 +3317,8 @@ const toggleThesisScoreLock = async (thesisId, { roleType = "SUPERVISOR", isLock
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
+
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành (COMPLETED), không thể thay đổi trạng thái khóa.", 400);
   }
@@ -3335,6 +3359,13 @@ const toggleThesisScoreLock = async (thesisId, { roleType = "SUPERVISOR", isLock
 // Toggle All Scores Lock for Assigned Theses
 // ====================
 const toggleAllThesisScoresLock = async ({ academicTermId, roleType = "SUPERVISOR", isLocked, userId }) => {
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "khóa hoặc mở khóa điểm khóa luận");
+
   const lecturer = await Lecturer.findOne({ userId }).populate("userId");
   if (!lecturer) {
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
@@ -3343,8 +3374,7 @@ const toggleAllThesisScoresLock = async ({ academicTermId, roleType = "SUPERVISO
   const lecId = lecturer._id;
   const normalizedRole = roleType?.toUpperCase() || "SUPERVISOR";
 
-  const query = { status: { $ne: "COMPLETED" } };
-  if (academicTermId) query.academicTermId = academicTermId;
+  const query = { status: { $ne: "COMPLETED" }, academicTermId: scope.termId };
 
   let updateField = "";
   if (normalizedRole === "SUPERVISOR" || normalizedRole === "GVHD") {
@@ -3377,15 +3407,13 @@ const toggleAllThesisScoresLock = async ({ academicTermId, roleType = "SUPERVISO
 // 1. Get Theses For Evaluation (AcademicTerm-aware)
 // ====================
 const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTermId = "" } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
   // All active theses with supervisor assigned (including completed/rejected for evaluation records)
   const baseQuery = {
     supervisorId: { $ne: null },
     status: { $nin: ["PENDING_SUPERVISOR_APPROVAL", "SUPERVISOR_REJECTED"] },
+    ...termFilter(scope),
   };
-
-  if (academicTermId && academicTermId !== "ALL") {
-    baseQuery.academicTermId = academicTermId;
-  }
 
   if (status && status !== "ALL") {
     baseQuery.status = status;
@@ -3529,6 +3557,7 @@ const completeThesisEvaluation = async (thesisId, tbmUserId) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   if (!thesis.scores) {
     thesis.scores = {};
@@ -3738,13 +3767,13 @@ const batchCreateTopicsByLecturer = async ({
  * Giảng viên xem danh sách đề tài do mình tạo
  */
 const getMyCreatedTopics = async ({ userId, academicTermId = null, status = null }) => {
+  const scope = await resolveTargetTerm(academicTermId);
   const lecturer = await Lecturer.findOne({ userId });
   if (!lecturer) {
     throw new AppError("Không tìm thấy thông tin giảng viên", 404);
   }
 
-  const query = { supervisorId: lecturer._id };
-  if (academicTermId) query.academicTermId = academicTermId;
+  const query = { supervisorId: lecturer._id, ...termFilter(scope) };
   if (status && status !== "ALL") query.status = status;
 
   return await ThesisTopic.find(query)
@@ -3765,9 +3794,9 @@ const getMyCreatedTopics = async ({ userId, academicTermId = null, status = null
  * TBM xem danh sách tất cả đề tài do các GV gửi lên
  */
 const getTopicsForTbm = async ({ status = null, academicTermId = null, search = "", supervisorId = null }) => {
-  const query = {};
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
+  const query = { ...termFilter(scope) };
   if (status && status !== "ALL") query.status = status;
-  if (academicTermId) query.academicTermId = academicTermId;
   if (supervisorId) query.supervisorId = supervisorId;
 
   if (search && search.trim()) {
@@ -3849,6 +3878,8 @@ const approveTopicByTbm = async (topicId, tbmUserId) => {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
 
+  await assertDocTermWritable(topic, "phê duyệt đề tài khóa luận");
+
   topic.status = "APPROVED";
   topic.approvedAt = new Date();
   topic.approvedBy = tbmUserId || null;
@@ -3895,6 +3926,8 @@ const rejectTopicByTbm = async (topicId, tbmUserId, reason = "") => {
   if (!topic) {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
+
+  await assertDocTermWritable(topic, "từ chối đề tài khóa luận");
 
   topic.status = "REJECTED";
   topic.rejectedAt = new Date();
@@ -3969,6 +4002,8 @@ const updateTopic = async (topicId, userId, updateData = {}, req = null) => {
   if (!topic) {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
+
+  await assertDocTermWritable(topic, "chỉnh sửa đề tài khóa luận");
 
   const user = await User.findById(userId);
   if (!user) {
@@ -4060,6 +4095,8 @@ const requestEditTopicByLecturer = async (topicId, userId, { title, description 
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
 
+  await assertDocTermWritable(topic, "gửi yêu cầu chỉnh sửa đề tài");
+
   // Check ownership (if lecturer role)
   if (lecturer && topic.supervisorId?.toString() !== lecturer._id.toString()) {
     throw new AppError("Bạn không có quyền chỉnh sửa đề tài này", 403);
@@ -4110,6 +4147,8 @@ const requestDeleteTopicByLecturer = async (topicId, userId, { reason = "" } = {
   if (!topic) {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
+
+  await assertDocTermWritable(topic, "gửi yêu cầu xóa đề tài");
 
   if (lecturer && topic.supervisorId?.toString() !== lecturer._id.toString()) {
     throw new AppError("Bạn không có quyền xóa đề tài này", 403);
@@ -4477,6 +4516,8 @@ const deleteTopic = async (topicId, userId, req = null) => {
     throw new AppError("Không tìm thấy đề tài yêu cầu", 404);
   }
 
+  await assertDocTermWritable(topic, "xóa đề tài khóa luận");
+
   const user = await User.findById(userId);
   if (!user) {
     throw new AppError("Người dùng không hợp lệ", 401);
@@ -4745,6 +4786,8 @@ const registerTopicByStudent = async ({
     throw new AppError("Không tìm thấy học kỳ tương ứng với đề tài này", 404);
   }
 
+  await assertTermIsWritable(topicTerm._id, "đăng ký đề tài khóa luận");
+
   // 3. Validate Registration Window & Lock Status for this specific term
   validateThesisRegistrationWindow(topicTerm);
 
@@ -4966,8 +5009,9 @@ const registerTopicByStudent = async ({
 /**
  * Tìm kiếm sinh viên có trong database để ghép nhóm
  */
-const searchStudentsForGroup = async (query, requestingUserId = null) => {
+const searchStudentsForGroup = async (query, requestingUserId = null, academicTermId = null) => {
   if (!query || !query.trim()) return [];
+  const scope = await resolveTargetTerm(academicTermId);
 
   const requestingStudent = requestingUserId
     ? await Student.findOne({ userId: requestingUserId })
@@ -5009,13 +5053,14 @@ const searchStudentsForGroup = async (query, requestingUserId = null) => {
   });
   const allMatches = Array.from(map.values()).slice(0, 10);
 
-  // Check active thesis for each student
+  // Check active thesis for each student CHỈ trong học kỳ đang chọn
   const activeTheses = await Thesis.find({
     $or: [
       { studentId: { $in: allMatches.map((s) => s._id) } },
       { secondStudentId: { $in: allMatches.map((s) => s._id) } },
     ],
     status: { $in: ACTIVE_THESIS_STATUSES },
+    ...termFilter(scope),
   }).select("studentId secondStudentId thesisTitle");
 
   return allMatches.map((s) => {
@@ -5075,25 +5120,27 @@ const DEFAULT_CRITERIA = [
 ];
 
 const seedDefaultCriteria = async (academicTermId = null) => {
-  const count = await ThesisEvaluationCriteria.countDocuments();
+  const scope = await resolveTargetTerm(academicTermId);
+  if (!scope.termId) return;
+  const count = await ThesisEvaluationCriteria.countDocuments({ academicTermId: scope.termId });
   if (count === 0) {
     const docs = DEFAULT_CRITERIA.map((c) => ({
       ...c,
-      academicTermId: academicTermId || null,
+      academicTermId: scope.termId,
     }));
     await ThesisEvaluationCriteria.insertMany(docs);
   }
 };
 
 const getThesisEvaluationCriteria = async ({ academicTermId = null, includeInactive = false } = {}) => {
-  await seedDefaultCriteria(academicTermId);
+  const scope = await resolveTargetTerm(academicTermId);
+  if (scope.termId && scope.term?.status !== "CLOSED") {
+    await seedDefaultCriteria(scope.termId);
+  }
 
-  const query = {};
+  const query = { ...termFilter(scope) };
   if (!includeInactive) {
     query.isActive = true;
-  }
-  if (academicTermId && academicTermId !== "ALL") {
-    query.$or = [{ academicTermId }, { academicTermId: null }];
   }
 
   const criteria = await ThesisEvaluationCriteria.find(query)
@@ -5116,13 +5163,20 @@ const createThesisEvaluationCriteria = async ({
     throw new AppError("Tên tiêu chí không được để trống", 400);
   }
 
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: false,
+    allowDefaultActive: true,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "tạo tiêu chí đánh giá khóa luận");
+
   const criteria = await ThesisEvaluationCriteria.create({
     name: name.trim(),
     description: description ? description.trim() : null,
     isRequired: Boolean(isRequired),
     isActive: isActive !== undefined ? Boolean(isActive) : true,
     order: Number(order) || 0,
-    academicTermId: academicTermId || null,
+    academicTermId: scope.termId,
     createdBy: userId || null,
   });
 
@@ -5133,6 +5187,10 @@ const updateThesisEvaluationCriteria = async (id, data) => {
   const criteria = await ThesisEvaluationCriteria.findById(id);
   if (!criteria) {
     throw new AppError("Không tìm thấy tiêu chí đánh giá", 404);
+  }
+
+  if (criteria.academicTermId) {
+    await assertTermIsWritable(criteria.academicTermId, "cập nhật tiêu chí đánh giá khóa luận");
   }
 
   if (data.name !== undefined) criteria.name = data.name.trim();
@@ -5309,22 +5367,24 @@ const deleteThesisGradingPeriod = async (id) => {
 };
 
 const processExpiredGradingPeriods = async (academicTermId) => {
-  const now = new Date();
-  const query = {
-    endDate: { $lt: now },
-  };
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "xử lý đợt chấm điểm quá hạn");
 
-  const expiredPeriods = await ThesisGradingPeriod.find(query);
+  const now = new Date();
+  const expiredPeriods = await ThesisGradingPeriod.find({
+    academicTermId: scope.termId,
+    endDate: { $lt: now },
+  });
   if (expiredPeriods.length === 0) {
     return { processedThesesCount: 0, failedTheses: [] };
   }
 
-  const termIds = expiredPeriods.map((p) => p.academicTermId);
   const incompleteTheses = await Thesis.find({
-    academicTermId: { $in: termIds },
+    academicTermId: scope.termId,
     status: { $in: ["APPROVED", "ASSIGNED_REVIEWERS", "IN_PROGRESS", "SUBMITTED"] },
     $or: [
       { "scores.supervisorScore": null },
@@ -5353,13 +5413,17 @@ const processExpiredGradingPeriods = async (academicTermId) => {
 };
 
 // ====================
-// Publish Scores (TBM)
+// Publish Scores (TBM) - BẮT BUỘC theo học kỳ cụ thể, chặn CLOSED
 // ====================
 const publishScores = async ({ academicTermId, selectedScores }) => {
-  const query = {};
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "công bố hoặc ẩn điểm khóa luận");
+
+  const query = { academicTermId: scope.termId };
 
   const update = {
     $set: {
@@ -5402,6 +5466,8 @@ const respondStudent2Invitation = async (thesisId, userId, action) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
+  await assertDocTermWritable(thesis, "phản hồi lời mời ghép nhóm khóa luận");
 
   if (
     !thesis.secondStudentId ||
@@ -5515,6 +5581,7 @@ const sendSupervisorRequest = async (thesisId, userId) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   // Only SV1 (leader) can send request to supervisor
   if (thesis.studentId._id.toString() !== student._id.toString()) {
@@ -5644,6 +5711,7 @@ const inviteStudent2 = async (thesisId, userId, { secondStudentId, secondStudent
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   if (thesis.studentId._id.toString() !== student._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền mời thành viên", 403);
   }
@@ -5750,6 +5818,7 @@ const cancelStudent2Invite = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   if (thesis.studentId._id.toString() !== student._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền hủy lời mời", 403);
   }
@@ -5823,6 +5892,8 @@ const cancelGroupParticipationByStudent2 = async (thesisId, userId) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
+  await assertDocTermWritable(thesis, "phản hồi lời mời ghép nhóm khóa luận");
 
   if (
     !thesis.secondStudentId ||
@@ -5946,6 +6017,7 @@ const cancelGroupRegistrationByStudent1 = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+
   if (thesis.studentId._id.toString() !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm (SV1) mới có quyền hủy đăng ký nhóm", 403);
   }
@@ -6047,6 +6119,7 @@ const removeStudent2ByStudent1 = async (thesisId, userId) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
 
   if (thesis.studentId._id.toString() !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền xóa thành viên", 403);
