@@ -1104,9 +1104,137 @@ const publishScores = async (req, res, next) => {
       selectedScores,
     });
 
+    await logActivity(req, {
+      action: "TBM công bố bảng điểm KLTN theo học kỳ",
+      module: "THESIS",
+      description: `TBM đã cập nhật công bố điểm KLTN cho học kỳ ${academicTermId}`,
+      targetId: academicTermId || null,
+      targetModel: "AcademicTerm",
+      status: "SUCCESS",
+      metadata: { academicTermId, selectedScores, operationType: "PUBLISH_SCORES_BULK" },
+    });
+
     res.status(200).json({
       success: true,
       message: "Cập nhật công bố điểm cho các đề tài thành công",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM: Nhập và lưu điểm nháp KLTN (độc lập SV1/SV2, hỗ trợ kỳ cũ)
+// ====================
+const saveThesisDraftScoreByTbm = async (req, res, next) => {
+  try {
+    const result = await thesisService.saveThesisDraftScoreByTbm(req.params.id, {
+      ...req.body,
+      userId: req.user.userId || req.user._id,
+      userRole: req.user.role,
+    });
+
+    await logActivity(req, {
+      action: "TBM lưu điểm nháp KLTN",
+      module: "THESIS",
+      description: `TBM đã lưu điểm nháp KLTN SV${result.auditInfo?.studentIndex || 1} (${result.auditInfo?.previousScore ?? "chưa có"} -> ${result.auditInfo?.newScore ?? "nháp"}) cho đề tài ${req.params.id}`,
+      targetId: req.params.id,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+      metadata: result.auditInfo || null,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Lưu điểm nháp khóa luận tốt nghiệp thành công",
+      data: result.thesis,
+      auditInfo: result.auditInfo,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM: Xác nhận và công bố điểm KLTN (độc lập SV1/SV2 hoặc cả nhóm, hỗ trợ kỳ cũ)
+// ====================
+const publishThesisScoreByTbm = async (req, res, next) => {
+  try {
+    const { studentId, studentIndex } = req.body || {};
+    const result = await thesisService.publishThesisScoreByTbm(req.params.id, {
+      userId: req.user.userId || req.user._id,
+      userRole: req.user.role,
+      studentId,
+      studentIndex,
+    });
+
+    await logActivity(req, {
+      action: "TBM xác nhận và công bố điểm KLTN",
+      module: "THESIS",
+      description: `TBM đã xác nhận và công bố điểm KLTN cho đề tài ${req.params.id}`,
+      targetId: req.params.id,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+      metadata: result.auditInfo || null,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Xác nhận và công bố điểm khóa luận tốt nghiệp thành công",
+      data: result.thesis,
+      publishedStudents: result.publishedStudents,
+      auditInfo: result.auditInfo,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM: Điều chỉnh điểm KLTN đã công bố (bắt buộc lý do, độc lập SV1/SV2)
+// ====================
+const adjustPublishedThesisScoreByTbm = async (req, res, next) => {
+  try {
+    const result = await thesisService.adjustPublishedThesisScoreByTbm(req.params.id, {
+      ...req.body,
+      userId: req.user.userId || req.user._id,
+      userRole: req.user.role,
+    });
+
+    await logActivity(req, {
+      action: "TBM điều chỉnh điểm KLTN đã công bố",
+      module: "THESIS",
+      description: `TBM đã điều chỉnh điểm KLTN SV${result.auditInfo?.studentIndex || 1} (${result.previousScore} -> ${result.newScore}) cho đề tài ${req.params.id}. Lý do: ${result.reason}`,
+      targetId: req.params.id,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+      metadata: result.auditInfo || null,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Điều chỉnh điểm khóa luận đã công bố thành công",
+      data: result.thesis,
+      previousScore: result.previousScore,
+      newScore: result.newScore,
+      outcome: result.outcome,
+      auditInfo: result.auditInfo,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM / ADMIN: Lấy lịch sử nhập, sửa, công bố và điều chỉnh điểm KLTN
+// ====================
+const getThesisScoreHistory = async (req, res, next) => {
+  try {
+    const result = await thesisService.getThesisScoreHistory(req.params.id);
+    res.status(200).json({
+      success: true,
+      message: "Lấy lịch sử điểm khóa luận thành công",
       data: result,
     });
   } catch (error) {
@@ -1305,6 +1433,10 @@ export default {
   getThesesForEvaluation,
   completeThesisEvaluation,
   publishScores,
+  saveThesisDraftScoreByTbm,
+  publishThesisScoreByTbm,
+  adjustPublishedThesisScoreByTbm,
+  getThesisScoreHistory,
   exportTheses,
   // Invitation & Request Flow
   respondStudent2Invitation,

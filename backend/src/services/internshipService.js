@@ -836,28 +836,23 @@ const supervisorRejectInternship = async (internshipId, requestingUser, { reason
 };
 
 // ====================
-// Giảng viên / TBM xác nhận hoàn thành thực tập
+// TBM xác nhận hoàn thành thực tập (hỗ trợ cả hồ sơ học kỳ cũ)
 // ====================
 const completeInternship = async (internshipId, requestingUser) => {
+  if (!requestingUser || requestingUser.role !== "TBM") {
+    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền xác nhận hoàn thành và chốt điểm thực tập.", 403, "FORBIDDEN_TBM_ONLY");
+  }
+
   const internship = await Internship.findById(internshipId);
   if (!internship) {
     throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
   }
-
-  await ensureInternshipTermNotClosed(internship, "hoàn thành kỳ thực tập");
 
   if (!["APPROVED", "INTERNING", "PENDING_SUPERVISOR_ACCEPTANCE"].includes(internship.status)) {
     throw new AppError(
       `Không thể hoàn thành hồ sơ thực tập đang ở trạng thái "${internship.status}".`,
       400,
     );
-  }
-
-  if (requestingUser.role === "LECTURER") {
-    const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
-    if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {
-      throw new AppError("Bạn không phải là Giảng viên Giám sát của hồ sơ này", 403);
-    }
   }
 
   const evaluation = await Evaluation.findOne({

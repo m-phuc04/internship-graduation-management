@@ -93,33 +93,39 @@ const tbmDeleteEvaluation = async (req, res, next) => {
 };
 
 // ====================
-// Giảng viên Giám sát (GVGS): Chấm điểm thực tập
+// TBM: Nhập và lưu điểm nháp Thực tập doanh nghiệp
 // ====================
 const gradeInternship = async (req, res, next) => {
   try {
-    const { internshipId, score, comments, criteria } = req.body;
-    const lecturerUserId = req.user.userId;
+    const { internshipId, academicTermId, studentId, studentIndex, score, comments, criteria } = req.body;
+    const tbmUserId = req.user.userId || req.user._id || req.user.id;
+    const targetInternshipId = internshipId || req.params.id;
 
-    const result = await evaluationService.gradeInternshipByLecturer({
-      internshipId: internshipId || req.params.id,
-      lecturerUserId,
+    const result = await evaluationService.gradeInternshipByTbm({
+      internshipId: targetInternshipId,
+      tbmUserId,
+      requestingUser: req.user,
+      academicTermId,
+      studentId,
+      studentIndex,
       score,
       comments,
       criteria,
     });
 
     await logActivity(req, {
-      action: "Đánh giá kết quả thực tập",
+      action: "TBM lưu điểm nháp thực tập",
       module: "EVALUATION",
-      description: `Giảng viên đã chấm điểm đánh giá thực tập cho hồ sơ ${internshipId || req.params.id}`,
-      targetId: result?._id || req.params.id,
-      targetModel: "Evaluation",
+      description: `TBM đã lưu điểm nháp TTDN (${result.auditInfo?.previousScore ?? "chưa có"} -> ${result.auditInfo?.newScore}) cho hồ sơ ${targetInternshipId}`,
+      targetId: targetInternshipId,
+      targetModel: "Internship",
       status: "SUCCESS",
+      metadata: result.auditInfo || null,
     });
 
     res.status(200).json({
       success: true,
-      message: "Chấm điểm thực tập doanh nghiệp thành công",
+      message: "Lưu điểm nháp thực tập doanh nghiệp thành công",
       data: result,
     });
   } catch (error) {
@@ -128,29 +134,89 @@ const gradeInternship = async (req, res, next) => {
 };
 
 // ====================
-// TBM / Giảng viên: Công bố điểm một hồ sơ
+// TBM: Xác nhận và công bố điểm một hồ sơ thực tập
 // ====================
 const publishScore = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const { studentId, studentIndex } = req.body || {};
     const userId = req.user.userId || req.user._id || req.user.id;
     const result = await evaluationService.publishInternshipScore({
       internshipId: id,
       tbmUserId: userId,
       requestingUser: req.user,
+      studentId,
+      studentIndex,
     });
 
     await logActivity(req, {
-      action: "Công bố kết quả đánh giá",
+      action: "TBM công bố điểm thực tập",
       module: "EVALUATION",
-      description: `Đã công bố điểm đánh giá thực tập cho hồ sơ ${id}`,
+      description: `TBM đã xác nhận và công bố điểm đánh giá thực tập (${result.auditInfo?.newScore}) cho hồ sơ ${id}`,
       targetId: id,
       targetModel: "Internship",
       status: "SUCCESS",
+      metadata: result.auditInfo || null,
     });
     res.status(200).json({
       success: true,
-      message: "Công bố điểm thực tập thành công",
+      message: "Xác nhận và công bố điểm thực tập thành công",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM: Điều chỉnh điểm thực tập đã công bố (bắt buộc lý do)
+// ====================
+const adjustPublishedScore = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { score, reason, comments, studentId, studentIndex } = req.body || {};
+    const userId = req.user.userId || req.user._id || req.user.id;
+
+    const result = await evaluationService.adjustPublishedInternshipScore({
+      internshipId: id,
+      tbmUserId: userId,
+      requestingUser: req.user,
+      score,
+      reason,
+      comments,
+      studentId,
+      studentIndex,
+    });
+
+    await logActivity(req, {
+      action: "TBM điều chỉnh điểm thực tập đã công bố",
+      module: "EVALUATION",
+      description: `TBM đã điều chỉnh điểm TTDN (${result.previousScore} -> ${result.newScore}) cho hồ sơ ${id}. Lý do: ${result.reason}`,
+      targetId: id,
+      targetModel: "Internship",
+      status: "SUCCESS",
+      metadata: result.auditInfo || null,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Điều chỉnh điểm thực tập đã công bố thành công",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM / ADMIN: Xem lịch sử điểm thực tập
+// ====================
+const getScoreHistory = async (req, res, next) => {
+  try {
+    const result = await evaluationService.getInternshipScoreHistory(req.params.id);
+    res.status(200).json({
+      success: true,
+      message: "Lấy lịch sử điểm thực tập thành công",
       data: result,
     });
   } catch (error) {
@@ -251,6 +317,8 @@ export default {
   gradeInternship,
   publishScore,
   publishScoresBulk,
+  adjustPublishedScore,
+  getScoreHistory,
   hideScore,
   hideScoresBulk,
   republishScore,

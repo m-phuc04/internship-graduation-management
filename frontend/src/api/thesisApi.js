@@ -73,6 +73,22 @@ export const thesisApi = {
   publishScores: (data) =>
     axiosClient.post('/theses/publish-scores', data),
 
+  // TBM: Nhập và lưu điểm nháp KLTN độc lập SV1/SV2 (hỗ trợ kỳ cũ)
+  tbmSaveDraftScore: (id, data) =>
+    axiosClient.post(`/theses/${id}/tbm-grade-draft`, data),
+
+  // TBM: Xác nhận và công bố điểm KLTN độc lập SV1/SV2 (hỗ trợ kỳ cũ)
+  tbmPublishScore: (id, data = {}) =>
+    axiosClient.post(`/theses/${id}/tbm-publish`, data),
+
+  // TBM: Điều chỉnh điểm KLTN đã công bố (bắt buộc lý do)
+  tbmAdjustScore: (id, data) =>
+    axiosClient.post(`/theses/${id}/tbm-adjust`, data),
+
+  // TBM / ADMIN: Xem lịch sử điểm KLTN
+  getScoreHistory: (id) =>
+    axiosClient.get(`/theses/${id}/score-history`),
+
   // ==========================================
   // Thesis Evaluation Criteria & Grading Periods
   // ==========================================

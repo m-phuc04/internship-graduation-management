@@ -13,6 +13,7 @@ import PublishScoresModal from '../../components/thesis/PublishScoresModal';
 import HideScoresModal from '../../components/thesis/HideScoresModal';
 import ThesisDetailModal from '../../components/thesis/ThesisDetailModal';
 import ThesisTimelineModal from '../../components/thesis/ThesisTimelineModal';
+import TbmThesisGradingModal from '../../components/thesis/TbmThesisGradingModal';
 
 import {
   Award,
@@ -51,8 +52,18 @@ const STATUS_OPTIONS = [
 
 const TbmThesisEvaluationManagement = () => {
   const { currentTerm, terms, setCurrentTerm } = useAcademicTerm();
-  const isTermActive = currentTerm?.status === 'ACTIVE';
+  const [selectedTermId, setSelectedTermId] = useState('ALL');
+  const selectedTermObj = useMemo(
+    () => (selectedTermId === 'ALL' ? null : terms?.find((t) => t._id === selectedTermId) || currentTerm),
+    [selectedTermId, terms, currentTerm]
+  );
+  const isTermActive = selectedTermId === 'ALL' ? currentTerm?.status === 'ACTIVE' : selectedTermObj?.status === 'ACTIVE';
+  const isSelectedTermClosed = Boolean(selectedTermObj && selectedTermObj.status === 'CLOSED');
   const { showToast } = useToast();
+
+  // TBM Grading / Publish / Adjust Modal
+  const [gradingModalOpen, setGradingModalOpen] = useState(false);
+  const [gradingTargetThesis, setGradingTargetThesis] = useState(null);
 
   // Active Main Tab: 'EVALUATIONS' | 'CRITERIA' | 'GRADING_PERIODS'
   const [mainTab, setMainTab] = useState('EVALUATIONS');
@@ -414,11 +425,11 @@ const TbmThesisEvaluationManagement = () => {
         isFailed = true;
         failReason = 'Điểm Hội đồng = 0 (Không đạt)';
       } else if (finalScore !== null) {
-        if (finalScore >= 5.0) {
+        if (finalScore >= 4.0) {
           isPassed = true;
         } else {
           isFailed = true;
-          failReason = 'Điểm tổng kết < 5.0 (Không đạt)';
+          failReason = 'Điểm tổng kết < 4.0 (Không đạt)';
         }
       }
 
@@ -462,7 +473,7 @@ const TbmThesisEvaluationManagement = () => {
       const res = await thesisApi.getEvaluations({
         search,
         status: 'ALL',
-        academicTermId: currentTerm?._id || '',
+        academicTermId: selectedTermId || 'ALL',
       });
 
       if (res.success) {
@@ -473,7 +484,7 @@ const TbmThesisEvaluationManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [search, currentTerm?._id, showToast]);
+  }, [search, selectedTermId, showToast]);
 
   const fetchCriteria = useCallback(async () => {
     setLoadingCriteria(true);
@@ -1543,10 +1554,9 @@ const TbmThesisEvaluationManagement = () => {
               {/* Nút Ẩn công bố điểm */}
               <button
                 type="button"
-                disabled={!isTermActive}
                 onClick={handleOpenHideBulkModal}
-                className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs hover:shadow-xs transition cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                title={!isTermActive ? 'Học kỳ đã đóng, không thể thao tác' : 'Mở hộp thoại ẩn các điểm đã công bố cho sinh viên'}
+                className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 font-bold text-xs rounded-xl shadow-2xs hover:shadow-xs transition cursor-pointer shrink-0"
+                title="Mở hộp thoại ẩn các điểm đã công bố cho sinh viên"
               >
                 <EyeOff className="w-3.5 h-3.5" />
                 <span>Ẩn điểm đã công bố</span>
@@ -1555,10 +1565,9 @@ const TbmThesisEvaluationManagement = () => {
               {/* Nút Công bố điểm */}
               <button
                 type="button"
-                disabled={!isTermActive}
                 onClick={handleOpenPublishAllModal}
-                className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                title={!isTermActive ? 'Học kỳ đã đóng, không thể thao tác' : 'Công bố điểm hướng dẫn, phản biện, hội đồng đồng loạt cho các đề tài'}
+                className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer shrink-0"
+                title="Công bố điểm hướng dẫn, phản biện, hội đồng đồng loạt cho các đề tài"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Công bố điểm</span>
@@ -1566,14 +1575,17 @@ const TbmThesisEvaluationManagement = () => {
 
               {/* Semester Dropdown Filter (All the way to the far right side) */}
               <select
-                value={currentTerm?._id || ''}
+                value={selectedTermId}
                 onChange={(e) => {
-                  if (setCurrentTerm && e.target.value) {
-                    setCurrentTerm(e.target.value);
+                  const val = e.target.value;
+                  setSelectedTermId(val);
+                  if (setCurrentTerm && val && val !== 'ALL') {
+                    setCurrentTerm(val);
                   }
                 }}
-                className="w-full sm:w-auto min-w-[210px] py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer shrink-0"
+                className="w-full sm:w-auto min-w-[220px] py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer shrink-0"
               >
+                <option value="ALL">Tất cả học kỳ</option>
                 {Array.isArray(terms) &&
                   terms.map((t) => (
                     <option key={t._id} value={t._id}>
@@ -1584,12 +1596,12 @@ const TbmThesisEvaluationManagement = () => {
             </div>
           </div>
 
-          {/* Closed term notice banner */}
-          {!isTermActive && (
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-900">
-              <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+          {/* Old term notice banner */}
+          {isSelectedTermClosed && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl flex items-center gap-2.5 text-xs text-blue-900">
+              <AlertTriangle className="w-4 h-4 text-[#123891] shrink-0" />
               <span>
-                <strong>Học kỳ đã đóng ({currentTerm?.name || 'Học kỳ cũ'}):</strong> Dữ liệu đánh giá KLTN đã được khóa và chỉ cho phép xem chi tiết. Các thao tác công bố, ẩn điểm và sửa đổi đã bị vô hiệu hóa.
+                <strong>Học kỳ cũ ({selectedTermObj?.name || 'Học kỳ trước'}):</strong> Trưởng bộ môn vẫn có thể trực tiếp nhập điểm nháp, xác nhận công bố kết quả và điều chỉnh điểm đã công bố (kèm lý do) cho các đề tài KLTN thuộc học kỳ này.
               </span>
             </div>
           )}
@@ -2071,8 +2083,21 @@ const TbmThesisEvaluationManagement = () => {
                                 <FileText className="w-4 h-4" />
                               </button>
 
+                              {/* TBM Nhập / Công bố / Điều chỉnh điểm KLTN (hỗ trợ mọi học kỳ kể cả kỳ cũ) */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setGradingTargetThesis(item);
+                                  setGradingModalOpen(true);
+                                }}
+                                className="p-1.5 hover:bg-blue-50 text-[#123891] rounded-lg transition cursor-pointer"
+                                title="TBM nhập điểm nháp, công bố hoặc điều chỉnh điểm KLTN"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+
 {/* Xác nhận hoàn tất button */}
-                              {!isCompleted && isFullyGraded && isTermActive && (
+                              {!isCompleted && isFullyGraded && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -3514,6 +3539,20 @@ const TbmThesisEvaluationManagement = () => {
       <ThesisTimelineModal
         isOpen={timelineModalOpen}
         onClose={() => setTimelineModalOpen(false)}
+      />
+
+      {/* TBM KLTN Direct Grading, Publishing, Adjusting & History Modal */}
+      <TbmThesisGradingModal
+        isOpen={gradingModalOpen}
+        onClose={() => {
+          setGradingModalOpen(false);
+          setGradingTargetThesis(null);
+        }}
+        thesis={gradingTargetThesis}
+        onUpdated={async (updatedThesis) => {
+          if (updatedThesis) setGradingTargetThesis(updatedThesis);
+          await fetchEvaluations();
+        }}
       />
     </div>
   );

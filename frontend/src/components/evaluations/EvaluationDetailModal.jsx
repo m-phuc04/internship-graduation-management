@@ -154,6 +154,8 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
       ? internship.publishHistory
       : ev?.publishHistory || [];
 
+  const editHistory = Array.isArray(ev?.editHistory) ? ev.editHistory : [];
+
   const headerMetaParts = [
     hasValue(student1?.studentCode) ? (
       <span key="code">
@@ -461,6 +463,73 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
                         </span>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Lịch sử nhập, chỉnh sửa và điều chỉnh điểm */}
+              {editHistory.length > 0 && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
+                  <div className="font-bold text-slate-800 uppercase text-[11px] flex items-center gap-1.5 pb-1 border-b border-slate-200">
+                    <Clock className="w-3.5 h-3.5 text-[#123891]" />
+                    <span>Lịch sử nhập, sửa &amp; điều chỉnh điểm ({editHistory.length})</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {[...editHistory].reverse().map((h, i) => {
+                      const editedAtStr = formatDate(h.editedAt, true);
+                      const actionLabel =
+                        h.action === 'ADJUST_PUBLISHED'
+                          ? 'Điều chỉnh điểm đã công bố'
+                          : h.action === 'CONFIRM_PUBLISH'
+                          ? 'Xác nhận & công bố'
+                          : h.action === 'SAVE_DRAFT' || h.action === 'CREATE'
+                          ? 'Lưu điểm nháp'
+                          : 'Cập nhật điểm';
+                      const badgeCls =
+                        h.action === 'ADJUST_PUBLISHED'
+                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                          : h.action === 'CONFIRM_PUBLISH'
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                          : 'bg-blue-100 text-blue-800 border border-blue-200';
+                      return (
+                        <div
+                          key={i}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2.5 bg-white rounded-xl border border-slate-100 text-[11px]"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${badgeCls}`}>
+                              {actionLabel}
+                            </span>
+                            <span className="font-mono font-semibold text-slate-800">
+                              {h.previousScore !== null && h.previousScore !== undefined ? h.previousScore : '—'}
+                              {' → '}
+                              {h.newScore !== null && h.newScore !== undefined ? h.newScore : '—'}
+                            </span>
+                            {h.studentIndex && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px]">
+                                SV{h.studentIndex}
+                              </span>
+                            )}
+                            <span className="text-slate-600">
+                              bởi{' '}
+                              <strong className="text-slate-800">
+                                {h.editedBy?.fullName || h.editedBy?.email || h.performedRole || 'TBM'}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-slate-500">
+                            {hasValue(h.reason) && (
+                              <span className="italic text-amber-800 font-medium">
+                                Lý do: &ldquo;{h.reason}&rdquo;
+                              </span>
+                            )}
+                            {editedAtStr && (
+                              <span className="font-mono text-slate-400">{editedAtStr}</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

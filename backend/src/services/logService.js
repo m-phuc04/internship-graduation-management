@@ -40,6 +40,19 @@ export const extractClientInfo = (req) => {
   };
 };
 
+const SENSITIVE_KEY_PATTERN = /(password|token|secret|authorization|cookie|refresh)/i;
+
+const sanitizeMetadata = (input) => {
+  if (!input || typeof input !== "object") return input ?? null;
+  if (Array.isArray(input)) return input.map(sanitizeMetadata);
+  const clean = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (SENSITIVE_KEY_PATTERN.test(k)) continue;
+    clean[k] = v && typeof v === "object" && !(v instanceof Date) ? sanitizeMetadata(v) : v;
+  }
+  return clean;
+};
+
 /**
  * Hàm ghi nhật ký hoạt động hệ thống dùng chung (Thread-safe & Safe-fail)
  * @param {Object} req - Express Request object (hoặc null nếu là tác vụ ngầm)
@@ -63,6 +76,7 @@ export const logActivity = async (req, logData = {}) => {
       userAgent: logData.userAgent || clientInfo.userAgent,
       status: logData.status || "SUCCESS",
       errorMessage: logData.errorMessage || null,
+      metadata: logData.metadata ? sanitizeMetadata(logData.metadata) : null,
     };
 
     if (!record.action) {

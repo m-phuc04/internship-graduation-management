@@ -5,24 +5,22 @@ import authorizeRoles from "../middlewares/roleMiddleware.js";
 
 const router = express.Router();
 
-// 1. Chức năng dành cho Giảng viên (GVGS)
-
-// GVGS chấm điểm và chỉnh sửa điểm thực tập
+// 1. Nhập điểm nháp TTDN (CHỈ TBM)
 router.post(
   "/internship/grade",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.gradeInternship,
 );
 
 router.put(
   "/internship/grade",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.gradeInternship,
 );
 
-// GVGS xem danh sách đánh giá của sinh viên phụ trách
+// Giảng viên xem danh sách đánh giá của sinh viên phụ trách (chỉ xem)
 router.get(
   "/lecturer/supervised",
   authMiddleware,
@@ -30,9 +28,9 @@ router.get(
   evaluationController.getEvaluationsForLecturer,
 );
 
-// 2. Chức năng dành cho TBM và Quản trị
+// 2. Chức năng dành cho TBM (và xem cho ADMIN)
 
-// TBM xem toàn bộ đánh giá thực tập
+// TBM / ADMIN xem toàn bộ đánh giá thực tập (hỗ trợ mọi học kỳ)
 router.get(
   "/tbm/all",
   authMiddleware,
@@ -40,58 +38,74 @@ router.get(
   evaluationController.getAllEvaluationsForTbm,
 );
 
-// Công bố điểm đơn lẻ
+// Xem lịch sử nhập/sửa/công bố/điều chỉnh điểm
+router.get(
+  "/tbm/history/:id",
+  authMiddleware,
+  authorizeRoles("TBM", "ADMIN"),
+  evaluationController.getScoreHistory,
+);
+
+// TBM: Xác nhận và công bố điểm đơn lẻ (CHỈ TBM)
 router.post(
   "/tbm/publish/:id",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN", "LECTURER"),
+  authorizeRoles("TBM"),
   evaluationController.publishScore,
 );
 
 router.post(
   "/publish/:id",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN", "LECTURER"),
+  authorizeRoles("TBM"),
   evaluationController.publishScore,
 );
 
-// Công bố hàng loạt điểm
+// TBM: Điều chỉnh điểm đã công bố (CHỈ TBM, bắt buộc lý do)
+router.post(
+  "/tbm/adjust/:id",
+  authMiddleware,
+  authorizeRoles("TBM"),
+  evaluationController.adjustPublishedScore,
+);
+
+// TBM: Công bố hàng loạt điểm (CHỈ TBM)
 router.post(
   "/tbm/publish-bulk",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.publishScoresBulk,
 );
 
-// Ẩn điểm đơn lẻ
+// TBM: Ẩn điểm đơn lẻ (CHỈ TBM)
 router.post(
   "/tbm/hide/:id",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.hideScore,
 );
 
-// Ẩn hàng loạt điểm
+// TBM: Ẩn hàng loạt điểm (CHỈ TBM)
 router.post(
   "/tbm/hide-bulk",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.hideScoresBulk,
 );
 
-// Công bố lại điểm
+// TBM: Công bố lại điểm (CHỈ TBM)
 router.post(
   "/tbm/republish/:id",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.republishScore,
 );
 
-// Xóa kết quả đánh giá (chỉ TBM / ADMIN)
+// TBM: Xóa kết quả đánh giá nháp (CHỈ TBM)
 router.delete(
   "/tbm/:id",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   evaluationController.tbmDeleteEvaluation,
 );
 

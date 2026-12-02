@@ -301,6 +301,78 @@ const thesisSchema = new mongoose.Schema(
       councilScore: { type: Boolean, default: false },
       finalScore: { type: Boolean, default: false },
     },
+
+    // Điểm nháp do TBM nhập trước khi xác nhận/công bố (tách biệt SV1/SV2, không ảnh hưởng eligibility khi chưa công bố)
+    draftScores: {
+      student1SupervisorScore: { type: Number, min: 0, max: 10, default: null },
+      student2SupervisorScore: { type: Number, min: 0, max: 10, default: null },
+      student1Reviewer1Score: { type: Number, min: 0, max: 10, default: null },
+      student2Reviewer1Score: { type: Number, min: 0, max: 10, default: null },
+      student1Reviewer2Score: { type: Number, min: 0, max: 10, default: null },
+      student2Reviewer2Score: { type: Number, min: 0, max: 10, default: null },
+      student1ReviewerScore: { type: Number, min: 0, max: 10, default: null },
+      student2ReviewerScore: { type: Number, min: 0, max: 10, default: null },
+      student1CouncilScore: { type: Number, min: 0, max: 10, default: null },
+      student2CouncilScore: { type: Number, min: 0, max: 10, default: null },
+      student1FinalScore: { type: Number, min: 0, max: 10, default: null },
+      student2FinalScore: { type: Number, min: 0, max: 10, default: null },
+      student1Comment: { type: String, trim: true, default: null },
+      student2Comment: { type: String, trim: true, default: null },
+      student1UpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      student1UpdatedAt: { type: Date, default: null },
+      student2UpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      student2UpdatedAt: { type: Date, default: null },
+    },
+
+    // Trạng thái nhập/công bố điểm độc lập cho từng sinh viên SV1 / SV2
+    studentScoreStatus: {
+      student1: {
+        status: { type: String, enum: ["UNGRADED", "DRAFT", "PUBLISHED"], default: "UNGRADED" },
+        result: { type: String, enum: ["PENDING", "PASS", "FAIL"], default: "PENDING" },
+        publishedAt: { type: Date, default: null },
+        publishedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        lastEditedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        lastEditedAt: { type: Date, default: null },
+      },
+      student2: {
+        status: { type: String, enum: ["UNGRADED", "DRAFT", "PUBLISHED"], default: "UNGRADED" },
+        result: { type: String, enum: ["PENDING", "PASS", "FAIL"], default: "PENDING" },
+        publishedAt: { type: Date, default: null },
+        publishedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        lastEditedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        lastEditedAt: { type: Date, default: null },
+      },
+    },
+
+    // Lịch sử nhập nháp, công bố và điều chỉnh điểm KLTN theo từng sinh viên
+    scoreHistory: [
+      {
+        studentId: { type: mongoose.Schema.Types.ObjectId, ref: "Student", default: null },
+        studentIndex: { type: Number, enum: [1, 2], default: 1 },
+        action: {
+          type: String,
+          enum: [
+            "SAVE_DRAFT",
+            "CONFIRM_PUBLISH",
+            "ADJUST_PUBLISHED",
+            "HIDE",
+            "REPUBLISH",
+            "MARK_FAIL",
+            "UNMARK_FAIL",
+          ],
+          required: true,
+        },
+        performedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        performedRole: { type: String, default: "TBM" },
+        performedAt: { type: Date, default: Date.now },
+        previousScore: { type: Number, default: null },
+        newScore: { type: Number, default: null },
+        previousStatus: { type: String, default: null },
+        newStatus: { type: String, default: null },
+        reason: { type: String, trim: true, default: null },
+        details: { type: mongoose.Schema.Types.Mixed, default: null },
+      },
+    ],
   },
   {
     timestamps: true,

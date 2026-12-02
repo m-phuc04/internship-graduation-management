@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Thesis from "../models/Thesis.js";
 import ThesisTopic from "../models/ThesisTopic.js";
 import ThesisEvaluationCriteria from "../models/ThesisEvaluationCriteria.js";
@@ -8,6 +9,7 @@ import Lecturer from "../models/Lecturer.js";
 import User from "../models/User.js";
 import Permission from "../models/Permission.js";
 import AcademicTerm from "../models/AcademicTerm.js";
+import Log from "../models/Log.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
@@ -20,7 +22,7 @@ import {
   assertDocTermWritable,
   sameTerm,
 } from "../utils/termGuard.js";
-import { checkThesisEligibility } from "./eligibilityService.js";
+import { checkThesisEligibility, THESIS_PASS_SCORE } from "./eligibilityService.js";
 import {
   sanitizeThesisForStudent,
   sanitizeEligibilityForStudent,
@@ -634,7 +636,12 @@ const getThesisByStudent = async (studentId, academicTermId = null, requestingUs
     .populate("academicTermId");
 
   if (requestingUser?.role === "STUDENT") {
-    return sanitizeThesisForStudent(thesis);
+    const sanitized = sanitizeThesisForStudent(thesis);
+    if (sanitized) {
+      delete sanitized.draftScores;
+      delete sanitized.scoreHistory;
+    }
+    return sanitized;
   }
   return thesis;
 };
@@ -682,7 +689,14 @@ const getThesisById = async (id, requestingUser = null) => {
     if (!me || (String(me._id) !== s1Id && String(me._id) !== s2Id)) {
       throw new AppError("Bạn không có quyền xem thông tin đề tài khóa luận này.", 403);
     }
-    await resolveStudentActiveTerm(thesis.academicTermId, { required: true });
+    const isPublishedForStudent = Boolean(
+      thesis.publishedScores?.finalScore ||
+        (String(me._id) === s1Id && thesis.studentScoreStatus?.student1?.status === "PUBLISHED") ||
+        (String(me._id) === s2Id && thesis.studentScoreStatus?.student2?.status === "PUBLISHED"),
+    );
+    if (!isPublishedForStudent) {
+      await resolveStudentActiveTerm(thesis.academicTermId, { required: true });
+    }
   } else if (requestingUser?.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId }).select("_id").lean();
     if (!lecturer) {
@@ -717,7 +731,12 @@ const getThesisById = async (id, requestingUser = null) => {
   }
 
   if (requestingUser?.role === "STUDENT") {
-    return sanitizeThesisForStudent(thesis);
+    const sanitized = sanitizeThesisForStudent(thesis);
+    if (sanitized) {
+      delete sanitized.draftScores;
+      delete sanitized.scoreHistory;
+    }
+    return sanitized;
   }
   return thesis;
 };
@@ -2887,7 +2906,12 @@ const gradeThesisByLecturer = async (
 
   const { role, roleType, score, student1Score, student2Score, comment, userRole } = payload;
   const activeRole = role || roleType || "SUPERVISOR";
-  const isAdminOrTbm = userRole === "ADMIN" || userRole === "TBM";
+
+  // Chỉ TBM mới được trực tiếp nhập điểm chính thức KLTN
+  if (userRole !== "TBM") {
+    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền nhập điểm Khóa luận tốt nghiệp.", 403, "FORBIDDEN_TBM_ONLY");
+  }
+  const isAdminOrTbm = true;
 
   let lecturer = await Lecturer.findOne({ userId: requestingUserId }).populate(
     "userId",
@@ -2895,24 +2919,23 @@ const gradeThesisByLecturer = async (
   if (!lecturer) {
     lecturer = await Lecturer.findById(requestingUserId).populate("userId");
   }
-  if (!lecturer && !isAdminOrTbm) {
-    throw new AppError("Không tìm thấy thông tin giảng viên", 404);
-  }
 
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  // Cho phép TBM nhập điểm cho hồ sơ thuộc mọi học kỳ (kể cả kỳ cũ CLOSED)
+  if (!thesis.academicTermId) {
+    throw new AppError("Đề tài khóa luận chưa được gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
+  }
 
-  // 0. RULE: Permanent Lock if Term is CLOSED
-  await assertDocTermWritable(thesis, "chấm điểm khóa luận");
-
-  // 1. RULE: Permanent Lock if Thesis is COMPLETED or REJECTED
-  if (thesis.status === "COMPLETED") {
+  // 1. RULE: Permanent Lock if Thesis is COMPLETED or already published (must use adjust API)
+  if (thesis.status === "COMPLETED" || thesis.publishedScores?.finalScore) {
     throw new AppError(
-      "Khóa luận đã hoàn thành và không thể chỉnh sửa điểm hay nhận xét.",
+      "Điểm khóa luận đã được công bố/hoàn tất. Vui lòng sử dụng chức năng điều chỉnh điểm đã công bố.",
       400,
+      "SCORE_ALREADY_PUBLISHED",
     );
   }
   if (thesis.status === "REJECTED") {
@@ -3741,6 +3764,8 @@ const getThesesForEvaluation = async ({ search = "", status = "ALL", academicTer
       path: "reviewers.lecturerId",
       populate: { path: "userId", select: "fullName email phone" },
     })
+    .populate("academicTermId")
+    .populate("scoreHistory.performedBy", "fullName email role")
     .lean();
 
   const allEligibleQuery = {
@@ -3804,7 +3829,9 @@ const completeThesisEvaluation = async (thesisId, tbmUserId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  await assertDocTermWritable(thesis, "xác nhận hoàn tất đánh giá đề tài");
+  if (!thesis.academicTermId) {
+    throw new AppError("Đề tài khóa luận chưa gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
+  }
 
   if (thesis.status === "REJECTED" || thesis.status === "COMPLETED") {
     throw new AppError(
@@ -5815,7 +5842,7 @@ const processExpiredGradingPeriods = async (academicTermId) => {
 };
 
 // ====================
-// Publish Scores (TBM) - BẮT BUỘC theo học kỳ cụ thể, chặn CLOSED
+// Publish Scores (TBM) - Theo học kỳ cụ thể (cho phép cả học kỳ cũ CLOSED)
 // ====================
 const publishScores = async ({ academicTermId, selectedScores }) => {
   const scope = await resolveTargetTerm(academicTermId, {
@@ -5823,7 +5850,6 @@ const publishScores = async ({ academicTermId, selectedScores }) => {
     allowDefaultActive: false,
     required: true,
   });
-  await assertTermIsWritable(scope.termId, "công bố hoặc ẩn điểm khóa luận");
 
   const query = { academicTermId: scope.termId };
 
@@ -5844,6 +5870,663 @@ const publishScores = async ({ academicTermId, selectedScores }) => {
     matchedCount: result.matchedCount,
     modifiedCount: result.modifiedCount,
     selectedScores,
+  };
+};
+
+// ==========================================
+// Helper: Xác định sinh viên mục tiêu (SV1 / SV2) trong hồ sơ KLTN
+// ==========================================
+const resolveThesisTargetStudent = (thesis, { studentId = null, studentIndex = null } = {}) => {
+  const sv1Id = thesis.studentId?._id
+    ? thesis.studentId._id.toString()
+    : thesis.studentId?.toString() || null;
+  const sv2Id = thesis.secondStudentId?._id
+    ? thesis.secondStudentId._id.toString()
+    : thesis.secondStudentId?.toString() || null;
+
+  if (studentId) {
+    const targetStr = String(studentId);
+    if (sv1Id && targetStr === sv1Id) {
+      return { studentIndex: 1, studentId: sv1Id };
+    }
+    if (sv2Id && targetStr === sv2Id) {
+      return { studentIndex: 2, studentId: sv2Id };
+    }
+    throw new AppError("Sinh viên được chọn không thuộc hồ sơ khóa luận này.", 400, "STUDENT_NOT_IN_RECORD");
+  }
+
+  if (studentIndex !== null && studentIndex !== undefined && studentIndex !== "") {
+    const idx = Number(studentIndex);
+    if (idx === 2) {
+      if (!sv2Id) {
+        throw new AppError("Đề tài khóa luận này không có sinh viên 2.", 400, "SECOND_STUDENT_NOT_FOUND");
+      }
+      return { studentIndex: 2, studentId: sv2Id };
+    }
+    if (idx === 1) {
+      return { studentIndex: 1, studentId: sv1Id };
+    }
+    throw new AppError("Chỉ số sinh viên không hợp lệ (chỉ hỗ trợ 1 hoặc 2).", 400);
+  }
+
+  return { studentIndex: 1, studentId: sv1Id };
+};
+
+const parseOptionalScore = (val, label) => {
+  if (val === undefined || val === null || val === "") return undefined;
+  const num = Number(val);
+  if (isNaN(num) || num < 0 || num > 10) {
+    throw new AppError(`${label} phải là số từ 0 đến 10.`, 400);
+  }
+  return Number(num.toFixed(2));
+};
+
+// ==========================================
+// TBM: Nhập và lưu điểm nháp KLTN độc lập theo từng sinh viên (SV1 / SV2), hỗ trợ kỳ cũ
+// ==========================================
+const saveThesisDraftScoreByTbm = async (
+  thesisId,
+  {
+    userId,
+    userRole,
+    academicTermId = null,
+    studentId = null,
+    studentIndex = null,
+    supervisorScore,
+    reviewer1Score,
+    reviewer2Score,
+    reviewerScore,
+    councilScore,
+    finalScore,
+    comment,
+  } = {},
+) => {
+  if (userRole !== "TBM") {
+    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền nhập điểm Khóa luận tốt nghiệp.", 403, "FORBIDDEN_TBM_ONLY");
+  }
+
+  const thesis = await Thesis.findById(thesisId);
+  if (!thesis) {
+    throw new AppError("Không tìm thấy đề tài khóa luận.", 404);
+  }
+
+  if (!thesis.academicTermId) {
+    throw new AppError("Đề tài khóa luận chưa được gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
+  }
+  if (academicTermId && !sameTerm(thesis.academicTermId, academicTermId)) {
+    throw new AppError("Đề tài khóa luận không thuộc học kỳ đã chọn.", 400, "TERM_MISMATCH");
+  }
+
+  const blockedStatuses = [
+    "REJECTED",
+    "WAITING_FOR_STUDENT2_CONFIRMATION",
+    "WAITING_FOR_SUPERVISOR_REQUEST",
+    "PENDING_SUPERVISOR_APPROVAL",
+    "PENDING_TBM_APPROVAL",
+  ];
+  if (blockedStatuses.includes(thesis.status)) {
+    throw new AppError(
+      `Đề tài đang ở trạng thái "${thesis.status}", không cho phép nhập điểm đánh giá.`,
+      400,
+      "INVALID_THESIS_STATUS",
+    );
+  }
+
+  const target = resolveThesisTargetStudent(thesis, { studentId, studentIndex });
+  const key = target.studentIndex === 2 ? "student2" : "student1";
+
+  const currentStudentStatus = thesis.studentScoreStatus?.[key]?.status || "UNGRADED";
+  const isLegacyPublished = Boolean(
+    thesis.publishedScores?.finalScore &&
+      ((target.studentIndex === 1 && thesis.scores?.student1FinalScore != null) ||
+        (target.studentIndex === 2 && thesis.scores?.student2FinalScore != null)),
+  );
+
+  if (currentStudentStatus === "PUBLISHED" || isLegacyPublished) {
+    throw new AppError(
+      `Điểm của sinh viên ${target.studentIndex} đã được công bố. Không thể cập nhật qua API lưu điểm nháp; vui lòng sử dụng chức năng điều chỉnh điểm đã công bố.`,
+      400,
+      "SCORE_ALREADY_PUBLISHED",
+    );
+  }
+
+  const parsedSup = parseOptionalScore(supervisorScore, "Điểm GVHD");
+  const parsedRev1 = parseOptionalScore(reviewer1Score, "Điểm Phản biện 1");
+  const parsedRev2 = parseOptionalScore(reviewer2Score, "Điểm Phản biện 2");
+  const parsedRev = parseOptionalScore(reviewerScore, "Điểm Phản biện");
+  const parsedCouncil = parseOptionalScore(councilScore, "Điểm Hội đồng");
+  const parsedFinal = parseOptionalScore(finalScore, "Điểm tổng kết");
+
+  if (
+    parsedSup === undefined &&
+    parsedRev1 === undefined &&
+    parsedRev2 === undefined &&
+    parsedRev === undefined &&
+    parsedCouncil === undefined &&
+    parsedFinal === undefined
+  ) {
+    throw new AppError("Vui lòng nhập ít nhất một cột điểm hợp lệ (0 - 10).", 400);
+  }
+
+  if (!thesis.draftScores) thesis.draftScores = {};
+  if (!thesis.studentScoreStatus) {
+    thesis.studentScoreStatus = {
+      student1: { status: "UNGRADED", result: "PENDING" },
+      student2: { status: "UNGRADED", result: "PENDING" },
+    };
+  }
+  if (!thesis.studentScoreStatus[key]) {
+    thesis.studentScoreStatus[key] = { status: "UNGRADED", result: "PENDING" };
+  }
+
+  const prefix = target.studentIndex === 2 ? "student2" : "student1";
+  const previousScore = thesis.draftScores[`${prefix}FinalScore`] ?? null;
+
+  if (parsedSup !== undefined) thesis.draftScores[`${prefix}SupervisorScore`] = parsedSup;
+  if (parsedRev1 !== undefined) thesis.draftScores[`${prefix}Reviewer1Score`] = parsedRev1;
+  if (parsedRev2 !== undefined) thesis.draftScores[`${prefix}Reviewer2Score`] = parsedRev2;
+  if (parsedRev !== undefined) {
+    thesis.draftScores[`${prefix}ReviewerScore`] = parsedRev;
+  } else if (parsedRev1 !== undefined || parsedRev2 !== undefined) {
+    const r1 = thesis.draftScores[`${prefix}Reviewer1Score`];
+    const r2 = thesis.draftScores[`${prefix}Reviewer2Score`];
+    if (r1 != null && r2 != null) {
+      thesis.draftScores[`${prefix}ReviewerScore`] = Number(((r1 + r2) / 2).toFixed(2));
+    } else if (r1 != null) {
+      thesis.draftScores[`${prefix}ReviewerScore`] = r1;
+    } else if (r2 != null) {
+      thesis.draftScores[`${prefix}ReviewerScore`] = r2;
+    }
+  }
+  if (parsedCouncil !== undefined) thesis.draftScores[`${prefix}CouncilScore`] = parsedCouncil;
+
+  if (parsedFinal !== undefined) {
+    thesis.draftScores[`${prefix}FinalScore`] = parsedFinal;
+  } else {
+    const sSup = thesis.draftScores[`${prefix}SupervisorScore`];
+    const sRev = thesis.draftScores[`${prefix}ReviewerScore`];
+    const sCoun = thesis.draftScores[`${prefix}CouncilScore`];
+    if (sSup != null && sRev != null && sCoun != null) {
+      thesis.draftScores[`${prefix}FinalScore`] = Number((sSup * 0.5 + sRev * 0.3 + sCoun * 0.2).toFixed(2));
+    }
+  }
+
+  if (comment !== undefined) {
+    thesis.draftScores[`${prefix}Comment`] = comment ? String(comment).trim() : null;
+  }
+
+  const now = new Date();
+  thesis.draftScores[`${prefix}UpdatedBy`] = userId;
+  thesis.draftScores[`${prefix}UpdatedAt`] = now;
+
+  thesis.studentScoreStatus[key].status = "DRAFT";
+  thesis.studentScoreStatus[key].lastEditedBy = userId;
+  thesis.studentScoreStatus[key].lastEditedAt = now;
+
+  const newScore = thesis.draftScores[`${prefix}FinalScore`] ?? null;
+
+  if (!Array.isArray(thesis.scoreHistory)) thesis.scoreHistory = [];
+  thesis.scoreHistory.push({
+    studentId: target.studentId,
+    studentIndex: target.studentIndex,
+    action: "SAVE_DRAFT",
+    performedBy: userId,
+    performedRole: "TBM",
+    performedAt: now,
+    previousScore,
+    newScore,
+    previousStatus: currentStudentStatus,
+    newStatus: "DRAFT",
+    details: {
+      supervisorScore: thesis.draftScores[`${prefix}SupervisorScore`] ?? null,
+      reviewer1Score: thesis.draftScores[`${prefix}Reviewer1Score`] ?? null,
+      reviewer2Score: thesis.draftScores[`${prefix}Reviewer2Score`] ?? null,
+      reviewerScore: thesis.draftScores[`${prefix}ReviewerScore`] ?? null,
+      councilScore: thesis.draftScores[`${prefix}CouncilScore`] ?? null,
+      finalScore: newScore,
+    },
+  });
+
+  // Lưu điểm nháp KHÔNG tự động công bố và KHÔNG chuyển thesis.status sang GRADED / COMPLETED
+  thesis.markModified("draftScores");
+  thesis.markModified("studentScoreStatus");
+  thesis.markModified("scoreHistory");
+  await thesis.save();
+
+  const populated = await Thesis.findById(thesis._id)
+    .populate({ path: "studentId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate({ path: "supervisorId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate("academicTermId")
+    .populate("scoreHistory.performedBy", "fullName email role");
+
+  return {
+    thesis: populated,
+    auditInfo: {
+      thesisId: String(thesis._id),
+      academicTermId: String(thesis.academicTermId),
+      studentId: target.studentId,
+      studentIndex: target.studentIndex,
+      operationType: "SAVE_DRAFT",
+      previousScore,
+      newScore,
+      previousStatus: currentStudentStatus,
+      newStatus: "DRAFT",
+    },
+  };
+};
+
+// ==========================================
+// TBM: Xác nhận và Công bố điểm KLTN độc lập theo từng sinh viên (SV1 / SV2 hoặc cả nhóm), hỗ trợ kỳ cũ
+// ==========================================
+const publishThesisScoreByTbm = async (
+  thesisId,
+  { userId, userRole, studentId = null, studentIndex = null } = {},
+) => {
+  if (userRole !== "TBM") {
+    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền xác nhận và công bố điểm KLTN.", 403, "FORBIDDEN_TBM_ONLY");
+  }
+
+  const thesis = await Thesis.findById(thesisId);
+  if (!thesis) {
+    throw new AppError("Không tìm thấy đề tài khóa luận.", 404);
+  }
+  if (!thesis.academicTermId) {
+    throw new AppError("Đề tài khóa luận chưa gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
+  }
+  if (thesis.status === "REJECTED") {
+    throw new AppError("Đề tài đã bị từ chối, không thể công bố điểm.", 400);
+  }
+
+  const isTwoStudentGroup = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
+  const targets = [];
+  if (studentId || (studentIndex !== null && studentIndex !== undefined && studentIndex !== "")) {
+    targets.push(resolveThesisTargetStudent(thesis, { studentId, studentIndex }));
+  } else {
+    targets.push(resolveThesisTargetStudent(thesis, { studentIndex: 1 }));
+    if (isTwoStudentGroup) {
+      targets.push(resolveThesisTargetStudent(thesis, { studentIndex: 2 }));
+    }
+  }
+
+  if (!thesis.scores) thesis.scores = {};
+  if (!thesis.draftScores) thesis.draftScores = {};
+  if (!thesis.publishedScores) thesis.publishedScores = {};
+  if (!thesis.studentScoreStatus) {
+    thesis.studentScoreStatus = {
+      student1: { status: "UNGRADED", result: "PENDING" },
+      student2: { status: "UNGRADED", result: "PENDING" },
+    };
+  }
+  if (!Array.isArray(thesis.scoreHistory)) thesis.scoreHistory = [];
+
+  const now = new Date();
+  const publishedStudents = [];
+
+  for (const target of targets) {
+    const idx = target.studentIndex;
+    const prefix = idx === 2 ? "student2" : "student1";
+    const key = prefix;
+
+    if (!thesis.studentScoreStatus[key]) {
+      thesis.studentScoreStatus[key] = { status: "UNGRADED", result: "PENDING" };
+    }
+
+    const previousStatus = thesis.studentScoreStatus[key].status || "UNGRADED";
+    const draftSup = thesis.draftScores[`${prefix}SupervisorScore`];
+    const draftRev1 = thesis.draftScores[`${prefix}Reviewer1Score`];
+    const draftRev2 = thesis.draftScores[`${prefix}Reviewer2Score`];
+    const draftRev = thesis.draftScores[`${prefix}ReviewerScore`];
+    const draftCouncil = thesis.draftScores[`${prefix}CouncilScore`];
+    const draftFinal = thesis.draftScores[`${prefix}FinalScore`];
+
+    // Copy điểm thành phần từ nháp sang điểm chính thức (chỉ cho đúng sinh viên này)
+    if (draftSup != null) thesis.scores[`${prefix}SupervisorScore`] = draftSup;
+    if (draftRev1 != null) thesis.scores[`${prefix}Reviewer1Score`] = draftRev1;
+    if (draftRev2 != null) thesis.scores[`${prefix}Reviewer2Score`] = draftRev2;
+    if (draftRev != null) thesis.scores[`${prefix}ReviewerScore`] = draftRev;
+    if (draftCouncil != null) thesis.scores[`${prefix}CouncilScore`] = draftCouncil;
+
+    // Xác định điểm cuối cùng cá nhân
+    let computedFinal = draftFinal ?? thesis.scores[`${prefix}FinalScore`] ?? null;
+    if (computedFinal == null) {
+      const sSup = thesis.scores[`${prefix}SupervisorScore`];
+      const sRev = thesis.scores[`${prefix}ReviewerScore`];
+      const sCoun = thesis.scores[`${prefix}CouncilScore`];
+      if (sSup != null && sRev != null && sCoun != null) {
+        computedFinal = Number((Number(sSup) * 0.5 + Number(sRev) * 0.3 + Number(sCoun) * 0.2).toFixed(2));
+      }
+    }
+
+    const isFailedFlag = idx === 2 ? Boolean(thesis.scores.isStudent2Failed) : Boolean(thesis.scores.isStudent1Failed);
+    if (isFailedFlag && computedFinal == null) {
+      computedFinal = 0;
+    }
+
+    if (computedFinal === null || computedFinal === undefined || isNaN(Number(computedFinal))) {
+      throw new AppError(
+        `Sinh viên ${idx} chưa có đủ điểm hợp lệ để xác nhận và công bố.`,
+        400,
+        "INCOMPLETE_SCORE",
+      );
+    }
+
+    const numericFinal = Number(Number(computedFinal).toFixed(2));
+    if (numericFinal < 0 || numericFinal > 10) {
+      throw new AppError(`Điểm tổng kết của sinh viên ${idx} không hợp lệ (0 - 10).`, 400);
+    }
+
+    const previousFinalScore = thesis.scores[`${prefix}FinalScore`] ?? null;
+    const outcome = !isFailedFlag && numericFinal >= THESIS_PASS_SCORE ? "PASS" : "FAIL";
+
+    thesis.scores[`${prefix}FinalScore`] = numericFinal;
+    thesis.studentScoreStatus[key].status = "PUBLISHED";
+    thesis.studentScoreStatus[key].result = outcome;
+    thesis.studentScoreStatus[key].publishedAt = now;
+    thesis.studentScoreStatus[key].publishedBy = userId;
+    thesis.studentScoreStatus[key].lastEditedBy = userId;
+    thesis.studentScoreStatus[key].lastEditedAt = now;
+
+    if (thesis.scores[`${prefix}SupervisorScore`] != null) thesis.publishedScores.supervisorScore = true;
+    if (thesis.scores[`${prefix}Reviewer1Score`] != null) thesis.publishedScores.reviewer1Score = true;
+    if (thesis.scores[`${prefix}Reviewer2Score`] != null) thesis.publishedScores.reviewer2Score = true;
+    if (thesis.scores[`${prefix}ReviewerScore`] != null) thesis.publishedScores.reviewerScore = true;
+    if (thesis.scores[`${prefix}CouncilScore`] != null) thesis.publishedScores.councilScore = true;
+    thesis.publishedScores.finalScore = true;
+
+    thesis.scoreHistory.push({
+      studentId: target.studentId,
+      studentIndex: idx,
+      action: "CONFIRM_PUBLISH",
+      performedBy: userId,
+      performedRole: "TBM",
+      performedAt: now,
+      previousScore: previousFinalScore ?? draftFinal ?? null,
+      newScore: numericFinal,
+      previousStatus,
+      newStatus: "PUBLISHED",
+      details: { outcome },
+    });
+
+    publishedStudents.push({
+      studentId: target.studentId,
+      studentIndex: idx,
+      finalScore: numericFinal,
+      outcome,
+      previousStatus,
+    });
+  }
+
+  // Cập nhật trường hiển thị chung finalScore CHỈ cho đề tài 1 sinh viên (không dùng TB nhóm quyết định đạt/rớt cá nhân)
+  if (!isTwoStudentGroup && thesis.scores.student1FinalScore != null) {
+    thesis.scores.finalScore = thesis.scores.student1FinalScore;
+  }
+
+  // Cập nhật trạng thái hồ sơ: COMPLETED nếu tất cả SV đã công bố, ngược lại GRADED
+  const s1Published = thesis.studentScoreStatus.student1?.status === "PUBLISHED";
+  const s2Published = !isTwoStudentGroup || thesis.studentScoreStatus.student2?.status === "PUBLISHED";
+  thesis.status = s1Published && s2Published ? "COMPLETED" : "GRADED";
+
+  thesis.markModified("scores");
+  thesis.markModified("publishedScores");
+  thesis.markModified("studentScoreStatus");
+  thesis.markModified("scoreHistory");
+  await thesis.save();
+
+  // Gửi thông báo cho từng sinh viên được công bố điểm
+  for (const ps of publishedStudents) {
+    if (ps.studentId) {
+      const stu = await Student.findById(ps.studentId).populate("userId");
+      if (stu?.userId?._id) {
+        await notificationService.createNotification({
+          recipientId: stu.userId._id,
+          type: "THESIS",
+          title: "Công bố điểm Khóa luận tốt nghiệp",
+          message: "Điểm Khóa luận tốt nghiệp của bạn đã được Trưởng bộ môn xác nhận và công bố chính thức.",
+          referenceId: thesis._id,
+          referenceModel: "Thesis",
+          link: "/student/thesis",
+        });
+      }
+    }
+  }
+
+  const populated = await Thesis.findById(thesis._id)
+    .populate({ path: "studentId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate({ path: "supervisorId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate("academicTermId")
+    .populate("scoreHistory.performedBy", "fullName email role");
+
+  const firstPub = publishedStudents[0] || {};
+  return {
+    thesis: populated,
+    publishedStudents,
+    auditInfo: {
+      thesisId: String(thesis._id),
+      academicTermId: String(thesis.academicTermId),
+      studentId: firstPub.studentId || null,
+      studentIndex: firstPub.studentIndex || 1,
+      operationType: "CONFIRM_PUBLISH",
+      previousScore: firstPub.finalScore ?? null,
+      newScore: firstPub.finalScore ?? null,
+      previousStatus: firstPub.previousStatus || "DRAFT",
+      newStatus: "PUBLISHED",
+      publishedStudents,
+    },
+  };
+};
+
+// ==========================================
+// TBM: Điều chỉnh điểm KLTN đã công bố (Bắt buộc có lý do, độc lập SV1/SV2, hỗ trợ kỳ cũ)
+// ==========================================
+const adjustPublishedThesisScoreByTbm = async (
+  thesisId,
+  {
+    userId,
+    userRole,
+    studentId = null,
+    studentIndex = null,
+    finalScore,
+    supervisorScore,
+    reviewer1Score,
+    reviewer2Score,
+    reviewerScore,
+    councilScore,
+    reason,
+  } = {},
+) => {
+  if (userRole !== "TBM") {
+    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền điều chỉnh điểm KLTN đã công bố.", 403, "FORBIDDEN_TBM_ONLY");
+  }
+
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (!cleanReason) {
+    throw new AppError("Bắt buộc nhập lý do khi điều chỉnh điểm đã công bố.", 400, "ADJUST_REASON_REQUIRED");
+  }
+
+  const thesis = await Thesis.findById(thesisId);
+  if (!thesis) {
+    throw new AppError("Không tìm thấy đề tài khóa luận.", 404);
+  }
+  if (!thesis.academicTermId) {
+    throw new AppError("Đề tài khóa luận chưa gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
+  }
+
+  const target = resolveThesisTargetStudent(thesis, { studentId, studentIndex });
+  const idx = target.studentIndex;
+  const prefix = idx === 2 ? "student2" : "student1";
+  const key = prefix;
+
+  const currentStatus = thesis.studentScoreStatus?.[key]?.status || "UNGRADED";
+  const isPublished = Boolean(
+    currentStatus === "PUBLISHED" ||
+      ((thesis.status === "COMPLETED" || thesis.status === "GRADED") &&
+        (thesis.scores?.[`${prefix}FinalScore`] != null ||
+          (idx === 1 && thesis.scores?.finalScore != null))),
+  );
+
+  if (!isPublished) {
+    throw new AppError(
+      `Điểm của sinh viên ${idx} chưa được công bố. Vui lòng sử dụng chức năng chỉnh sửa điểm nháp.`,
+      400,
+      "SCORE_NOT_PUBLISHED",
+    );
+  }
+
+  const parsedFinal = parseOptionalScore(finalScore, "Điểm tổng kết mới");
+  const parsedSup = parseOptionalScore(supervisorScore, "Điểm GVHD mới");
+  const parsedRev1 = parseOptionalScore(reviewer1Score, "Điểm Phản biện 1 mới");
+  const parsedRev2 = parseOptionalScore(reviewer2Score, "Điểm Phản biện 2 mới");
+  const parsedRev = parseOptionalScore(reviewerScore, "Điểm Phản biện mới");
+  const parsedCouncil = parseOptionalScore(councilScore, "Điểm Hội đồng mới");
+
+  if (!thesis.scores) thesis.scores = {};
+  if (!thesis.studentScoreStatus) {
+    thesis.studentScoreStatus = {
+      student1: { status: "UNGRADED", result: "PENDING" },
+      student2: { status: "UNGRADED", result: "PENDING" },
+    };
+  }
+  if (!thesis.studentScoreStatus[key]) {
+    thesis.studentScoreStatus[key] = { status: "PUBLISHED", result: "PENDING" };
+  }
+
+  const previousScore =
+    thesis.scores[`${prefix}FinalScore`] ?? (idx === 1 ? thesis.scores.finalScore ?? null : null);
+
+  if (parsedSup !== undefined) thesis.scores[`${prefix}SupervisorScore`] = parsedSup;
+  if (parsedRev1 !== undefined) thesis.scores[`${prefix}Reviewer1Score`] = parsedRev1;
+  if (parsedRev2 !== undefined) thesis.scores[`${prefix}Reviewer2Score`] = parsedRev2;
+  if (parsedRev !== undefined) thesis.scores[`${prefix}ReviewerScore`] = parsedRev;
+  if (parsedCouncil !== undefined) thesis.scores[`${prefix}CouncilScore`] = parsedCouncil;
+
+  let newFinalScore = parsedFinal;
+  if (newFinalScore === undefined) {
+    const sSup = thesis.scores[`${prefix}SupervisorScore`];
+    const sRev = thesis.scores[`${prefix}ReviewerScore`];
+    const sCoun = thesis.scores[`${prefix}CouncilScore`];
+    if (sSup != null && sRev != null && sCoun != null) {
+      newFinalScore = Number((Number(sSup) * 0.5 + Number(sRev) * 0.3 + Number(sCoun) * 0.2).toFixed(2));
+    }
+  }
+
+  if (newFinalScore === undefined || newFinalScore === null) {
+    throw new AppError("Vui lòng nhập điểm tổng kết mới hợp lệ (0 - 10).", 400);
+  }
+
+  const now = new Date();
+  thesis.scores[`${prefix}FinalScore`] = newFinalScore;
+
+  const isTwoStudentGroup = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
+  if (!isTwoStudentGroup && idx === 1) {
+    thesis.scores.finalScore = newFinalScore;
+  }
+
+  // Cập nhật lại kết quả cá nhân (PASS >= 4.0 / FAIL < 4.0) mà KHÔNG ảnh hưởng sinh viên còn lại
+  const outcome = newFinalScore >= THESIS_PASS_SCORE ? "PASS" : "FAIL";
+  if (idx === 1 && newFinalScore >= THESIS_PASS_SCORE && thesis.scores.isStudent1Failed) {
+    thesis.scores.isStudent1Failed = false;
+    thesis.scores.student1FailReason = null;
+  }
+  if (idx === 2 && newFinalScore >= THESIS_PASS_SCORE && thesis.scores.isStudent2Failed) {
+    thesis.scores.isStudent2Failed = false;
+    thesis.scores.student2FailReason = null;
+  }
+
+  thesis.studentScoreStatus[key].status = "PUBLISHED";
+  thesis.studentScoreStatus[key].result = outcome;
+  thesis.studentScoreStatus[key].lastEditedBy = userId;
+  thesis.studentScoreStatus[key].lastEditedAt = now;
+
+  if (!Array.isArray(thesis.scoreHistory)) thesis.scoreHistory = [];
+  thesis.scoreHistory.push({
+    studentId: target.studentId,
+    studentIndex: idx,
+    action: "ADJUST_PUBLISHED",
+    performedBy: userId,
+    performedRole: "TBM",
+    performedAt: now,
+    previousScore,
+    newScore: newFinalScore,
+    previousStatus: "PUBLISHED",
+    newStatus: "PUBLISHED",
+    reason: cleanReason,
+    details: { outcome },
+  });
+
+  thesis.markModified("scores");
+  thesis.markModified("studentScoreStatus");
+  thesis.markModified("scoreHistory");
+  await thesis.save();
+
+  const populated = await Thesis.findById(thesis._id)
+    .populate({ path: "studentId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate({ path: "supervisorId", populate: { path: "userId", select: "fullName email phone" } })
+    .populate("academicTermId")
+    .populate("scoreHistory.performedBy", "fullName email role");
+
+  return {
+    thesis: populated,
+    previousScore,
+    newScore: newFinalScore,
+    reason: cleanReason,
+    outcome,
+    auditInfo: {
+      thesisId: String(thesis._id),
+      academicTermId: String(thesis.academicTermId),
+      studentId: target.studentId,
+      studentIndex: idx,
+      operationType: "ADJUST_PUBLISHED",
+      previousScore,
+      newScore: newFinalScore,
+      previousStatus: "PUBLISHED",
+      newStatus: "PUBLISHED",
+      reason: cleanReason,
+      outcome,
+    },
+  };
+};
+
+// ==========================================
+// TBM / ADMIN: Lấy lịch sử nhập, sửa, công bố và điều chỉnh điểm KLTN
+// ==========================================
+const getThesisScoreHistory = async (thesisId) => {
+  if (!thesisId || !mongoose.Types.ObjectId.isValid(thesisId)) {
+    throw new AppError("Mã đề tài khóa luận không hợp lệ.", 400);
+  }
+
+  const thesis = await Thesis.findById(thesisId)
+    .populate({ path: "studentId", populate: { path: "userId", select: "fullName email" } })
+    .populate({ path: "secondStudentId", populate: { path: "userId", select: "fullName email" } })
+    .populate("academicTermId")
+    .populate("scoreHistory.performedBy", "fullName email role")
+    .lean();
+
+  if (!thesis) {
+    throw new AppError("Không tìm thấy đề tài khóa luận.", 404);
+  }
+
+  const auditLogs = await Log.find({
+    module: "THESIS",
+    targetId: thesis._id,
+  })
+    .sort({ createdAt: -1 })
+    .populate("userId", "fullName email role")
+    .lean();
+
+  return {
+    thesisId: thesis._id,
+    thesisTitle: thesis.thesisTitle,
+    academicTerm: thesis.academicTermId || null,
+    student1: thesis.studentId || null,
+    student2: thesis.secondStudentId || null,
+    scores: thesis.scores || {},
+    draftScores: thesis.draftScores || {},
+    studentScoreStatus: thesis.studentScoreStatus || {},
+    scoreHistory: thesis.scoreHistory || [],
+    auditLogs,
   };
 };
 
@@ -6828,6 +7511,10 @@ export default {
   getThesesForEvaluation,
   completeThesisEvaluation,
   publishScores,
+  saveThesisDraftScoreByTbm,
+  publishThesisScoreByTbm,
+  adjustPublishedThesisScoreByTbm,
+  getThesisScoreHistory,
   // Invitation & Submission Flow
   respondStudent2Invitation,
   sendSupervisorRequest,

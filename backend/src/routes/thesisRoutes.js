@@ -334,19 +334,51 @@ router.get(
   thesisController.getThesesForEvaluation,
 );
 
-// TBM / ADMIN: Công bố các cột điểm cho toàn bộ đề tài trong học kỳ
+// TBM: Công bố các cột điểm cho toàn bộ đề tài trong học kỳ (CHỈ TBM)
 router.post(
   "/publish-scores",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.publishScores,
 );
 
+// TBM: Nhập và lưu điểm nháp KLTN độc lập SV1/SV2 (CHỈ TBM, hỗ trợ kỳ cũ)
+router.post(
+  "/:id/tbm-grade-draft",
+  authMiddleware,
+  authorizeRoles("TBM"),
+  thesisController.saveThesisDraftScoreByTbm,
+);
+
+// TBM: Xác nhận và công bố điểm KLTN độc lập SV1/SV2 (CHỈ TBM, hỗ trợ kỳ cũ)
+router.post(
+  "/:id/tbm-publish",
+  authMiddleware,
+  authorizeRoles("TBM"),
+  thesisController.publishThesisScoreByTbm,
+);
+
+// TBM: Điều chỉnh điểm KLTN đã công bố (CHỈ TBM, bắt buộc lý do)
+router.post(
+  "/:id/tbm-adjust",
+  authMiddleware,
+  authorizeRoles("TBM"),
+  thesisController.adjustPublishedThesisScoreByTbm,
+);
+
+// TBM / ADMIN: Xem lịch sử nhập, sửa, công bố và điều chỉnh điểm KLTN
+router.get(
+  "/:id/score-history",
+  authMiddleware,
+  authorizeRoles("TBM", "ADMIN"),
+  thesisController.getThesisScoreHistory,
+);
+
 // ==========================================
-// 7. Giảng viên / Phản biện / Admin: Giám sát và Chấm điểm
+// 7. Giảng viên / TBM: Giám sát, Tiêu chí và Chấm điểm (Chấm điểm CHỈ TBM)
 // ==========================================
 
-// Giảng viên / Admin: Lấy tất cả đề tài được phân công (GVHD / Phản biện 1 / Phản biện 2)
+// Giảng viên / TBM / Admin: Lấy tất cả đề tài được phân công (GVHD / Phản biện 1 / Phản biện 2)
 router.get(
   "/lecturer/assigned",
   authMiddleware,
@@ -354,31 +386,31 @@ router.get(
   thesisController.getAssignedThesesForLecturer,
 );
 
-// Giảng viên / TBM / Admin: Đánh dấu sinh viên không đạt độc lập (KLTN)
+// TBM: Đánh dấu sinh viên không đạt độc lập (CHỈ TBM)
 router.patch(
   "/:id/fail-student",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.markStudentFail,
 );
 
-// Giảng viên / TBM / Admin: Hủy đánh dấu không đạt cho sinh viên
+// TBM: Hủy đánh dấu không đạt cho sinh viên (CHỈ TBM)
 router.patch(
   "/:id/unfail-student",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.unmarkStudentFail,
 );
 
-// Giảng viên / Admin: Chấm điểm đề tài theo vai trò độc lập
+// TBM: Chấm điểm đề tài (CHỈ TBM)
 router.patch(
   "/:id/grade",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.gradeThesisByLecturer,
 );
 
-// Giảng viên (GVHD) / Admin: Đánh giá điều kiện tiêu chí cho đề tài
+// Giảng viên (GVHD) / TBM: Đánh giá điều kiện tiêu chí chuyên môn cho đề tài (không nhập điểm chính thức)
 router.patch(
   "/:id/evaluate-criteria",
   authMiddleware,
@@ -386,19 +418,19 @@ router.patch(
   thesisController.evaluateThesisCriteriaBySupervisor,
 );
 
-// Giảng viên / Admin: Khóa / Mở khóa điểm của một đề tài cụ thể
+// TBM: Khóa / Mở khóa điểm của một đề tài cụ thể (CHỈ TBM)
 router.patch(
   "/:id/score-lock",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.toggleThesisScoreLock,
 );
 
-// Giảng viên / Admin: Khóa / Mở khóa tất cả điểm các đề tài được phân công
+// TBM: Khóa / Mở khóa tất cả điểm các đề tài (CHỈ TBM)
 router.patch(
   "/lecturer/score-lock-all",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.toggleAllThesisScoresLock,
 );
 
@@ -496,11 +528,11 @@ router.patch(
   thesisController.assignReviewers,
 );
 
-// TBM: Hoàn thành đánh giá đề tài (COMPLETED)
+// TBM: Hoàn thành đánh giá đề tài (COMPLETED) - CHỈ TBM
 router.patch(
   "/:id/complete",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   thesisController.completeThesisEvaluation,
 );
 
