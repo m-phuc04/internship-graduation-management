@@ -583,6 +583,36 @@ const ProfilePage = () => {
 
   const roleInfo = getRoleBadge(user?.role);
 
+  const getCourseRegistrationStatus = (eligibility, fallbackRegistered) => {
+    switch (eligibility?.status) {
+      case 'PASSED':
+        return { label: 'Đã đạt', className: 'text-emerald-700' };
+      case 'ACTIVE_IN_TERM':
+        return { label: 'Đã ĐK', className: 'text-[#123891]' };
+      case 'PENDING_PREVIOUS_RESULT':
+        return { label: 'Chờ KQ kỳ trước', className: 'text-amber-700' };
+      case 'FAILED':
+        return { label: 'Chưa đạt (ĐK lại)', className: 'text-rose-700' };
+      case 'ELIGIBLE':
+      case 'TERM_NOT_OPEN':
+      case 'INVALID_STUDENT':
+        return { label: 'Chưa ĐK', className: 'text-slate-600' };
+      default:
+        return fallbackRegistered
+          ? { label: 'Đã ĐK', className: 'text-[#123891]' }
+          : { label: 'Chưa ĐK', className: 'text-slate-600' };
+    }
+  };
+
+  const internshipRegStatus = getCourseRegistrationStatus(
+    profileData?.internshipEligibility,
+    student?.internshipRegistered
+  );
+  const thesisRegStatus = getCourseRegistrationStatus(
+    profileData?.thesisEligibility,
+    student?.thesisRegistered
+  );
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 pb-12">
       {/* Thẻ banner trên cùng */}
@@ -1199,11 +1229,24 @@ const ProfilePage = () => {
                   <span className="text-xs font-bold text-slate-700 whitespace-nowrap">Trạng thái đăng ký môn</span>
                   <span className="text-[10px] text-slate-400 font-normal shrink-0 whitespace-nowrap">Học phần</span>
                 </div>
-                <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center justify-between min-h-[38px]">
-                  <span>
-                    Lớp: <strong>{student.className || 'Chưa cập nhật'}</strong> • Chuyên ngành: <strong>{student.major || 'Công nghệ Thông tin'}</strong>
+                <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center justify-between gap-2 min-h-[38px]">
+                  <span className="min-w-0">
+                    TTDN:{' '}
+                    <strong
+                      className={internshipRegStatus.className}
+                      title={profileData?.internshipEligibility?.reason || undefined}
+                    >
+                      {internshipRegStatus.label}
+                    </strong>{' '}
+                    • KLTN:{' '}
+                    <strong
+                      className={thesisRegStatus.className}
+                      title={profileData?.thesisEligibility?.reason || undefined}
+                    >
+                      {thesisRegStatus.label}
+                    </strong>
                   </span>
-                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </div>
               </div>
             </div>

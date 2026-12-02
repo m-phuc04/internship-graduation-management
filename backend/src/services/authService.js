@@ -6,6 +6,10 @@ import Permission from "../models/Permission.js";
 import Thesis from "../models/Thesis.js";
 import captchaService from "./captchaService.js";
 import emailService from "./emailService.js";
+import {
+  checkInternshipEligibility,
+  checkThesisEligibility,
+} from "./eligibilityService.js";
 
 import {
   generateAccessToken,
@@ -668,6 +672,13 @@ const getProfile = async (userId) => {
       user.isProfileCompleted = completeness.isComplete;
       roleDetails.student.isProfileCompleted = completeness.isComplete;
       roleDetails.profileCompleteness = completeness;
+
+      const [internshipEligibility, thesisEligibility] = await Promise.all([
+        checkInternshipEligibility(student._id),
+        checkThesisEligibility(student._id),
+      ]);
+      roleDetails.internshipEligibility = internshipEligibility;
+      roleDetails.thesisEligibility = thesisEligibility;
     }
   } else if (user.role === "LECTURER" || user.role === "TBM") {
     const lecturer = await Lecturer.findOne({ userId }).lean();
