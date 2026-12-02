@@ -297,10 +297,6 @@ const ProfilePage = () => {
 
   // Hủy bỏ chỉnh sửa
   const handleCancelEdit = () => {
-    if (isProfileIncomplete || missingFields.length > 0) {
-      showToast('Vui lòng bổ sung đầy đủ các thông tin bắt buộc còn thiếu trước khi tiếp tục.', 'warning');
-      return;
-    }
     if (profileData?.user) {
       setFullName(profileData.user.fullName || '');
       setEmail(profileData.user.email || '');
