@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Users,
   AlertCircle,
+  Lock,
 } from 'lucide-react';
 
 const formatDateTime = (d) => {
@@ -42,13 +43,35 @@ const TbmThesisGradingModal = ({ isOpen, onClose, thesis, onUpdated }) => {
 
   const prefix = activeStudentIndex === 2 ? 'student2' : 'student1';
   const studentStatusObj = thesis?.studentScoreStatus?.[prefix] || {};
+  const isOldTerm = Boolean(
+    thesis?.academicTermId &&
+      typeof thesis.academicTermId === 'object' &&
+      thesis.academicTermId.status &&
+      thesis.academicTermId.status !== 'ACTIVE'
+  );
   const isPublished = Boolean(
     studentStatusObj.status === 'PUBLISHED' ||
-      (thesis?.publishedScores?.finalScore &&
+      ((thesis?.publishedScores?.finalScore || thesis?.scorePublishedAt) &&
         (activeStudentIndex === 2
-          ? thesis?.scores?.student2FinalScore != null
-          : thesis?.scores?.student1FinalScore != null || thesis?.scores?.finalScore != null))
+          ? thesis?.scores?.student2FinalScore != null || thesis?.studentScoreStatus?.student2?.status === 'UNGRADED'
+          : thesis?.scores?.student1FinalScore != null ||
+            thesis?.scores?.finalScore != null ||
+            thesis?.studentScoreStatus?.student1?.status === 'UNGRADED'))
   );
+  const isOldTermPublishedLocked = isOldTerm && isPublished;
+  const isAutoFailed = Boolean(
+    studentStatusObj.autoFailedAt ||
+      (activeStudentIndex === 2
+        ? thesis?.scores?.student2FailedStage === 'AUTO_72H_MISSING_SCORES'
+        : thesis?.scores?.student1FailedStage === 'AUTO_72H_MISSING_SCORES')
+  );
+  const autoFailReasonText =
+    studentStatusObj.autoFailReason ||
+    (activeStudentIndex === 2 ? thesis?.scores?.student2FailReason : thesis?.scores?.student1FailReason) ||
+    'Không hoàn thiện đủ ba cột điểm trong thời hạn quy định';
+  const missingColumns = Array.isArray(studentStatusObj.missingScoreColumns)
+    ? studentStatusObj.missingScoreColumns
+    : [];
 
   const currentPublishedScore =
     activeStudentIndex === 2
@@ -277,7 +300,7 @@ const TbmThesisGradingModal = ({ isOpen, onClose, thesis, onUpdated }) => {
               <span className="px-3 py-1 rounded-xl bg-emerald-100 text-emerald-800 font-extrabold text-sm border border-emerald-300">
                 {currentPublishedScore ?? '—'} / 10
               </span>
-              {!adjustMode && (
+              {!adjustMode && !isOldTermPublishedLocked && (
                 <button
                   type="button"
                   onClick={() => setAdjustMode(true)}
@@ -287,12 +310,54 @@ const TbmThesisGradingModal = ({ isOpen, onClose, thesis, onUpdated }) => {
                   <span>Điều chỉnh điểm</span>
                 </button>
               )}
+              {isOldTermPublishedLocked && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-100 text-amber-800 font-bold text-[11px] border border-amber-300">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Đã khóa (Học kỳ cũ)</span>
+                </span>
+              )}
             </div>
           )}
         </div>
 
-        {/* Form nhập điểm nháp hoặc điều chỉnh điểm đã công bố */}
-        {(!isPublished || adjustMode) && (
+        {/* Banner khóa chỉnh sửa điểm đối với hồ sơ học kỳ cũ đã công bố */}
+        {isOldTermPublishedLocked && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-amber-900">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-bold">Hồ sơ KLTN thuộc học kỳ cũ đã công bố — Đã khóa chỉnh sửa điểm</div>
+              <p className="text-[11px] text-amber-800">
+                Không cho phép nhập hoặc chỉnh sửa điểm thông thường đối với hồ sơ KLTN thuộc học kỳ không còn ACTIVE đã công bố kết quả. Bạn vẫn có thể xem đầy đủ điểm số, kết quả và lịch sử bên dưới.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Banner thông báo tự động FAIL do thiếu cột điểm sau 72 giờ */}
+        {isAutoFailed && (
+          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-rose-900">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-bold">Kết quả tự động FAIL (quá hạn 72 giờ hoàn thiện điểm)</div>
+              <div className="text-[11px]">
+                Lý do: <strong>{autoFailReasonText}</strong>
+              </div>
+              {missingColumns.length > 0 && (
+                <div className="text-[11px]">
+                  Cột điểm còn thiếu: <strong>{missingColumns.join(', ')}</strong>
+                </div>
+              )}
+              <div className="text-[11px] text-rose-700 font-mono">
+                {studentStatusObj.publishedAt && <>Công bố: {formatDateTime(studentStatusObj.publishedAt)} • </>}
+                {studentStatusObj.completionDeadlineAt && <>Hạn 72h: {formatDateTime(studentStatusObj.completionDeadlineAt)} • </>}
+                {studentStatusObj.autoFailedAt && <>Tự động FAIL: {formatDateTime(studentStatusObj.autoFailedAt)}</>}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Form nhập điểm nháp hoặc điều chỉnh điểm đã công bố (ẩn hoàn toàn khi bị khóa học kỳ cũ) */}
+        {!isOldTermPublishedLocked && (!isPublished || adjustMode) && (
           <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3">
             {adjustMode && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2 text-amber-900">
@@ -445,13 +510,17 @@ const TbmThesisGradingModal = ({ isOpen, onClose, thesis, onUpdated }) => {
             <div className="space-y-1.5">
               {[...filteredHistory].reverse().map((h, i) => {
                 const label =
-                  h.action === 'ADJUST_PUBLISHED'
+                  h.action === 'AUTO_FAIL_MISSING_SCORES'
+                    ? 'Tự động FAIL (quá hạn 72h)'
+                    : h.action === 'ADJUST_PUBLISHED'
                     ? 'Điều chỉnh điểm đã công bố'
                     : h.action === 'CONFIRM_PUBLISH'
                     ? 'Xác nhận & công bố'
                     : 'Lưu điểm nháp';
                 const badgeCls =
-                  h.action === 'ADJUST_PUBLISHED'
+                  h.action === 'AUTO_FAIL_MISSING_SCORES'
+                    ? 'bg-rose-100 text-rose-800 border-rose-200'
+                    : h.action === 'ADJUST_PUBLISHED'
                     ? 'bg-amber-100 text-amber-800 border-amber-200'
                     : h.action === 'CONFIRM_PUBLISH'
                     ? 'bg-emerald-100 text-emerald-800 border-emerald-200'

@@ -2116,34 +2116,61 @@ const TbmThesisEvaluationManagement = () => {
                                 <FileText className="w-4 h-4" />
                               </button>
 
-                              {/* TBM Nhập / Công bố / Điều chỉnh điểm KLTN (hỗ trợ mọi học kỳ kể cả kỳ cũ) */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setGradingTargetThesis(item);
-                                  setGradingModalOpen(true);
-                                }}
-                                className="p-1.5 hover:bg-blue-50 text-[#123891] rounded-lg transition cursor-pointer"
-                                title="TBM nhập điểm nháp, công bố hoặc điều chỉnh điểm KLTN"
-                              >
-                                <Edit2 className="w-4 h-4" />
-                              </button>
+                              {/* TBM Nhập / Công bố / Xem lịch sử điểm KLTN (khóa chỉnh sửa nếu học kỳ cũ đã công bố) */}
+                              {(() => {
+                                const isItemOldTerm = Boolean(
+                                  item.academicTermId?.status && item.academicTermId.status !== 'ACTIVE'
+                                );
+                                const isGroupItem = Boolean(item.studentCount === 2 && item.secondStudentId);
+                                const s1Pub = item.studentScoreStatus?.student1?.status === 'PUBLISHED';
+                                const s2Pub = item.studentScoreStatus?.student2?.status === 'PUBLISHED';
+                                const allPub = Boolean(
+                                  (isGroupItem ? s1Pub && s2Pub : s1Pub) ||
+                                    item.publishedScores?.finalScore ||
+                                    item.scorePublishedAt
+                                );
+                                const isOldTermLocked = isItemOldTerm && allPub;
 
-{/* Xác nhận hoàn tất button */}
-                              {!isCompleted && isFullyGraded && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setThesisToComplete(item);
-                                    setCompleteDialogOpen(true);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer"
-                                  title="Hoàn tất đánh giá (Xác nhận)"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>Xác nhận</span>
-                                </button>
-                              )}
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setGradingTargetThesis(item);
+                                        setGradingModalOpen(true);
+                                      }}
+                                      className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                        isOldTermLocked
+                                          ? 'text-amber-600 hover:bg-amber-50'
+                                          : 'text-[#123891] hover:bg-blue-50'
+                                      }`}
+                                      title={
+                                        isOldTermLocked
+                                          ? 'Học kỳ cũ đã công bố — Đã khóa chỉnh sửa điểm (nhấn để xem điểm & lịch sử)'
+                                          : 'TBM nhập điểm nháp, công bố hoặc điều chỉnh điểm KLTN'
+                                      }
+                                    >
+                                      {isOldTermLocked ? <Lock className="w-4 h-4" /> : <Edit2 className="w-4 h-4" />}
+                                    </button>
+
+                                    {/* Xác nhận hoàn tất button (ẩn nếu đã khóa học kỳ cũ) */}
+                                    {!isCompleted && isFullyGraded && !isOldTermLocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setThesisToComplete(item);
+                                          setCompleteDialogOpen(true);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer"
+                                        title="Hoàn tất đánh giá (Xác nhận)"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                        <span>Xác nhận</span>
+                                      </button>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           </td>
                         </tr>

@@ -302,6 +302,10 @@ const thesisSchema = new mongoose.Schema(
       finalScore: { type: Boolean, default: false },
     },
 
+    // Thời điểm công bố kết quả KLTN và mốc thời hạn hoàn thiện 3 cột điểm (72 giờ)
+    scorePublishedAt: { type: Date, default: null },
+    scoreCompletionDeadlineAt: { type: Date, default: null },
+
     // Điểm nháp do TBM nhập trước khi xác nhận/công bố (tách biệt SV1/SV2, không ảnh hưởng eligibility khi chưa công bố)
     draftScores: {
       student1SupervisorScore: { type: Number, min: 0, max: 10, default: null },
@@ -331,6 +335,12 @@ const thesisSchema = new mongoose.Schema(
         result: { type: String, enum: ["PENDING", "PASS", "FAIL"], default: "PENDING" },
         publishedAt: { type: Date, default: null },
         publishedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        completionDeadlineAt: { type: Date, default: null },
+        autoFailedAt: { type: Date, default: null },
+        autoFailReason: { type: String, trim: true, default: null },
+        autoFailProcessed: { type: Boolean, default: false },
+        missingScoreColumns: { type: [String], default: [] },
+        presentScoreColumns: { type: mongoose.Schema.Types.Mixed, default: null },
         lastEditedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
         lastEditedAt: { type: Date, default: null },
       },
@@ -339,6 +349,12 @@ const thesisSchema = new mongoose.Schema(
         result: { type: String, enum: ["PENDING", "PASS", "FAIL"], default: "PENDING" },
         publishedAt: { type: Date, default: null },
         publishedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        completionDeadlineAt: { type: Date, default: null },
+        autoFailedAt: { type: Date, default: null },
+        autoFailReason: { type: String, trim: true, default: null },
+        autoFailProcessed: { type: Boolean, default: false },
+        missingScoreColumns: { type: [String], default: [] },
+        presentScoreColumns: { type: mongoose.Schema.Types.Mixed, default: null },
         lastEditedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
         lastEditedAt: { type: Date, default: null },
       },
@@ -355,6 +371,7 @@ const thesisSchema = new mongoose.Schema(
             "SAVE_DRAFT",
             "CONFIRM_PUBLISH",
             "ADJUST_PUBLISHED",
+            "AUTO_FAIL_MISSING_SCORES",
             "HIDE",
             "REPUBLISH",
             "MARK_FAIL",
@@ -362,7 +379,7 @@ const thesisSchema = new mongoose.Schema(
           ],
           required: true,
         },
-        performedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        performedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
         performedRole: { type: String, default: "TBM" },
         performedAt: { type: Date, default: Date.now },
         previousScore: { type: Number, default: null },

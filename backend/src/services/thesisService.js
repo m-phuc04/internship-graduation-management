@@ -34,6 +34,11 @@ import {
 import { formatTopicTitle } from "../utils/textUtils.js";
 import { normalizeEndBoundaryVN } from "../utils/vnDateUtils.js";
 import { logActivity } from "./logService.js";
+import {
+  AUTO_FAIL_WINDOW_MS,
+  assertThesisNotLockedByOldTerm,
+  evaluateStudentThreeScoreColumns,
+} from "./thesisAutoFailService.js";
 
 // ====================
 // Active Thesis Statuses
@@ -2385,15 +2390,10 @@ const markStudentFail = async (
   }
 
 
-  const term = thesis.academicTermId
-    ? await AcademicTerm.findById(thesis.academicTermId)
-    : null;
-  if (term && term.status === "CLOSED") {
-    throw new AppError(
-      "Học kỳ của khóa luận này đã kết thúc (CLOSED). Không thể thay đổi trạng thái.",
-      400
-    );
-  }
+  await assertThesisNotLockedByOldTerm(thesis, {
+    studentIndex,
+    actionName: "thay đổi trạng thái đánh rớt khóa luận",
+  });
 
   if (thesis.status === "COMPLETED") {
     throw new AppError(
@@ -2644,10 +2644,10 @@ const unmarkStudentFail = async (thesisId, { studentIndex, requestingUserId, use
   }
 
 
-  const term = thesis.academicTermId ? await AcademicTerm.findById(thesis.academicTermId) : null;
-  if (term && term.status === "CLOSED") {
-    throw new AppError("Học kỳ của khóa luận này đã kết thúc (CLOSED). Không thể thay đổi trạng thái.", 400);
-  }
+  await assertThesisNotLockedByOldTerm(thesis, {
+    studentIndex,
+    actionName: "bỏ đánh dấu rớt khóa luận",
+  });
 
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành và không thể thay đổi trạng thái.", 400);
@@ -2925,10 +2925,13 @@ const gradeThesisByLecturer = async (
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  // Cho phép TBM nhập điểm cho hồ sơ thuộc mọi học kỳ (kể cả kỳ cũ CLOSED)
+  // Cho phép TBM nhập điểm cho hồ sơ thuộc mọi học kỳ chưa công bố, nhưng KHÓA CỨNG nếu hồ sơ học kỳ cũ đã công bố
   if (!thesis.academicTermId) {
     throw new AppError("Đề tài khóa luận chưa được gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
   }
+  await assertThesisNotLockedByOldTerm(thesis, {
+    actionName: "chỉnh sửa điểm khóa luận",
+  });
 
   // 1. RULE: Permanent Lock if Thesis is COMPLETED or already published (must use adjust API)
   if (thesis.status === "COMPLETED" || thesis.publishedScores?.finalScore) {
@@ -3832,6 +3835,9 @@ const completeThesisEvaluation = async (thesisId, tbmUserId) => {
   if (!thesis.academicTermId) {
     throw new AppError("Đề tài khóa luận chưa gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
   }
+  await assertThesisNotLockedByOldTerm(thesis, {
+    actionName: "hoàn tất lại đánh giá khóa luận đã công bố",
+  });
 
   if (thesis.status === "REJECTED" || thesis.status === "COMPLETED") {
     throw new AppError(
@@ -5852,24 +5858,63 @@ const publishScores = async ({ academicTermId, selectedScores }) => {
   });
 
   const query = { academicTermId: scope.termId };
+  const now = new Date();
+  const deadlineAt = new Date(now.getTime() + AUTO_FAIL_WINDOW_MS);
+  const isPublishingFinal = Boolean(selectedScores?.finalScore);
 
-  const update = {
-    $set: {
-      "publishedScores.supervisorScore": Boolean(selectedScores?.supervisorScore),
-      "publishedScores.reviewer1Score": Boolean(selectedScores?.reviewer1Score),
-      "publishedScores.reviewerScore": Boolean(selectedScores?.reviewer1Score || selectedScores?.reviewerScore),
-      "publishedScores.reviewer2Score": Boolean(selectedScores?.reviewer2Score),
-      "publishedScores.councilScore": Boolean(selectedScores?.councilScore),
-      "publishedScores.finalScore": Boolean(selectedScores?.finalScore),
-    },
+  const setFields = {
+    "publishedScores.supervisorScore": Boolean(selectedScores?.supervisorScore),
+    "publishedScores.reviewer1Score": Boolean(selectedScores?.reviewer1Score),
+    "publishedScores.reviewerScore": Boolean(selectedScores?.reviewer1Score || selectedScores?.reviewerScore),
+    "publishedScores.reviewer2Score": Boolean(selectedScores?.reviewer2Score),
+    "publishedScores.councilScore": Boolean(selectedScores?.councilScore),
+    "publishedScores.finalScore": isPublishingFinal,
   };
 
-  const result = await Thesis.updateMany(query, update);
+  const result = await Thesis.updateMany(query, { $set: setFields });
+
+  // Khi công bố kết quả cuối cùng, ghi nhận thời điểm công bố & mốc thời hạn 72 giờ cho các đề tài chưa có mốc công bố
+  if (isPublishingFinal) {
+    await Thesis.updateMany(
+      { ...query, scorePublishedAt: null },
+      {
+        $set: {
+          scorePublishedAt: now,
+          scoreCompletionDeadlineAt: deadlineAt,
+        },
+      },
+    );
+    await Thesis.updateMany(
+      { ...query, "studentScoreStatus.student1.publishedAt": null },
+      {
+        $set: {
+          "studentScoreStatus.student1.status": "PUBLISHED",
+          "studentScoreStatus.student1.publishedAt": now,
+          "studentScoreStatus.student1.completionDeadlineAt": deadlineAt,
+          "studentScoreStatus.student1.autoFailProcessed": false,
+        },
+      },
+    );
+    await Thesis.updateMany(
+      { ...query, secondStudentId: { $ne: null }, "studentScoreStatus.student2.publishedAt": null },
+      {
+        $set: {
+          "studentScoreStatus.student2.status": "PUBLISHED",
+          "studentScoreStatus.student2.publishedAt": now,
+          "studentScoreStatus.student2.completionDeadlineAt": deadlineAt,
+          "studentScoreStatus.student2.autoFailProcessed": false,
+        },
+      },
+    );
+  }
+
   return {
     success: true,
     matchedCount: result.matchedCount,
     modifiedCount: result.modifiedCount,
     selectedScores,
+    publishedAt: isPublishingFinal ? now : null,
+    completionDeadlineAt: isPublishingFinal ? deadlineAt : null,
   };
 };
 
@@ -5974,6 +6019,12 @@ const saveThesisDraftScoreByTbm = async (
 
   const target = resolveThesisTargetStudent(thesis, { studentId, studentIndex });
   const key = target.studentIndex === 2 ? "student2" : "student1";
+
+  // Khóa cứng chỉnh sửa nếu hồ sơ KLTN thuộc học kỳ cũ đã công bố kết quả (HTTP 403)
+  await assertThesisNotLockedByOldTerm(thesis, {
+    studentIndex: target.studentIndex,
+    actionName: "chỉnh sửa điểm khóa luận",
+  });
 
   const currentStudentStatus = thesis.studentScoreStatus?.[key]?.status || "UNGRADED";
   const isLegacyPublished = Boolean(
@@ -6218,14 +6269,26 @@ const publishThesisScoreByTbm = async (
 
     const previousFinalScore = thesis.scores[`${prefix}FinalScore`] ?? null;
     const outcome = !isFailedFlag && numericFinal >= THESIS_PASS_SCORE ? "PASS" : "FAIL";
+    const deadlineAt = new Date(now.getTime() + AUTO_FAIL_WINDOW_MS);
+    const colEval = evaluateStudentThreeScoreColumns(thesis, idx);
 
     thesis.scores[`${prefix}FinalScore`] = numericFinal;
     thesis.studentScoreStatus[key].status = "PUBLISHED";
     thesis.studentScoreStatus[key].result = outcome;
-    thesis.studentScoreStatus[key].publishedAt = now;
+    thesis.studentScoreStatus[key].publishedAt = thesis.studentScoreStatus[key].publishedAt || now;
     thesis.studentScoreStatus[key].publishedBy = userId;
+    thesis.studentScoreStatus[key].completionDeadlineAt =
+      thesis.studentScoreStatus[key].completionDeadlineAt || deadlineAt;
+    thesis.studentScoreStatus[key].autoFailProcessed = colEval.isComplete;
+    thesis.studentScoreStatus[key].missingScoreColumns = colEval.missingColumns;
+    thesis.studentScoreStatus[key].presentScoreColumns = colEval.presentColumns;
     thesis.studentScoreStatus[key].lastEditedBy = userId;
     thesis.studentScoreStatus[key].lastEditedAt = now;
+
+    if (!thesis.scorePublishedAt) {
+      thesis.scorePublishedAt = now;
+      thesis.scoreCompletionDeadlineAt = deadlineAt;
+    }
 
     if (thesis.scores[`${prefix}SupervisorScore`] != null) thesis.publishedScores.supervisorScore = true;
     if (thesis.scores[`${prefix}Reviewer1Score`] != null) thesis.publishedScores.reviewer1Score = true;
@@ -6334,15 +6397,11 @@ const adjustPublishedThesisScoreByTbm = async (
     reviewerScore,
     councilScore,
     reason,
+    exceptionApproved = false,
   } = {},
 ) => {
   if (userRole !== "TBM") {
     throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền điều chỉnh điểm KLTN đã công bố.", 403, "FORBIDDEN_TBM_ONLY");
-  }
-
-  const cleanReason = typeof reason === "string" ? reason.trim() : "";
-  if (!cleanReason) {
-    throw new AppError("Bắt buộc nhập lý do khi điều chỉnh điểm đã công bố.", 400, "ADJUST_REASON_REQUIRED");
   }
 
   const thesis = await Thesis.findById(thesisId);
@@ -6354,6 +6413,21 @@ const adjustPublishedThesisScoreByTbm = async (
   }
 
   const target = resolveThesisTargetStudent(thesis, { studentId, studentIndex });
+
+  // Hồ sơ KLTN thuộc học kỳ cũ đã công bố bị khóa chỉnh sửa thông thường (HTTP 403),
+  // trừ trường hợp quy trình ngoại lệ có phê duyệt rõ ràng (exceptionApproved === true) kèm lý do bắt buộc.
+  if (exceptionApproved !== true) {
+    await assertThesisNotLockedByOldTerm(thesis, {
+      studentIndex: target.studentIndex,
+      actionName: "điều chỉnh điểm khóa luận đã công bố của học kỳ cũ",
+    });
+  }
+
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (!cleanReason) {
+    throw new AppError("Bắt buộc nhập lý do khi điều chỉnh điểm đã công bố.", 400, "ADJUST_REASON_REQUIRED");
+  }
+
   const idx = target.studentIndex;
   const prefix = idx === 2 ? "student2" : "student1";
   const key = prefix;
