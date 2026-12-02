@@ -4,7 +4,6 @@ import internshipApi from '../../api/internshipApi';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
-import StatusBadge from '../../components/common/StatusBadge';
 import Pagination from '../../components/common/Pagination';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
@@ -20,8 +19,9 @@ import {
   CheckSquare,
   Square,
   AlertCircle,
+  Check,
   X,
-  Eye,
+  FileText,
   EyeOff,
   Lock,
   FileSpreadsheet,
@@ -826,7 +826,7 @@ const TbmEvaluationManagement = () => {
                     <th className="py-3.5 px-4 pl-6">Sinh viên</th>
                     <th className="py-3.5 px-4">Doanh nghiệp tiếp nhận</th>
                     <th className="py-3.5 px-4">Giảng viên Giám sát</th>
-                    <th className="py-3.5 px-4">Trạng thái</th>
+                    <th className="py-3.5 px-4 text-center">Trạng thái</th>
                     <th className="py-3.5 px-4">Điểm số</th>
                     <th className="py-3.5 px-4 text-center">Kết quả</th>
                     <th className="py-3.5 px-4 text-center">Công bố điểm</th>
@@ -891,8 +891,24 @@ const TbmEvaluationManagement = () => {
                         </td>
 
                         {/* Trạng thái */}
-                        <td className="py-3.5 px-4">
-                          <StatusBadge status={item.status} size="sm" />
+                        <td className="py-3.5 px-4 text-center">
+                          {item.status === 'COMPLETED' ? (
+                            <span
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200"
+                              title="Hoàn thành"
+                              aria-label="Hoàn thành"
+                            >
+                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-rose-100 text-rose-600 border border-rose-200"
+                              title="Chưa hoàn thành"
+                              aria-label="Chưa hoàn thành"
+                            >
+                              <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </span>
+                          )}
                         </td>
 
                         {/* Điểm số */}
@@ -968,10 +984,10 @@ const TbmEvaluationManagement = () => {
                                 setDetailItem(item);
                                 setDetailModalOpen(true);
                               }}
-                              className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
+                              className="p-1.5 hover:bg-blue-50 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
                               title="Xem chi tiết phiếu đánh giá"
                             >
-                              <Eye className="w-4 h-4" />
+                              <FileText className="w-4 h-4" />
                             </button>
 
                             {/* Các thao tác khác chỉ cho phép khi học kỳ đang mở (isTermActive) */}
@@ -1149,10 +1165,10 @@ const TbmEvaluationManagement = () => {
                             setDetailItem(item);
                             setDetailModalOpen(true);
                           }}
-                          className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                          className="p-1.5 text-slate-600 hover:text-[#123891] hover:bg-blue-50 rounded-lg transition cursor-pointer"
                           title="Xem chi tiết phiếu đánh giá"
                         >
-                          <Eye className="w-4 h-4" />
+                          <FileText className="w-4 h-4" />
                         </button>
 
                         {isTermActive ? (
