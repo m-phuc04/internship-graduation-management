@@ -1,8 +1,11 @@
 import React from 'react';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
+import { useAuth } from '../../context/AuthContext';
 import { GraduationCap, Lock, RotateCcw } from 'lucide-react';
 
 const AcademicTermSelector = () => {
+  const { user } = useAuth();
+  const isStudent = user?.role === 'STUDENT';
   const { terms, activeTerm, currentTerm, loading, setCurrentTerm, isReadOnly } = useAcademicTerm();
 
   if (loading && !currentTerm) {
@@ -10,6 +13,41 @@ const AcademicTermSelector = () => {
       <div className="h-9 px-3 bg-slate-100 rounded-xl animate-pulse flex items-center gap-2">
         <div className="w-4 h-4 rounded-full bg-slate-200" />
         <div className="w-24 h-3 bg-slate-200 rounded" />
+      </div>
+    );
+  }
+
+  // Role STUDENT: Chỉ hiển thị học kỳ ACTIVE ở dạng chỉ đọc, ẩn hoàn toàn dropdown chuyển học kỳ
+  if (isStudent) {
+    const displayTerm = activeTerm || currentTerm;
+    return (
+      <div
+        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs select-none"
+        title={displayTerm ? `Học kỳ hiện tại: ${displayTerm.code}` : 'Chưa có học kỳ hoạt động'}
+      >
+        <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center text-[#123891] border border-blue-100 shrink-0">
+          <GraduationCap className="w-4 h-4" />
+        </div>
+
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none">
+          {displayTerm ? (
+            <>
+              <span>{displayTerm.code} (hiện tại)</span>
+              <span
+                className="w-2 h-2 rounded-full bg-emerald-500 inline-block"
+                title="Học kỳ đang hoạt động (ACTIVE)"
+              />
+            </>
+          ) : (
+            <>
+              <span className="text-amber-700">Chưa có học kỳ hoạt động</span>
+              <span
+                className="w-2 h-2 rounded-full bg-amber-500 inline-block"
+                title="Hệ thống chưa có học kỳ ACTIVE"
+              />
+            </>
+          )}
+        </div>
       </div>
     );
   }

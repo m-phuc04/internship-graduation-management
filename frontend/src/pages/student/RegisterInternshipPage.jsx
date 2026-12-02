@@ -94,12 +94,14 @@ const RegisterInternshipPage = () => {
   const { showToast } = useToast();
   const navigate = useNavigate();
 
-  // Tải thông tin hồ sơ sinh viên khi tải trang
+  // Tải thông tin hồ sơ & điều kiện đăng ký từ Backend theo học kỳ ACTIVE hiện tại
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const myRes = await internshipApi.getMyInternship();
+        const myRes = await internshipApi.getMyInternship(
+          currentTerm?._id ? { academicTermId: currentTerm._id } : {},
+        );
         if (myRes.success) {
           setProfileData(myRes.data);
         }
@@ -111,7 +113,7 @@ const RegisterInternshipPage = () => {
     };
 
     fetchData();
-  }, [showToast]);
+  }, [currentTerm?._id, showToast]);
 
   const computeEndDate = (startDateStr, weeks) => {
     if (!startDateStr || !weeks) return '';
@@ -301,35 +303,57 @@ const RegisterInternshipPage = () => {
 
   const { student } = profileData || {};
   const internship = profileData?.internship;
+  const eligibility = profileData?.eligibility || null;
   const isRejected = internship?.status === 'REJECTED';
   const isCancelled = internship?.status === 'CANCELLED';
 
-  const isCompleted = Boolean(
-    profileData?.isCompleted ||
-    internship?.status === 'COMPLETED' ||
-    (internship && (internship?.isScorePublished || profileData?.evaluation?.isScorePublished))
+  const isPassed = Boolean(
+    eligibility?.status === 'PASSED' || profileData?.hasPassedInternship
   );
+  const isPendingPrevious = eligibility?.status === 'PENDING_PREVIOUS_RESULT';
+  const isFailedPrevious = eligibility?.status === 'FAILED';
+  const isNoActiveTerm = !currentTerm?._id || eligibility?.code === 'ACTIVE_TERM_NOT_FOUND';
+
+  const isCompleted = Boolean(isPassed);
 
   const hasActiveInternship = Boolean(
-    profileData?.hasActiveInternship ?? (internship && !isRejected && !isCancelled)
+    eligibility?.status === 'ACTIVE_IN_TERM' ||
+    (profileData?.hasActiveInternship && internship && !isRejected && !isCancelled)
   );
 
   const canRegisterNew = Boolean(
-    profileData?.canRegisterNew ?? (!hasActiveInternship && !isCompleted)
+    eligibility ? eligibility.canRegister : (profileData?.canRegisterNew ?? (!hasActiveInternship && !isCompleted))
   );
 
-  // Nếu đã hoàn thành thực tập -> Khóa đăng ký và hiển thị thẻ hoàn thành
-  if (isCompleted) {
+  // Nếu chưa có học kỳ ACTIVE
+  if (isNoActiveTerm) {
+    return (
+      <div className="p-8 bg-white rounded-3xl border border-amber-200 shadow-2xs text-center max-w-xl mx-auto space-y-4">
+        <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
+          <AlertCircle className="w-8 h-8" />
+        </div>
+        <h3 className="text-lg font-bold text-slate-900">
+          Chưa có học kỳ đang hoạt động
+        </h3>
+        <p className="text-xs text-slate-600 leading-relaxed">
+          {eligibility?.reason || 'Hiện tại hệ thống chưa xác định được học kỳ đang hoạt động. Vui lòng liên hệ quản trị viên.'}
+        </p>
+      </div>
+    );
+  }
+
+  // Nếu đã ĐẠT TTDN ở học kỳ trước hoặc kỳ hiện tại -> Khóa đăng ký vĩnh viễn
+  if (isPassed) {
     return (
       <div className="p-8 bg-white rounded-3xl border border-slate-200/80 shadow-2xs text-center max-w-xl mx-auto space-y-4">
         <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto shadow-xs">
           <CheckCircle2 className="w-8 h-8" />
         </div>
         <h3 className="text-lg font-bold text-slate-900">
-          Bạn đã hoàn thành Thực tập Doanh nghiệp
+          Bạn đã hoàn thành và đạt Thực tập Doanh nghiệp
         </h3>
         <p className="text-xs text-slate-500 leading-relaxed">
-          Hồ sơ thực tập của bạn đã hoàn thành và kết quả đánh giá đã được ghi nhận trên hệ thống. Bạn không thể đăng ký thêm hồ sơ thực tập mới.
+          {eligibility?.reason || 'Bạn đã hoàn thành và đạt học phần Thực tập Doanh nghiệp. Bạn không cần đăng ký lại học phần này.'}
         </p>
         <div className="pt-2">
           <Link
@@ -337,14 +361,31 @@ const RegisterInternshipPage = () => {
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-semibold rounded-xl shadow-sm transition"
           >
             <Briefcase className="w-4 h-4" />
-            <span>Xem kết quả đánh giá thực tập</span>
+            <span>Xem hồ sơ thực tập</span>
           </Link>
         </div>
       </div>
     );
   }
 
-  // Nếu đang có hồ sơ thực tập hoạt động -> Khóa đăng ký và hiển thị thẻ đang hoạt động
+  // Nếu còn hồ sơ kỳ trước chưa có kết quả cuối cùng -> Tạm chặn đăng ký mới
+  if (isPendingPrevious) {
+    return (
+      <div className="p-8 bg-white rounded-3xl border border-amber-200/90 shadow-2xs text-center max-w-xl mx-auto space-y-4">
+        <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
+          <AlertCircle className="w-8 h-8" />
+        </div>
+        <h3 className="text-lg font-bold text-slate-900">
+          Hồ sơ Thực tập học kỳ trước chưa có kết quả cuối cùng
+        </h3>
+        <p className="text-xs text-slate-600 leading-relaxed">
+          {eligibility?.reason || 'Hồ sơ Thực tập doanh nghiệp của bạn ở học kỳ trước chưa có kết quả cuối cùng. Vui lòng chờ kết quả trước khi đăng ký học kỳ mới.'}
+        </p>
+      </div>
+    );
+  }
+
+  // Nếu đang có hồ sơ thực tập hoạt động trong học kỳ hiện tại -> Khóa đăng ký
   if (hasActiveInternship || !canRegisterNew) {
     return (
       <div className="p-8 bg-white rounded-3xl border border-slate-200/80 shadow-2xs text-center max-w-xl mx-auto space-y-4">

@@ -12,6 +12,10 @@ import AppError from "../utils/AppError.js";
 import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
 import notificationService from "./notificationService.js";
 import { checkInternshipDiaryCompletion } from "../utils/internshipDateUtils.js";
+import {
+  INTERNSHIP_PASS_SCORE,
+  evaluateInternshipRecordOutcome,
+} from "./eligibilityService.js";
 
 // ====================
 // Hàm bổ trợ: Xác định học kỳ cho hồ sơ thực tập
@@ -148,14 +152,16 @@ export const computeInternshipEvaluationResult = (internship, evaluation, term, 
     }
   }
 
-  // Kiểm tra sinh viên đã có điểm đánh giá hợp lệ hay chưa
-  const hasValidScore = Boolean(
+  // Xác định kết quả đánh giá cuối cùng theo ngưỡng đạt >= 5.0 (chỉ tính điểm đã xác nhận/chốt)
+  const recordOutcome = evaluateInternshipRecordOutcome(internship, evaluation);
+  const hasScore = Boolean(
     evaluation &&
     evaluation.score !== null &&
     evaluation.score !== undefined &&
-    !isNaN(evaluation.score) &&
-    (evaluation.status === "SUBMITTED" || evaluation.status === "CONFIRMED" || internship?.status === "COMPLETED")
+    !isNaN(Number(evaluation.score))
   );
+  const hasFinalScore = recordOutcome.isFinalized;
+  const hasValidScore = hasFinalScore;
 
   const isExpired = Boolean(endDate && now > endDate);
   const isNotOpen = Boolean(startDate && now < startDate);
@@ -164,25 +170,32 @@ export const computeInternshipEvaluationResult = (internship, evaluation, term, 
   let isPass = false;
   let isFail = false;
 
-  if (hasValidScore) {
-    // QUY TẮC: Đã có điểm hợp lệ -> Luôn ĐẠT (kể cả sau hạn chót, kết quả vẫn được bảo lưu)
+  if (recordOutcome.outcome === "PASS") {
+    // QUY TẮC: Điểm cuối cùng đã chốt >= 5.0 -> ĐẠT
     result = "PASS";
     isPass = true;
+  } else if (recordOutcome.outcome === "FAIL") {
+    // QUY TẮC: Điểm cuối cùng đã chốt < 5.0 -> KHÔNG ĐẠT
+    result = "FAIL";
+    isFail = true;
   } else if (isExpired) {
-    // QUY TẮC: Quá hạn và chưa có điểm hợp lệ -> KHÔNG ĐẠT
+    // QUY TẮC: Quá hạn và chưa có điểm cuối cùng -> KHÔNG ĐẠT
     result = "FAIL";
     isFail = true;
   } else if (isNotOpen) {
     result = "NOT_OPEN";
   } else {
-    result = "IN_PROGRESS";
+    result = hasScore ? "PENDING" : "IN_PROGRESS";
   }
 
   return {
     result,
     isPass,
     isFail,
+    hasScore,
+    hasFinalScore,
     hasValidScore,
+    passThreshold: INTERNSHIP_PASS_SCORE,
     isExpired,
     isNotOpen,
     startDate,
@@ -638,6 +651,10 @@ const gradeInternshipByLecturer = async ({
     evaluation.evaluatorId = lecturer.userId._id;
     evaluation.evaluatorRole = "LECTURER";
     evaluation.evaluatorInfo = evaluatorInfo;
+    if (evaluation.status !== "CONFIRMED") {
+      evaluation.status = "SUBMITTED";
+      evaluation.submittedAt = new Date();
+    }
     await evaluation.save();
   } else {
     evaluation = await Evaluation.create({
@@ -649,6 +666,8 @@ const gradeInternshipByLecturer = async ({
       score: numericScore,
       comments: comments ? comments.trim() : null,
       criteria: formattedCriteria,
+      status: "SUBMITTED",
+      submittedAt: new Date(),
       editHistory: [
         {
           editedBy: lecturer.userId._id,
@@ -663,12 +682,8 @@ const gradeInternshipByLecturer = async ({
     });
   }
 
-  // Cập nhật trạng thái thực tập thành COMPLETED và liên kết phiếu đánh giá
-  internship.status = "COMPLETED";
-  internship.evaluation = evaluation._id;
-  await internship.save();
-
-  // Điểm số ở trạng thái chưa công bố cho đến khi được duyệt công bố chính thức
+  // Không tự động chốt COMPLETED khi giảng viên mới nhập/cập nhật điểm.
+  // Hồ sơ chỉ chốt điểm cuối cùng khi xác nhận hoàn thành (completeInternship) hoặc công bố điểm chính thức.
   evaluation.isScorePublished = false;
   await evaluation.save();
 
@@ -736,6 +751,8 @@ const publishInternshipScore = async ({ internshipId, tbmUserId, requestingUser 
   );
   const action = wasAlreadyPublished ? "REPUBLISH" : "PUBLISH";
 
+  evaluation.status = "CONFIRMED";
+  if (!evaluation.confirmedAt) evaluation.confirmedAt = now;
   evaluation.isScorePublished = true;
   evaluation.scorePublishStatus = "PUBLISHED";
   evaluation.publishedAt = now;
@@ -749,6 +766,7 @@ const publishInternshipScore = async ({ internshipId, tbmUserId, requestingUser 
   await evaluation.save();
 
   internship.status = "COMPLETED";
+  if (!internship.completedAt) internship.completedAt = now;
   internship.isScorePublished = true;
   internship.scorePublishStatus = "PUBLISHED";
   internship.scorePublishedAt = now;
@@ -826,6 +844,8 @@ const publishInternshipScoresBulk = async ({ internshipIds, tbmUserId }) => {
       );
       const action = wasAlreadyPublished ? "REPUBLISH" : "PUBLISH";
 
+      evaluation.status = "CONFIRMED";
+      if (!evaluation.confirmedAt) evaluation.confirmedAt = now;
       evaluation.isScorePublished = true;
       evaluation.scorePublishStatus = "PUBLISHED";
       evaluation.publishedAt = now;
@@ -838,6 +858,8 @@ const publishInternshipScoresBulk = async ({ internshipIds, tbmUserId }) => {
       });
       await evaluation.save();
 
+      internship.status = "COMPLETED";
+      if (!internship.completedAt) internship.completedAt = now;
       internship.isScorePublished = true;
       internship.scorePublishStatus = "PUBLISHED";
       internship.scorePublishedAt = now;

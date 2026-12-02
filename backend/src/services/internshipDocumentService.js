@@ -13,6 +13,7 @@ import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
 import {
   resolveTargetTerm,
+  resolveStudentActiveTerm,
   termFilter,
   assertTermIsWritable,
   assertDocTermWritable,
@@ -824,7 +825,7 @@ export const getStudentGuides = async (
     };
   }
 
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const targetTermId = scope.termId;
 
   // Tìm hồ sơ thực tập của sinh viên CHỈ trong học kỳ được chọn (KHÔNG fallback sang học kỳ cũ)
@@ -951,8 +952,8 @@ export const getStudentSubmissions = async (userId, { academicTermId = null } = 
     return [];
   }
 
-  // 1. Xác định học kỳ mục tiêu
-  const scope = await resolveTargetTerm(academicTermId);
+  // 1. Xác định học kỳ ACTIVE cho sinh viên
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
 
   // 2. Tìm hồ sơ thực tập của sinh viên CHỈ trong học kỳ được chọn (KHÔNG fallback sang học kỳ khác)
   let internship = await Internship.findOne({
@@ -1048,13 +1049,13 @@ export const createStudentSubmission = async ({
         throw new AppError("Không tìm thấy hồ sơ thực tập hợp lệ của bạn.", 404);
       }
       if (academicTermId) {
-        const scope = await resolveTargetTerm(academicTermId);
+        const scope = await resolveStudentActiveTerm(academicTermId, { required: true });
         if (!sameTerm(internship.academicTermId, scope.termId)) {
-          throw new AppError("Hồ sơ thực tập không thuộc học kỳ đang chọn.", 400, "TERM_MISMATCH");
+          throw new AppError("Hồ sơ thực tập không thuộc học kỳ hiện tại.", 403, "TERM_ACCESS_DENIED");
         }
       }
     } else {
-      const scope = await resolveTargetTerm(academicTermId, { allowDefaultActive: true, required: true });
+      const scope = await resolveStudentActiveTerm(academicTermId, { required: true });
       internship = await Internship.findOne({
         $or: [{ studentId: student._id }, { secondStudentId: student._id }],
         status: { $in: ["INTERNING", "APPROVED", "PENDING_SUPERVISOR_ACCEPTANCE"] },
@@ -1077,8 +1078,8 @@ export const createStudentSubmission = async ({
       );
     }
 
-    // Chặn nộp tài liệu vào học kỳ đã đóng (CLOSED)
-    await assertDocTermWritable(internship, "nộp tài liệu thực tập");
+    // Chặn nộp tài liệu vào học kỳ không ACTIVE
+    await assertDocTermWritable(internship, "nộp tài liệu thực tập", { requireActive: true });
   } catch (err) {
     unlinkFileSafe(uploadedFileUrl);
     throw err;

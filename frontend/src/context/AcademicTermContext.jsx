@@ -9,7 +9,8 @@ const KEY_LAST_ACTIVE = 'lastKnownActiveTermId';
 const KEY_MANUAL = 'selectedTermIsManual';
 
 export const AcademicTermProvider = ({ children }) => {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const isStudent = user?.role === 'STUDENT';
   const [terms, setTerms] = useState([]);
   const [activeTerm, setActiveTerm] = useState(null);
   const [selectedTermId, setSelectedTermId] = useState(() => localStorage.getItem(KEY_SELECTED) || null);
@@ -29,6 +30,31 @@ export const AcademicTermProvider = ({ children }) => {
     const silent = opts && opts.silent === true;
     try {
       if (!silent) setLoading(true);
+
+      // Role STUDENT chỉ sử dụng đúng học kỳ ACTIVE từ Backend, không tự fallback sang CLOSED/UPCOMING
+      if (isStudent) {
+        const activeRes = await academicTermApi.getActiveTerm();
+        if (reqId !== reqRef.current) return;
+        const act = activeRes?.success && activeRes.data && activeRes.data.status === 'ACTIVE'
+          ? activeRes.data
+          : null;
+        if (act) {
+          setActiveTerm(act);
+          setTerms([act]);
+          setSelectedTermId(act._id);
+          persistSelected(act._id, false);
+          localStorage.setItem(KEY_LAST_ACTIVE, act._id);
+          setError(null);
+        } else {
+          setActiveTerm(null);
+          setTerms([]);
+          setSelectedTermId(null);
+          persistSelected(null, false);
+          setError('Hiện tại hệ thống chưa xác định được học kỳ đang hoạt động. Vui lòng liên hệ quản trị viên.');
+        }
+        return;
+      }
+
       const res = await academicTermApi.getAllTerms();
       if (reqId !== reqRef.current) return;
       if (res?.success && Array.isArray(res.data)) {
@@ -74,7 +100,7 @@ export const AcademicTermProvider = ({ children }) => {
       try {
         const activeRes = await academicTermApi.getActiveTerm();
         if (reqId !== reqRef.current) return;
-        if (activeRes?.success && activeRes.data) {
+        if (activeRes?.success && activeRes.data && activeRes.data.status === 'ACTIVE') {
           const act = activeRes.data;
           setActiveTerm(act);
           setTerms([act]);
@@ -99,7 +125,7 @@ export const AcademicTermProvider = ({ children }) => {
     } finally {
       if (reqId === reqRef.current) setLoading(false);
     }
-  }, []);
+  }, [isStudent]);
 
   useEffect(() => {
     if (!token) {
@@ -108,19 +134,29 @@ export const AcademicTermProvider = ({ children }) => {
     refreshTerms();
   }, [refreshTerms, token]);
 
-  // Làm mới khi tab được focus lại để phát hiện Admin chuyển học kỳ
+  // Làm mới khi tab được focus lại hoặc định kỳ để phát hiện Admin chuyển học kỳ ACTIVE
   useEffect(() => {
     if (!token) return undefined;
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshTerms({ silent: true });
     };
+    const onFocus = () => refreshTerms({ silent: true });
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [token, refreshTerms]);
+    window.addEventListener('focus', onFocus);
+    const intervalId = isStudent
+      ? setInterval(() => refreshTerms({ silent: true }), 60000)
+      : null;
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [token, isStudent, refreshTerms]);
 
-  // Chọn học kỳ (chủ động từ UI). Chọn học kỳ ACTIVE => bỏ cờ thủ công.
+  // Chọn học kỳ (chủ động từ UI). Role STUDENT không được phép đổi học kỳ.
   const setCurrentTerm = useCallback(
     (termOrId) => {
+      if (isStudent) return;
       const id = typeof termOrId === 'object' && termOrId !== null ? termOrId._id : termOrId;
       if (!id) return;
       setSelectedTermId(id);
@@ -129,17 +165,20 @@ export const AcademicTermProvider = ({ children }) => {
       const manual = target ? target.status === 'CLOSED' : true;
       persistSelected(id, manual);
     },
-    [terms],
+    [terms, isStudent],
   );
 
   const currentTerm = useMemo(() => {
+    if (isStudent) {
+      return activeTerm || null;
+    }
     if (!terms.length) return activeTerm || null;
     if (selectedTermId) {
       const found = terms.find((t) => String(t._id) === String(selectedTermId));
       if (found) return found;
     }
     return activeTerm || terms[0] || null;
-  }, [terms, selectedTermId, activeTerm]);
+  }, [terms, selectedTermId, activeTerm, isStudent]);
 
   const isReady = !loading && !!currentTerm?._id;
   const isReadOnly = currentTerm?.status === 'CLOSED';

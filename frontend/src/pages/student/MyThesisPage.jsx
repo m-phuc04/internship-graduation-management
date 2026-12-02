@@ -42,6 +42,7 @@ const MyThesisPage = () => {
   const [thesis, setThesis] = useState(null);
   const [student, setStudent] = useState(null);
   const [canRegisterNew, setCanRegisterNew] = useState(false);
+  const [thesisEligibility, setThesisEligibility] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // Invitation & Action states
@@ -80,7 +81,8 @@ const MyThesisPage = () => {
       if (res.success) {
         setThesis(res.data || null);
         setStudent(res.student || null);
-        setCanRegisterNew(res.canRegisterNew);
+        setCanRegisterNew(Boolean(res.canRegisterNew));
+        setThesisEligibility(res.eligibility || null);
       }
     } catch (err) {
       if (reqId !== fetchReqRef.current) return;
@@ -1017,19 +1019,61 @@ const MyThesisPage = () => {
 
       {!thesis ? (
         <div className="bg-white rounded-3xl border border-slate-200/80 p-8 shadow-2xs">
-          <EmptyState
-            title="Bạn chưa đăng ký đề tài Khóa luận tốt nghiệp"
-            description="Hãy nhấn nút 'Đăng ký đề tài mới' để chọn hình thức thực hiện (cá nhân hoặc nhóm 2 người) và chọn Giảng viên hướng dẫn."
-          />
-          <div className="text-center mt-4">
-            <Link
-              to="/student/thesis/register"
-              className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-md shadow-blue-200 transition"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Đăng ký đề tài Khóa luận ngay</span>
-            </Link>
-          </div>
+          {thesisEligibility?.status === 'PASSED' ? (
+            <div className="text-center py-4 space-y-3 max-w-md mx-auto">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Bạn đã hoàn thành và đạt Khóa luận tốt nghiệp
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {thesisEligibility.reason}
+              </p>
+            </div>
+          ) : thesisEligibility?.status === 'PENDING_PREVIOUS_RESULT' ? (
+            <div className="text-center py-4 space-y-3 max-w-md mx-auto">
+              <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
+                <Clock className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                Hồ sơ KLTN học kỳ trước chưa có kết quả cuối cùng
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {thesisEligibility.reason}
+              </p>
+            </div>
+          ) : (
+            <>
+              <EmptyState
+                title={
+                  thesisEligibility?.status === 'FAILED'
+                    ? 'Bạn đủ điều kiện đăng ký lại Khóa luận tốt nghiệp'
+                    : 'Bạn chưa đăng ký đề tài Khóa luận tốt nghiệp'
+                }
+                description={
+                  thesisEligibility?.status === 'FAILED'
+                    ? thesisEligibility.reason
+                    : "Hãy nhấn nút 'Đăng ký đề tài mới' để chọn hình thức thực hiện (cá nhân hoặc nhóm 2 người) và chọn Giảng viên hướng dẫn."
+                }
+              />
+              {canRegisterNew && (
+                <div className="text-center mt-4">
+                  <Link
+                    to="/student/thesis/register"
+                    className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-md shadow-blue-200 transition"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    <span>
+                      {thesisEligibility?.status === 'FAILED'
+                        ? 'Đăng ký lại đề tài Khóa luận'
+                        : 'Đăng ký đề tài Khóa luận ngay'}
+                    </span>
+                  </Link>
+                </div>
+              )}
+            </>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">

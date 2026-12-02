@@ -68,10 +68,11 @@ const RegisterThesisPage = () => {
 
   const lockInfo = getLockReason();
 
-  // SV1 (Current Student)
+  // SV1 (Current Student) & Eligibility from Backend
   const [student1, setStudent1] = useState(null);
   const [loadingStudent1, setLoadingStudent1] = useState(true);
   const [existingThesis, setExistingThesis] = useState(null);
+  const [thesisEligibility, setThesisEligibility] = useState(null);
 
   // ==========================================
   // APPROVED TOPICS (FIFO SELECTION)
@@ -111,7 +112,7 @@ const RegisterThesisPage = () => {
     return name.trim();
   };
 
-  // 1. Fetch Current Student Info & Check for existing Thesis
+  // 1. Fetch Current Student Info & Check Eligibility for ACTIVE term
   const fetchStudentProfile = useCallback(async () => {
     setLoadingStudent1(true);
     try {
@@ -120,6 +121,7 @@ const RegisterThesisPage = () => {
       );
       if (myThesisRes.success) {
         setStudent1(myThesisRes.student);
+        setThesisEligibility(myThesisRes.eligibility || null);
         if (myThesisRes.data && !['REJECTED'].includes(myThesisRes.data.status)) {
           setExistingThesis(myThesisRes.data);
         } else {
@@ -131,7 +133,7 @@ const RegisterThesisPage = () => {
     } finally {
       setLoadingStudent1(false);
     }
-  }, []);
+  }, [currentTerm?._id]);
 
   // 2. Fetch Approved Topics
   const fetchApprovedTopics = useCallback(async () => {
@@ -184,9 +186,19 @@ const RegisterThesisPage = () => {
     }
   };
 
+  const isPassedThesis = thesisEligibility?.status === 'PASSED';
+  const isPendingPreviousThesis = thesisEligibility?.status === 'PENDING_PREVIOUS_RESULT';
+  const isFailedPreviousThesis = thesisEligibility?.status === 'FAILED';
+  const isBlockedByEligibility = Boolean(
+    existingThesis || (thesisEligibility && thesisEligibility.canRegister === false)
+  );
+
   const handleSelectPartner = (student) => {
-    if (student.isInActiveThesis) {
-      setTopicSv2Error(`Sinh viên ${student.fullName} (${student.studentCode}) đã tham gia đề tài khác!`);
+    if (student.canJoinThesisGroup === false || student.isInActiveThesis) {
+      setTopicSv2Error(
+        student.ineligibleReason ||
+          `Sinh viên ${student.fullName} (${student.studentCode}) không đủ điều kiện tham gia nhóm KLTN!`,
+      );
       return;
     }
     setTopicStudent2(student);
@@ -203,8 +215,11 @@ const RegisterThesisPage = () => {
       showToast(lockInfo?.desc || 'Cổng đăng ký đề tài KLTN hiện đang đóng', 'error');
       return;
     }
-    if (existingThesis) {
-      showToast('Bạn đã có đề tài khóa luận đang hoạt động trong hệ thống!', 'error');
+    if (isBlockedByEligibility) {
+      showToast(
+        thesisEligibility?.reason || 'Bạn không đủ điều kiện đăng ký đề tài khóa luận mới!',
+        'error',
+      );
       return;
     }
     if (topicStudentCount === 2 && !topicStudent2) {
@@ -280,8 +295,45 @@ const RegisterThesisPage = () => {
         </div>
       )}
 
+      {/* Eligibility Status Banners (PASSED / PENDING_PREVIOUS / FAILED / ACTIVE_IN_TERM) */}
+      {isPassedThesis && (
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs flex items-start gap-3 shadow-2xs">
+          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-bold text-sm">Bạn đã hoàn thành và đạt Khóa luận tốt nghiệp!</div>
+            <div className="mt-0.5 leading-relaxed text-slate-700">
+              {thesisEligibility?.reason || 'Bạn đã đạt Khóa luận tốt nghiệp ở học kỳ trước và không cần đăng ký lại học phần này.'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isPassedThesis && isPendingPreviousThesis && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex items-start gap-3 shadow-2xs">
+          <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-bold text-sm">Hồ sơ KLTN học kỳ trước chưa có kết quả cuối cùng</div>
+            <div className="mt-0.5 leading-relaxed text-slate-700">
+              {thesisEligibility?.reason || 'Hồ sơ Khóa luận tốt nghiệp của bạn ở học kỳ trước chưa có kết quả cuối cùng. Vui lòng chờ kết quả trước khi đăng ký học kỳ mới.'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isPassedThesis && !isPendingPreviousThesis && isFailedPreviousThesis && !existingThesis && (
+        <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-950 text-xs flex items-start gap-3 shadow-2xs">
+          <ShieldAlert className="w-5 h-5 text-[#123891] shrink-0 mt-0.5" />
+          <div>
+            <div className="font-bold text-sm">Đủ điều kiện đăng ký lại Khóa luận tốt nghiệp</div>
+            <div className="mt-0.5 leading-relaxed text-slate-700">
+              {thesisEligibility?.reason || 'Bạn chưa đạt Khóa luận tốt nghiệp ở học kỳ trước. Bạn có thể đăng ký lại ở học kỳ hiện tại nếu cổng đăng ký đang mở.'}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Existing Active Thesis Warning */}
-      {existingThesis && (
+      {!isPassedThesis && !isPendingPreviousThesis && existingThesis && (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex items-start gap-3 shadow-2xs">
           <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div>
@@ -377,7 +429,7 @@ const RegisterThesisPage = () => {
                       <div className="pt-1">
                         <button
                           type="button"
-                          disabled={isFull || !!existingThesis || isClosedOrLocked}
+                          disabled={isFull || isBlockedByEligibility || isClosedOrLocked}
                           onClick={() => {
                             if (isClosedOrLocked) {
                               showToast(lockInfo?.desc || 'Cổng đăng ký đề tài KLTN hiện đang đóng', 'error');
@@ -392,7 +444,7 @@ const RegisterThesisPage = () => {
                             setRegisterTopicModalOpen(true);
                           }}
                           className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                            isFull || existingThesis || isClosedOrLocked
+                            isFull || isBlockedByEligibility || isClosedOrLocked
                               ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none'
                               : 'bg-[#123891] hover:bg-blue-700 text-white shadow-xs active:scale-98'
                           }`}
@@ -472,7 +524,7 @@ const RegisterThesisPage = () => {
                           <td className="py-3.5 px-4 whitespace-nowrap text-right">
                             <button
                               type="button"
-                              disabled={isFull || !!existingThesis || isClosedOrLocked}
+                              disabled={isFull || isBlockedByEligibility || isClosedOrLocked}
                               onClick={() => {
                                 if (isClosedOrLocked) {
                                   showToast(lockInfo?.desc || 'Cổng đăng ký đề tài KLTN hiện đang đóng', 'error');
@@ -487,7 +539,7 @@ const RegisterThesisPage = () => {
                                 setRegisterTopicModalOpen(true);
                               }}
                               className={`px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer shadow-xs ${
-                                isFull || existingThesis || isClosedOrLocked
+                                isFull || isBlockedByEligibility || isClosedOrLocked
                                   ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none'
                                   : 'bg-[#123891] hover:bg-blue-700 text-white'
                               }`}

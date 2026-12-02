@@ -14,7 +14,14 @@ import { logActivity } from "./logService.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
-import { resolveTargetTerm, termFilter, assertTermIsWritable, assertDocTermWritable } from "../utils/termGuard.js";
+import {
+  resolveTargetTerm,
+  resolveStudentActiveTerm,
+  termFilter,
+  assertTermIsWritable,
+  assertDocTermWritable,
+} from "../utils/termGuard.js";
+import { checkInternshipEligibility } from "./eligibilityService.js";
 import {
   calculateInternshipWeeks,
   checkInternshipDiaryCompletion,
@@ -118,29 +125,25 @@ const createInternship = async ({
     );
   }
 
-  // 3. Tự động xác định học kỳ hiện tại (theo ID cụ thể, ngày hiện tại hoặc trạng thái ACTIVE)
-  let activeTerm = null;
-  if (academicTermId) {
-    activeTerm = await AcademicTerm.findById(academicTermId).lean();
-    if (!activeTerm) {
-      throw new AppError("Không tìm thấy học kỳ được chỉ định", 404);
-    }
-  } else {
-    activeTerm = await academicTermService.getCurrentAcademicTerm(new Date());
-  }
+  // 3. Bắt buộc xác định học kỳ ACTIVE cho sinh viên (từ chối nếu gửi học kỳ không ACTIVE)
+  const termScope = await resolveStudentActiveTerm(academicTermId, { required: true });
+  const activeTerm = termScope.term;
 
-  if (!activeTerm) {
-    throw new AppError("Không tìm thấy học kỳ hoạt động", 404);
-  }
-
-  await assertTermIsWritable(activeTerm._id, { actionName: "đăng ký thực tập" });
+  await assertTermIsWritable(activeTerm._id, {
+    requireActive: true,
+    actionName: "đăng ký thực tập",
+  });
 
   // Kiểm tra thời gian mở cổng đăng ký (nếu có cấu hình)
   const now = new Date();
   if (activeTerm.internship?.registrationStart) {
     const regStart = new Date(activeTerm.internship.registrationStart);
     if (now < regStart) {
-      throw new AppError("Chưa đến thời gian mở cổng đăng ký Thực tập Doanh nghiệp cho học kỳ này.", 400);
+      throw new AppError(
+        "Chưa đến thời gian mở cổng đăng ký Thực tập Doanh nghiệp cho học kỳ này.",
+        400,
+        "TERM_NOT_OPEN",
+      );
     }
   }
   if (activeTerm.internship?.registrationEnd) {
@@ -149,48 +152,21 @@ const createInternship = async ({
       regEnd.setUTCHours(23, 59, 59, 999);
     }
     if (now > regEnd) {
-      throw new AppError("Đã hết thời gian đăng ký Thực tập Doanh nghiệp cho học kỳ này.", 400);
-    }
-  }
-
-  // 4. Kiểm tra quy tắc 1 MSSV: không được đăng ký mới nếu đã có hồ sơ trong kỳ (ngoại trừ bị từ chối hoặc hủy)
-  const existingInternshipInTerm = await Internship.findOne({
-    studentId: student._id,
-    academicTermId: activeTerm._id,
-    status: { $nin: ["REJECTED", "CANCELLED"] },
-  });
-
-  if (existingInternshipInTerm) {
-    if (existingInternshipInTerm.status === "COMPLETED") {
       throw new AppError(
-        `Sinh viên đã hoàn thành hồ sơ thực tập trong học kỳ ${activeTerm.code}. Không thể đăng ký thêm hồ sơ mới.`,
-        409,
+        "Đã hết thời gian đăng ký Thực tập Doanh nghiệp cho học kỳ này.",
+        400,
+        "TERM_NOT_OPEN",
       );
     }
-    throw new AppError(
-      `Sinh viên đang có một hồ sơ thực tập ở trạng thái (${existingInternshipInTerm.status}) trong học kỳ ${activeTerm.code}. Không thể đăng ký thêm hồ sơ mới.`,
-      409,
-    );
   }
 
-  // Kiểm tra nếu sinh viên đã từng hoàn thành thực tập và đã được công bố điểm ở bất kỳ học kỳ nào
-  const completedInternshipWithScore = await Internship.findOne({
-    $and: [
-      { $or: [{ studentId: student._id }, { secondStudentId: student._id }] },
-      { status: "COMPLETED" },
-      {
-        $or: [
-          { isScorePublished: true },
-          { scorePublishStatus: "PUBLISHED" },
-        ],
-      },
-    ],
-  });
-
-  if (completedInternshipWithScore) {
+  // 4. Kiểm tra điều kiện đăng ký TTDN xuyên suốt lịch sử học kỳ (nguồn chân lý Backend)
+  const eligibility = await checkInternshipEligibility(student._id, activeTerm._id);
+  if (!eligibility.canRegister) {
     throw new AppError(
-      "Sinh viên đã hoàn thành học phần Thực tập Doanh nghiệp và đã được công bố điểm. Không thể đăng ký thực tập mới.",
+      eligibility.reason || "Sinh viên không đủ điều kiện đăng ký Thực tập Doanh nghiệp.",
       409,
+      eligibility.code || "INTERNSHIP_NOT_ELIGIBLE",
     );
   }
 
@@ -868,7 +844,7 @@ const completeInternship = async (internshipId, requestingUser) => {
 // Lấy thông tin hồ sơ thực tập của sinh viên đăng nhập (theo học kỳ)
 // ====================
 const getMyInternship = async (userId, academicTermId = null) => {
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const student = await Student.findOne({ userId }).populate({
     path: "userId",
     select: "fullName email phone",
@@ -876,6 +852,23 @@ const getMyInternship = async (userId, academicTermId = null) => {
 
   if (!student) {
     throw new AppError("Không tìm thấy thông tin hồ sơ sinh viên", 404);
+  }
+
+  const eligibility = await checkInternshipEligibility(student._id, scope.termId);
+
+  if (scope.empty) {
+    return {
+      student,
+      internship: null,
+      evaluation: null,
+      hasActiveInternship: false,
+      isCompleted: eligibility.status === "PASSED",
+      hasPassedInternship: eligibility.status === "PASSED",
+      isScorePublished: false,
+      canRegisterNew: false,
+      eligibility,
+      diaryStatus: null,
+    };
   }
 
   const query = {
@@ -901,36 +894,18 @@ const getMyInternship = async (userId, academicTermId = null) => {
     .populate("academicTermId")
     .lean();
 
-  // Kiểm tra xem sinh viên đã từng hoàn thành thực tập và được công bố điểm ở bất kỳ học kỳ nào chưa
-  const completedAnyTerm = await Internship.findOne({
-    $and: [
-      { $or: [{ studentId: student._id }, { secondStudentId: student._id }] },
-      { status: "COMPLETED" },
-      {
-        $or: [
-          { isScorePublished: true },
-          { scorePublishStatus: "PUBLISHED" },
-        ],
-      },
-    ],
-  }).lean();
-
   const isRejected = internship?.status === "REJECTED";
   const isCancelled = internship?.status === "CANCELLED";
   const isCompleted = Boolean(
-    internship?.status === "COMPLETED" || completedAnyTerm
+    eligibility.status === "PASSED" || internship?.status === "COMPLETED",
   );
 
-  // hasActiveInternship: true nếu sinh viên đang có hồ sơ thực tập hợp lệ (chưa bị hủy hoặc từ chối)
+  // hasActiveInternship: true nếu sinh viên đang có hồ sơ thực tập hợp lệ trong học kỳ ACTIVE
   const hasActiveInternship = Boolean(
-    internship && !isRejected && !isCancelled
+    internship && !isRejected && !isCancelled,
   );
 
-  // canRegisterNew: chỉ cho phép đăng ký mới khi chưa có hồ sơ hoặc hồ sơ đã bị từ chối/hủy,
-  // và chưa từng hoàn thành thực tập đã công bố điểm
-  const canRegisterNew = Boolean(
-    !completedAnyTerm && (!internship || isRejected || isCancelled)
-  );
+  const canRegisterNew = Boolean(eligibility.canRegister);
 
   if (internship && internship.academicTermId) {
     const termDoc = await AcademicTerm.findById(
@@ -984,12 +959,10 @@ const getMyInternship = async (userId, academicTermId = null) => {
     evaluation,
     hasActiveInternship: Boolean(hasActiveInternship),
     isCompleted: Boolean(isCompleted),
-    isScorePublished: Boolean(
-      isPublished ||
-      completedAnyTerm?.isScorePublished ||
-      completedAnyTerm?.scorePublishStatus === "PUBLISHED"
-    ),
+    hasPassedInternship: eligibility.status === "PASSED",
+    isScorePublished: Boolean(isPublished),
     canRegisterNew: Boolean(canRegisterNew),
+    eligibility,
     diaryStatus,
   };
 };

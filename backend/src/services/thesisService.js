@@ -10,7 +10,15 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import academicTermService from "./academicTermService.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
-import { resolveTargetTerm, termFilter, assertTermIsWritable, assertDocTermWritable, sameTerm } from "../utils/termGuard.js";
+import {
+  resolveTargetTerm,
+  resolveStudentActiveTerm,
+  termFilter,
+  assertTermIsWritable,
+  assertDocTermWritable,
+  sameTerm,
+} from "../utils/termGuard.js";
+import { checkThesisEligibility } from "./eligibilityService.js";
 import { formatTopicTitle } from "../utils/textUtils.js";
 import { logActivity } from "./logService.js";
 
@@ -144,29 +152,21 @@ const createThesis = async ({
     throw new AppError("Không tìm thấy thông tin sinh viên đăng ký", 404);
   }
 
-  // 2. Identify Academic Term (from payload or active term)
-  let activeTerm = null;
-  if (academicTermId) {
-    activeTerm = await AcademicTerm.findById(academicTermId);
-  }
-  if (!activeTerm) {
-    activeTerm = await academicTermService.getCurrentAcademicTerm(new Date());
-  }
+  // 2. Bắt buộc xác định học kỳ ACTIVE cho sinh viên (từ chối nếu gửi học kỳ không ACTIVE)
+  const termScope = await resolveStudentActiveTerm(academicTermId, { required: true });
+  const activeTerm = termScope.term;
 
   // Validate Registration Window & Lock Status
   validateThesisRegistrationWindow(activeTerm);
 
-  // 3. Check SV1 Active Thesis Constraint in active term
-  const sv1ActiveThesis = await Thesis.findOne({
-    academicTermId: activeTerm._id,
-    $or: [{ studentId: student1._id }, { secondStudentId: student1._id }],
-    status: { $in: ACTIVE_THESIS_STATUSES },
-  });
-
-  if (sv1ActiveThesis) {
+  // 3. Kiểm tra điều kiện đăng ký KLTN của SV1 xuyên suốt lịch sử học kỳ (nguồn chân lý Backend)
+  const sv1Eligibility = await checkThesisEligibility(student1._id, activeTerm._id);
+  if (!sv1Eligibility.canRegister) {
     throw new AppError(
-      `Sinh viên ${student1.userId?.fullName || student1.studentCode} đã tham gia một đề tài khóa luận đang hoạt động ("${sv1ActiveThesis.thesisTitle}") trong học kỳ ${activeTerm.code}`,
+      sv1Eligibility.reason ||
+        `Sinh viên ${student1.userId?.fullName || student1.studentCode} không đủ điều kiện đăng ký Khóa luận tốt nghiệp.`,
       409,
+      sv1Eligibility.code || "THESIS_NOT_ELIGIBLE",
     );
   }
 
@@ -192,18 +192,19 @@ const createThesis = async ({
       throw new AppError("Sinh viên 2 không được trùng với Sinh viên 1", 400);
     }
 
-    // Check SV2 Active Thesis Constraint in active term
-    const sv2ActiveThesis = await Thesis.findOne({
-      academicTermId: activeTerm._id,
-      $or: [{ studentId: student2._id }, { secondStudentId: student2._id }],
-      status: { $in: ACTIVE_THESIS_STATUSES },
-    });
-
-    if (sv2ActiveThesis) {
-      throw new AppError(
-        `Sinh viên thứ hai (${student2.userId?.fullName || student2.studentCode}) đã tham gia một đề tài khóa luận khác ("${sv2ActiveThesis.thesisTitle}") trong học kỳ ${activeTerm.code}`,
-        409,
-      );
+    // Kiểm tra điều kiện đăng ký KLTN của SV2 xuyên suốt lịch sử học kỳ (không tiết lộ điểm cá nhân)
+    const sv2Eligibility = await checkThesisEligibility(student2._id, activeTerm._id);
+    if (!sv2Eligibility.canRegister) {
+      const sv2Label = student2.userId?.fullName || student2.studentCode;
+      let sv2Msg = `Sinh viên thứ hai (${sv2Label}) không đủ điều kiện tham gia nhóm KLTN.`;
+      if (sv2Eligibility.status === "PASSED") {
+        sv2Msg = `Sinh viên thứ hai (${sv2Label}) đã hoàn thành và đạt Khóa luận tốt nghiệp ở học kỳ trước, không thể tham gia nhóm mới.`;
+      } else if (sv2Eligibility.status === "PENDING_PREVIOUS_RESULT") {
+        sv2Msg = `Sinh viên thứ hai (${sv2Label}) còn hồ sơ Khóa luận tốt nghiệp ở học kỳ trước chưa có kết quả cuối cùng, không thể tham gia nhóm mới.`;
+      } else if (sv2Eligibility.status === "ACTIVE_IN_TERM") {
+        sv2Msg = `Sinh viên thứ hai (${sv2Label}) đã tham gia một đề tài khóa luận khác trong học kỳ ${activeTerm.code}.`;
+      }
+      throw new AppError(sv2Msg, 409, sv2Eligibility.code || "THESIS_NOT_ELIGIBLE");
     }
   }
 
@@ -341,8 +342,13 @@ const createThesis = async ({
 // ====================
 // Student Lookup by MSSV (for Group Partner Selection)
 // ====================
-const lookupStudentByCode = async (studentCode, requestingUserId = null, academicTermId = null) => {
-  const scope = await resolveTargetTerm(academicTermId);
+const lookupStudentByCode = async (
+  studentCode,
+  requestingUserId = null,
+  academicTermId = null,
+  userRole = null,
+) => {
+  const scope = await resolveTargetTerm(academicTermId, { userRole });
   if (!studentCode || !studentCode.trim()) {
     throw new AppError("Vui lòng cung cấp mã số sinh viên (MSSV)", 400);
   }
@@ -360,12 +366,26 @@ const lookupStudentByCode = async (studentCode, requestingUserId = null, academi
     isSelf = true;
   }
 
-  // Check if student is already in an active thesis
+  // Check if student is already in an active thesis in target term
   const activeThesis = await Thesis.findOne({
     ...termFilter(scope),
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $in: ACTIVE_THESIS_STATUSES },
   }).select("thesisTitle status");
+
+  const eligibility = await checkThesisEligibility(student._id, scope.termId);
+  let ineligibleReason = null;
+  if (!eligibility.canRegister) {
+    if (eligibility.status === "PASSED") {
+      ineligibleReason = "Sinh viên đã hoàn thành và đạt KLTN ở học kỳ trước.";
+    } else if (eligibility.status === "PENDING_PREVIOUS_RESULT") {
+      ineligibleReason = "Sinh viên còn hồ sơ KLTN kỳ trước chưa có kết quả cuối cùng.";
+    } else if (eligibility.status === "ACTIVE_IN_TERM") {
+      ineligibleReason = "Sinh viên đã tham gia đề tài khác trong học kỳ hiện tại.";
+    } else {
+      ineligibleReason = "Sinh viên hiện không đủ điều kiện tham gia nhóm KLTN.";
+    }
+  }
 
   return {
     student: {
@@ -383,7 +403,10 @@ const lookupStudentByCode = async (studentCode, requestingUserId = null, academi
       thesisEligible: student.thesisEligible,
     },
     isSelf,
-    isInActiveThesis: !!activeThesis,
+    isInActiveThesis: Boolean(activeThesis || !eligibility.canRegister),
+    canJoinThesisGroup: Boolean(eligibility.canRegister),
+    eligibilityStatus: eligibility.status,
+    ineligibleReason,
     activeThesisTitle: activeThesis?.thesisTitle || null,
     activeThesisStatus: activeThesis?.status || null,
   };
@@ -457,7 +480,7 @@ const getAvailableSupervisors = async (academicTermId = null) => {
 // Get Current Student's Thesis Profile (AcademicTerm-aware)
 // ====================
 const getMyThesis = async (userId, academicTermId = null) => {
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const student = await Student.findOne({ userId }).populate("userId");
   if (!student) {
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
@@ -476,6 +499,18 @@ const getMyThesis = async (userId, academicTermId = null) => {
     }
   } catch (cleanErr) {
     console.warn("Auto-clean expired thesis on getMyThesis error:", cleanErr.message);
+  }
+
+  const eligibility = await checkThesisEligibility(student._id, scope.termId);
+
+  if (scope.empty) {
+    return {
+      student,
+      thesis: null,
+      canRegisterNew: false,
+      hasPassedThesis: eligibility.status === "PASSED",
+      eligibility,
+    };
   }
 
   const query = {
@@ -532,19 +567,14 @@ const getMyThesis = async (userId, academicTermId = null) => {
     await Thesis.updateOne({ _id: thesis._id }, { $set: { status: "GRADED" } });
   }
 
-  const isRealRegistrationRejected =
-    thesis &&
-    thesis.status === "REJECTED" &&
-    !thesis.scores?.isStudent1Failed &&
-    !thesis.scores?.isStudent2Failed &&
-    (thesis.scores?.finalScore === null || thesis.scores?.finalScore === undefined);
-
-  const canRegisterNew = !thesis || isRealRegistrationRejected;
+  const canRegisterNew = Boolean(eligibility.canRegister);
 
   return {
     student,
     thesis,
     canRegisterNew,
+    hasPassedThesis: eligibility.status === "PASSED",
+    eligibility,
   };
 };
 
@@ -4609,7 +4639,12 @@ const deleteTopic = async (topicId, userId, req = null) => {
 /**
  * Sinh viên xem danh sách đề tài APPROVED
  */
-const getApprovedTopicsForStudent = async ({ academicTermId = null, search = "", userId = null }) => {
+const getApprovedTopicsForStudent = async ({
+  academicTermId = null,
+  search = "",
+  userId = null,
+  userRole = null,
+}) => {
   // Free up any FIFO slots of expired groups
   await cleanupExpiredTheses();
 
@@ -4620,14 +4655,19 @@ const getApprovedTopicsForStudent = async ({ academicTermId = null, search = "",
 
   // 1. Identify active/open academic term for registration
   let targetTerm = null;
-  if (academicTermId) {
-    targetTerm = await AcademicTerm.findById(academicTermId).lean();
-  }
-  if (!targetTerm) {
-    try {
-      targetTerm = await academicTermService.getCurrentAcademicTerm(new Date());
-    } catch (e) {
-      // ignore
+  if (userRole === "STUDENT" || (student && !["ADMIN", "TBM", "LECTURER"].includes(userRole))) {
+    const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
+    targetTerm = scope.term;
+  } else {
+    if (academicTermId) {
+      targetTerm = await AcademicTerm.findById(academicTermId).lean();
+    }
+    if (!targetTerm) {
+      try {
+        targetTerm = await academicTermService.getCurrentAcademicTerm(new Date());
+      } catch (e) {
+        // ignore
+      }
     }
   }
 
@@ -4786,22 +4826,24 @@ const registerTopicByStudent = async ({
     throw new AppError("Không tìm thấy học kỳ tương ứng với đề tài này", 404);
   }
 
-  await assertTermIsWritable(topicTerm._id, "đăng ký đề tài khóa luận");
+  // Sinh viên chỉ được đăng ký đề tài thuộc học kỳ ACTIVE hiện tại
+  await resolveStudentActiveTerm(topicTerm._id, { required: true });
+  await assertTermIsWritable(topicTerm._id, {
+    requireActive: true,
+    actionName: "đăng ký đề tài khóa luận",
+  });
 
   // 3. Validate Registration Window & Lock Status for this specific term
   validateThesisRegistrationWindow(topicTerm);
 
-  // 4. Check SV1 has NO active thesis in this term
-  const sv1ActiveThesis = await Thesis.findOne({
-    academicTermId: topicTerm._id,
-    $or: [{ studentId: student1._id }, { secondStudentId: student1._id }],
-    status: { $in: ACTIVE_THESIS_STATUSES },
-  });
-
-  if (sv1ActiveThesis) {
+  // 4. Kiểm tra điều kiện đăng ký KLTN của SV1 xuyên suốt lịch sử học kỳ
+  const sv1Eligibility = await checkThesisEligibility(student1._id, topicTerm._id);
+  if (!sv1Eligibility.canRegister) {
     throw new AppError(
-      `Sinh viên ${student1.userId?.fullName || student1.studentCode} đã đăng ký đề tài khóa luận ("${sv1ActiveThesis.thesisTitle}") trong học kỳ này`,
-      409
+      sv1Eligibility.reason ||
+        `Sinh viên ${student1.userId?.fullName || student1.studentCode} không đủ điều kiện đăng ký đề tài khóa luận.`,
+      409,
+      sv1Eligibility.code || "THESIS_NOT_ELIGIBLE",
     );
   }
 
@@ -4817,7 +4859,8 @@ const registerTopicByStudent = async ({
   if (sv1TopicReg) {
     throw new AppError(
       `Sinh viên ${student1.userId?.fullName || student1.studentCode} đã đăng ký đề tài "${sv1TopicReg.title}" trong học kỳ này`,
-      409
+      409,
+      "THESIS_ALREADY_REGISTERED",
     );
   }
 
@@ -4842,18 +4885,19 @@ const registerTopicByStudent = async ({
       throw new AppError("Sinh viên thứ hai không được trùng với sinh viên thứ nhất", 400);
     }
 
-    // Check SV2 has NO active thesis in this term
-    const sv2ActiveThesis = await Thesis.findOne({
-      academicTermId: topicTerm._id,
-      $or: [{ studentId: student2._id }, { secondStudentId: student2._id }],
-      status: { $in: ACTIVE_THESIS_STATUSES },
-    });
-
-    if (sv2ActiveThesis) {
-      throw new AppError(
-        `Sinh viên thứ hai (${student2.userId?.fullName || student2.studentCode}) đã tham gia đề tài "${sv2ActiveThesis.thesisTitle}" trong học kỳ này`,
-        409
-      );
+    // Kiểm tra điều kiện đăng ký KLTN của SV2 xuyên suốt lịch sử học kỳ (không tiết lộ điểm cá nhân)
+    const sv2Eligibility = await checkThesisEligibility(student2._id, topicTerm._id);
+    if (!sv2Eligibility.canRegister) {
+      const sv2Label = student2.userId?.fullName || student2.studentCode;
+      let sv2Msg = `Sinh viên thứ hai (${sv2Label}) không đủ điều kiện tham gia nhóm KLTN.`;
+      if (sv2Eligibility.status === "PASSED") {
+        sv2Msg = `Sinh viên thứ hai (${sv2Label}) đã hoàn thành và đạt Khóa luận tốt nghiệp ở học kỳ trước, không thể tham gia nhóm mới.`;
+      } else if (sv2Eligibility.status === "PENDING_PREVIOUS_RESULT") {
+        sv2Msg = `Sinh viên thứ hai (${sv2Label}) còn hồ sơ Khóa luận tốt nghiệp ở học kỳ trước chưa có kết quả cuối cùng, không thể tham gia nhóm mới.`;
+      } else if (sv2Eligibility.status === "ACTIVE_IN_TERM") {
+        sv2Msg = `Sinh viên thứ hai (${sv2Label}) đã tham gia đề tài khác trong học kỳ này.`;
+      }
+      throw new AppError(sv2Msg, 409, sv2Eligibility.code || "THESIS_NOT_ELIGIBLE");
     }
 
     const sv2TopicReg = await ThesisTopic.findOne({
@@ -4867,7 +4911,8 @@ const registerTopicByStudent = async ({
     if (sv2TopicReg) {
       throw new AppError(
         `Sinh viên thứ hai (${student2.userId?.fullName || student2.studentCode}) đã đăng ký đề tài "${sv2TopicReg.title}" trong học kỳ này`,
-        409
+        409,
+        "THESIS_ALREADY_REGISTERED",
       );
     }
   }
@@ -5009,9 +5054,14 @@ const registerTopicByStudent = async ({
 /**
  * Tìm kiếm sinh viên có trong database để ghép nhóm
  */
-const searchStudentsForGroup = async (query, requestingUserId = null, academicTermId = null) => {
+const searchStudentsForGroup = async (
+  query,
+  requestingUserId = null,
+  academicTermId = null,
+  userRole = null,
+) => {
   if (!query || !query.trim()) return [];
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveTargetTerm(academicTermId, { userRole });
 
   const requestingStudent = requestingUserId
     ? await Student.findOne({ userId: requestingUserId })
@@ -5063,26 +5113,55 @@ const searchStudentsForGroup = async (query, requestingUserId = null, academicTe
     ...termFilter(scope),
   }).select("studentId secondStudentId thesisTitle");
 
-  return allMatches.map((s) => {
-    const active = activeTheses.find(
-      (t) =>
-        t.studentId?.toString() === s._id.toString() ||
-        t.secondStudentId?.toString() === s._id.toString()
-    );
-    return {
-      _id: s._id,
-      studentCode: s.studentCode,
-      fullName: s.userId?.fullName || "—",
-      email: s.userId?.email || "—",
-      phone: s.userId?.phone || "—",
-      className: s.className || "—",
-      major: s.major || (s.className?.startsWith("DHCNTT") ? "Công nghệ Thông tin" : s.className?.startsWith("DHKTPM") ? "Kỹ thuật Phần mềm" : s.className?.startsWith("DHKHDL") ? "Khoa học Dữ liệu" : "Công nghệ Thông tin"),
-      dateOfBirth: s.dateOfBirth || null,
-      gpa: s.gpa || null,
-      isInActiveThesis: Boolean(active),
-      activeThesisTitle: active?.thesisTitle || null,
-    };
-  });
+  const results = await Promise.all(
+    allMatches.map(async (s) => {
+      const active = activeTheses.find(
+        (t) =>
+          t.studentId?.toString() === s._id.toString() ||
+          t.secondStudentId?.toString() === s._id.toString(),
+      );
+      const eligibility = await checkThesisEligibility(s._id, scope.termId);
+      let ineligibleReason = null;
+      if (!eligibility.canRegister) {
+        if (eligibility.status === "PASSED") {
+          ineligibleReason = "Đã hoàn thành và đạt KLTN ở học kỳ trước";
+        } else if (eligibility.status === "PENDING_PREVIOUS_RESULT") {
+          ineligibleReason = "Còn hồ sơ KLTN kỳ trước chưa có kết quả cuối cùng";
+        } else if (eligibility.status === "ACTIVE_IN_TERM") {
+          ineligibleReason = "Đã tham gia đề tài khác trong học kỳ hiện tại";
+        } else {
+          ineligibleReason = "Không đủ điều kiện tham gia nhóm KLTN";
+        }
+      }
+
+      return {
+        _id: s._id,
+        studentCode: s.studentCode,
+        fullName: s.userId?.fullName || "—",
+        email: s.userId?.email || "—",
+        phone: s.userId?.phone || "—",
+        className: s.className || "—",
+        major:
+          s.major ||
+          (s.className?.startsWith("DHCNTT")
+            ? "Công nghệ Thông tin"
+            : s.className?.startsWith("DHKTPM")
+            ? "Kỹ thuật Phần mềm"
+            : s.className?.startsWith("DHKHDL")
+            ? "Khoa học Dữ liệu"
+            : "Công nghệ Thông tin"),
+        dateOfBirth: s.dateOfBirth || null,
+        gpa: s.gpa || null,
+        isInActiveThesis: Boolean(active || !eligibility.canRegister),
+        canJoinThesisGroup: Boolean(eligibility.canRegister),
+        eligibilityStatus: eligibility.status,
+        ineligibleReason,
+        activeThesisTitle: active?.thesisTitle || null,
+      };
+    }),
+  );
+
+  return results;
 };
 
 // ====================
@@ -5467,7 +5546,9 @@ const respondStudent2Invitation = async (thesisId, userId, action) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  await assertDocTermWritable(thesis, "phản hồi lời mời ghép nhóm khóa luận");
+  await assertDocTermWritable(thesis, "phản hồi lời mời ghép nhóm khóa luận", {
+    requireActive: true,
+  });
 
   if (
     !thesis.secondStudentId ||
@@ -5495,6 +5576,18 @@ const respondStudent2Invitation = async (thesisId, userId, action) => {
       ? await AcademicTerm.findById(thesis.academicTermId)
       : await academicTermService.getCurrentAcademicTerm(new Date());
     validateThesisRegistrationWindow(activeTermDoc);
+
+    // Kiểm tra lại điều kiện KLTN của SV2 xuyên suốt lịch sử học kỳ trước khi chấp nhận lời mời
+    const sv2Eligibility = await checkThesisEligibility(student2._id, activeTermDoc._id, {
+      excludeThesisId: thesis._id,
+    });
+    if (!sv2Eligibility.canRegister) {
+      throw new AppError(
+        sv2Eligibility.reason || "Bạn không đủ điều kiện tham gia nhóm Khóa luận tốt nghiệp.",
+        409,
+        sv2Eligibility.code || "THESIS_NOT_ELIGIBLE",
+      );
+    }
 
     thesis.student2Status = "ACCEPTED";
     thesis.status = "WAITING_FOR_SUPERVISOR_REQUEST";
@@ -5720,6 +5813,11 @@ const inviteStudent2 = async (thesisId, userId, { secondStudentId, secondStudent
     throw new AppError("Không thể mời thành viên khi đề tài đã gửi GVHD hoặc đang được xét duyệt", 400);
   }
 
+  // Đảm bảo đề tài thuộc học kỳ ACTIVE hiện tại
+  await assertDocTermWritable(thesis, "mời sinh viên tham gia nhóm khóa luận", {
+    requireActive: true,
+  });
+
   // Validate Registration Window
   const activeTermDoc = thesis.academicTermId
     ? await AcademicTerm.findById(thesis.academicTermId)
@@ -5745,19 +5843,21 @@ const inviteStudent2 = async (thesisId, userId, { secondStudentId, secondStudent
 
   const activeTerm = activeTermDoc._id;
 
-  // Check SV2 Active Thesis
-  const sv2ActiveThesis = await Thesis.findOne({
-    academicTermId: activeTerm,
-    _id: { $ne: thesis._id },
-    $or: [{ studentId: student2._id }, { secondStudentId: student2._id }],
-    status: { $in: ACTIVE_THESIS_STATUSES },
+  // Kiểm tra điều kiện KLTN của SV2 xuyên suốt lịch sử học kỳ (không tiết lộ điểm cá nhân)
+  const sv2Eligibility = await checkThesisEligibility(student2._id, activeTerm, {
+    excludeThesisId: thesis._id,
   });
-
-  if (sv2ActiveThesis) {
-    throw new AppError(
-      `Sinh viên ${student2.userId?.fullName || student2.studentCode} đã tham gia đề tài khác trong học kỳ này`,
-      409
-    );
+  if (!sv2Eligibility.canRegister) {
+    const sv2Label = student2.userId?.fullName || student2.studentCode;
+    let sv2Msg = `Sinh viên ${sv2Label} không đủ điều kiện tham gia nhóm KLTN.`;
+    if (sv2Eligibility.status === "PASSED") {
+      sv2Msg = `Sinh viên ${sv2Label} đã hoàn thành và đạt Khóa luận tốt nghiệp ở học kỳ trước, không thể tham gia nhóm mới.`;
+    } else if (sv2Eligibility.status === "PENDING_PREVIOUS_RESULT") {
+      sv2Msg = `Sinh viên ${sv2Label} còn hồ sơ Khóa luận tốt nghiệp ở học kỳ trước chưa có kết quả cuối cùng, không thể tham gia nhóm mới.`;
+    } else if (sv2Eligibility.status === "ACTIVE_IN_TERM") {
+      sv2Msg = `Sinh viên ${sv2Label} đã tham gia đề tài khác trong học kỳ này.`;
+    }
+    throw new AppError(sv2Msg, 409, sv2Eligibility.code || "THESIS_NOT_ELIGIBLE");
   }
 
   thesis.secondStudentId = student2._id;
@@ -5893,7 +5993,9 @@ const cancelGroupParticipationByStudent2 = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  await assertDocTermWritable(thesis, "phản hồi lời mời ghép nhóm khóa luận");
+  await assertDocTermWritable(thesis, "phản hồi lời mời ghép nhóm khóa luận", {
+    requireActive: true,
+  });
 
   if (
     !thesis.secondStudentId ||

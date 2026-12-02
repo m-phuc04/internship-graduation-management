@@ -5,7 +5,12 @@ import Lecturer from "../models/Lecturer.js";
 import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
-import { resolveTargetTerm, assertDocTermWritable, sameTerm } from "../utils/termGuard.js";
+import {
+  resolveTargetTerm,
+  resolveStudentActiveTerm,
+  assertDocTermWritable,
+  sameTerm,
+} from "../utils/termGuard.js";
 
 // ====================
 // Allowed Thesis Statuses For Progress / Diary
@@ -126,7 +131,7 @@ const createProgress = async ({
 
   // 3. Strict Verification of Eligibility
   checkThesisEligibilityForProgress(thesis, student);
-  await assertDocTermWritable(thesis, "tạo nhật ký khóa luận");
+  await assertDocTermWritable(thesis, "tạo nhật ký khóa luận", { requireActive: true });
 
   // 5. Validate Progress Type & Numbers
   let validWeek = null;
@@ -300,7 +305,7 @@ const updateProgress = async ({
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
 
-  await assertDocTermWritable(thesis, "chỉnh sửa nhật ký khóa luận");
+  await assertDocTermWritable(thesis, "chỉnh sửa nhật ký khóa luận", { requireActive: true });
 
   if (title && title.trim()) progress.title = title.trim();
   if (description !== undefined) progress.description = description ? description.trim() : null;
@@ -404,7 +409,7 @@ const confirmProgressByStudent2 = async (progressId, userId, { action, rejection
 
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
-  await assertDocTermWritable(thesis, "xác nhận nhật ký khóa luận");
+  await assertDocTermWritable(thesis, "xác nhận nhật ký khóa luận", { requireActive: true });
 
   // A student cannot confirm their own progress submission
   const isAuthor = (progress.studentId?._id || progress.studentId)?.toString() === student._id.toString();
@@ -541,7 +546,10 @@ const getMyThesisProgress = async (userId, academicTermId) => {
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
   }
 
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
+  if (scope.empty) {
+    return { thesis: null, progresses: [] };
+  }
 
   const thesis = await Thesis.findOne({
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
@@ -721,7 +729,7 @@ const submitDraftProgress = async (progressId, userId) => {
 
   const thesis = progress.thesisId;
   checkThesisEligibilityForProgress(thesis, student);
-  await assertDocTermWritable(thesis, "nộp nhật ký khóa luận");
+  await assertDocTermWritable(thesis, "nộp nhật ký khóa luận", { requireActive: true });
 
   if (progress.status !== "DRAFT") {
     throw new AppError(`Nhật ký đang ở trạng thái "${progress.status}", không thể nộp lại`, 400);

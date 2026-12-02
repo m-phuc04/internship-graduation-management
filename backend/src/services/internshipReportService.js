@@ -8,7 +8,12 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
 import { logActivity } from "./logService.js";
 import AppError from "../utils/AppError.js";
-import { resolveTargetTerm, termFilter, assertDocTermWritable } from "../utils/termGuard.js";
+import {
+  resolveTargetTerm,
+  resolveStudentActiveTerm,
+  termFilter,
+  assertDocTermWritable,
+} from "../utils/termGuard.js";
 import {
   getWeekEndDate,
   isWeekEnded,
@@ -61,7 +66,9 @@ const createReport = async ({
   }
 
   // Kiểm tra nếu học kỳ đã kết thúc (CLOSED)
-  await assertDocTermWritable(internship, "tạo hoặc nộp nhật ký thực tập");
+  await assertDocTermWritable(internship, "tạo hoặc nộp nhật ký thực tập", {
+    requireActive: true,
+  });
 
   const isApprovedByTBM =
     (Boolean(internship.approvedAt) ||
@@ -286,7 +293,9 @@ const updateReport = async ({
   }
 
   // Kiểm tra nếu học kỳ đã kết thúc (CLOSED)
-  await assertDocTermWritable(internship, "chỉnh sửa hoặc nộp nhật ký thực tập");
+  await assertDocTermWritable(internship, "chỉnh sửa hoặc nộp nhật ký thực tập", {
+    requireActive: true,
+  });
 
   const isApprovedByTBM =
     (Boolean(internship.approvedAt) ||
@@ -422,7 +431,7 @@ const confirmReportByStudent2 = async () => {
 // 4. Sinh viên xem danh sách báo cáo của mình (theo đúng học kỳ)
 // ====================
 const getReportsForStudent = async (userId, { academicTermId } = {}) => {
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const student = await Student.findOne({ userId }).populate({
     path: "userId",
     select: "fullName email phone",

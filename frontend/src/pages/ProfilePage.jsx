@@ -1211,7 +1211,7 @@ const ProfilePage = () => {
                 </div>
                 <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200/70 rounded-xl text-xs font-medium text-slate-700 flex items-center justify-between min-h-[38px]">
                   <span>
-                    TTDN: <strong>{student.internshipRegistered ? 'Đã ĐK' : 'Chưa'}</strong> • KLTN: <strong>{student.thesisRegistered ? 'Đã ĐK' : 'Chưa'}</strong>
+                    Lớp: <strong>{student.className || 'Chưa cập nhật'}</strong> • Chuyên ngành: <strong>{student.major || 'Công nghệ Thông tin'}</strong>
                   </span>
                   <Lock className="w-3.5 h-3.5 text-slate-400" />
                 </div>

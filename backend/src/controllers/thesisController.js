@@ -42,6 +42,7 @@ const lookupStudent = async (req, res, next) => {
       studentCode,
       req.user?.userId,
       academicTermId || null,
+      req.user?.role || null,
     );
 
     res.status(200).json({
@@ -64,6 +65,7 @@ const searchStudents = async (req, res, next) => {
       query,
       req.user?.userId,
       academicTermId || null,
+      req.user?.role || null,
     );
 
     res.status(200).json({
@@ -111,6 +113,8 @@ const getMyThesis = async (req, res, next) => {
       data: result.thesis,
       student: result.student,
       canRegisterNew: result.canRegisterNew,
+      hasPassedThesis: result.hasPassedThesis,
+      eligibility: result.eligibility,
     });
   } catch (error) {
     next(error);
@@ -891,6 +895,7 @@ const getApprovedTopicsForStudent = async (req, res, next) => {
       academicTermId,
       search,
       userId: req.user?.userId || req.user?._id,
+      userRole: req.user?.role || null,
     });
 
     res.status(200).json({

@@ -21,8 +21,57 @@ export const sameTerm = (a, b) => {
 };
 
 /**
+ * Chuẩn hóa & kiểm soát học kỳ bắt buộc cho tài khoản role STUDENT.
+ * Quy tắc:
+ * - STUDENT chỉ được phép truy cập học kỳ đang hoạt động (status === "ACTIVE").
+ * - Không tin tưởng rawTermId do client gửi lên nếu khác học kỳ ACTIVE (ném 403 TERM_ACCESS_DENIED).
+ * - Nếu hệ thống chưa có học kỳ ACTIVE:
+ *   + Khi required = true: ném 404 ACTIVE_TERM_NOT_FOUND.
+ *   + Khi required = false: trả empty (không fallback sang CLOSED hay UPCOMING).
+ */
+export const resolveStudentActiveTerm = async (
+  rawTermId = null,
+  { required = true } = {},
+) => {
+  const activeTerm = await AcademicTerm.findOne({ status: "ACTIVE" }).lean();
+  if (!activeTerm) {
+    if (required) {
+      throw new AppError(
+        "Hiện tại hệ thống chưa xác định được học kỳ đang hoạt động. Vui lòng liên hệ quản trị viên.",
+        404,
+        "ACTIVE_TERM_NOT_FOUND",
+      );
+    }
+    return { isAll: false, termId: null, term: null, empty: true };
+  }
+
+  const normalized = extractTermId(rawTermId);
+  if (normalized && normalized !== "null" && normalized !== "undefined") {
+    if (
+      normalized.toUpperCase() === "ALL" ||
+      !mongoose.Types.ObjectId.isValid(normalized) ||
+      String(activeTerm._id) !== normalized
+    ) {
+      throw new AppError(
+        "Bạn chỉ được phép truy cập dữ liệu của học kỳ hiện tại.",
+        403,
+        "TERM_ACCESS_DENIED",
+      );
+    }
+  }
+
+  return {
+    isAll: false,
+    termId: activeTerm._id,
+    term: activeTerm,
+    empty: false,
+  };
+};
+
+/**
  * Chuẩn hóa & xác thực academicTermId cho truy vấn.
  * Quy tắc:
+ * - Với userRole === "STUDENT": luôn bắt buộc dùng học kỳ ACTIVE qua resolveStudentActiveTerm.
  * - Không bao giờ coi chuỗi rỗng / null / undefined là ALL.
  * - Chỉ cho phép "ALL" khi allowAll = true (và kiểm tra role nếu có).
  * - Nếu thiếu academicTermId:
@@ -40,6 +89,10 @@ export const resolveTargetTerm = async (
     allowedAllRoles = ["ADMIN", "TBM"],
   } = {},
 ) => {
+  if (userRole === "STUDENT") {
+    return resolveStudentActiveTerm(rawTermId, { required });
+  }
+
   const normalized = extractTermId(rawTermId);
 
   if (normalized.toUpperCase() === "ALL") {
@@ -190,6 +243,7 @@ export default {
   extractTermId,
   isValidTermId,
   sameTerm,
+  resolveStudentActiveTerm,
   resolveTargetTerm,
   termFilter,
   assertTermIsWritable,

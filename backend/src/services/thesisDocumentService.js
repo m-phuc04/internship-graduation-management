@@ -12,6 +12,7 @@ import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
 import {
   resolveTargetTerm,
+  resolveStudentActiveTerm,
   termFilter,
   assertTermIsWritable,
   assertDocTermWritable,
@@ -404,8 +405,8 @@ export const getStudentGuides = async (
     };
   }
 
-  // Tìm đề tài KLTN của sinh viên CHỈ trong học kỳ đang chọn (KHÔNG fallback sang học kỳ cũ)
-  const scope = await resolveTargetTerm(academicTermId);
+  // Tìm đề tài KLTN của sinh viên CHỈ trong học kỳ ACTIVE (KHÔNG fallback sang học kỳ cũ)
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const thesisQuery = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $nin: ["REJECTED", "CANCELLED"] },
@@ -480,7 +481,7 @@ export const getStudentSubmissions = async (userId, { academicTermId = null } = 
     return [];
   }
 
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const thesisQuery = {
     $or: [{ studentId: student._id }, { secondStudentId: student._id }],
     status: { $nin: ["REJECTED", "CANCELLED"] },
@@ -542,16 +543,13 @@ export const createStudentSubmission = async ({
         throw new AppError("Không tìm thấy đề tài khóa luận hợp lệ của bạn.", 404);
       }
       if (academicTermId) {
-        const scope = await resolveTargetTerm(academicTermId);
+        const scope = await resolveStudentActiveTerm(academicTermId, { required: true });
         if (!sameTerm(thesis.academicTermId, scope.termId)) {
-          throw new AppError("Đề tài khóa luận không thuộc học kỳ đang chọn.", 400, "TERM_MISMATCH");
+          throw new AppError("Đề tài khóa luận không thuộc học kỳ hiện tại.", 403, "TERM_ACCESS_DENIED");
         }
       }
     } else {
-      const scope = await resolveTargetTerm(academicTermId, {
-        allowDefaultActive: true,
-        required: true,
-      });
+      const scope = await resolveStudentActiveTerm(academicTermId, { required: true });
       thesis = await Thesis.findOne({
         $or: [{ studentId: student._id }, { secondStudentId: student._id }],
         status: { $nin: ["REJECTED", "CANCELLED"] },
@@ -565,7 +563,7 @@ export const createStudentSubmission = async ({
       throw new AppError("Bạn chưa có đề tài khóa luận hợp lệ trong học kỳ này để nộp file", 400);
     }
 
-    await assertDocTermWritable(thesis, "nộp tài liệu khóa luận");
+    await assertDocTermWritable(thesis, "nộp tài liệu khóa luận", { requireActive: true });
   } catch (err) {
     unlinkFileSafe(uploadedFileUrl);
     throw err;

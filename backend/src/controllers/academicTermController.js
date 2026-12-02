@@ -1,12 +1,23 @@
 import academicTermService from "../services/academicTermService.js";
 import exportService from "../services/exportService.js";
 import { logActivity } from "../services/logService.js";
+import { resolveStudentActiveTerm } from "../utils/termGuard.js";
 
 // ====================
 // 1. Lấy danh sách tất cả học kỳ
 // ====================
 const getAllTerms = async (req, res, next) => {
   try {
+    // Role STUDENT chỉ được phép thấy học kỳ đang ACTIVE
+    if (req.user?.role === "STUDENT") {
+      const scope = await resolveStudentActiveTerm(null, { required: false });
+      return res.status(200).json({
+        success: true,
+        message: "Lấy học kỳ hiện tại thành công",
+        data: scope.term ? [scope.term] : [],
+      });
+    }
+
     const { status, academicYear, search } = req.query;
     const terms = await academicTermService.getAllTerms({
       status,
@@ -62,6 +73,16 @@ const getCurrentTerm = async (req, res, next) => {
 // ====================
 const getTermById = async (req, res, next) => {
   try {
+    // Role STUDENT chỉ được truy cập chi tiết học kỳ ACTIVE hiện tại
+    if (req.user?.role === "STUDENT") {
+      const scope = await resolveStudentActiveTerm(req.params.id, { required: true });
+      return res.status(200).json({
+        success: true,
+        message: "Lấy chi tiết học kỳ thành công",
+        data: scope.term,
+      });
+    }
+
     const term = await academicTermService.getTermById(req.params.id);
     res.status(200).json({
       success: true,

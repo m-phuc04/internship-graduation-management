@@ -8,28 +8,44 @@ import Thesis from "../models/Thesis.js";
 import ThesisProgress from "../models/ThesisProgress.js";
 import Notification from "../models/Notification.js";
 import AppError from "../utils/AppError.js";
+import { resolveStudentActiveTerm, termFilter } from "../utils/termGuard.js";
+import {
+  checkInternshipEligibility,
+  checkThesisEligibility,
+} from "./eligibilityService.js";
 
 // ====================
-// 1. Dashboard Sinh viên (theo học kỳ)
+// 1. Dashboard Sinh viên (bắt buộc theo học kỳ ACTIVE)
 // ====================
 const getStudentDashboard = async (userId, academicTermId = null) => {
+  const scope = await resolveStudentActiveTerm(academicTermId, { required: false });
   const student = await Student.findOne({ userId }).populate("userId");
   if (!student) {
     throw new AppError("Không tìm thấy thông tin sinh viên", 404);
   }
 
-  const termFilter = academicTermId && academicTermId !== "ALL" ? { academicTermId } : {};
+  const [internshipEligibility, thesisEligibility] = await Promise.all([
+    checkInternshipEligibility(student._id, scope.termId),
+    checkThesisEligibility(student._id, scope.termId),
+  ]);
 
-  // Hồ sơ thực tập đang hoạt động
-  let internship = await Internship.findOne({ studentId: student._id, ...termFilter })
-    .sort({ createdAt: -1 })
-    .populate("companyId")
-    .populate({
-      path: "lecturerId",
-      populate: { path: "userId", select: "fullName email phone" },
-    })
-    .populate("academicTermId")
-    .lean();
+  const activeTermFilter = termFilter(scope);
+
+  // Hồ sơ thực tập trong học kỳ ACTIVE (không fallback sang học kỳ cũ)
+  let internship = scope.empty
+    ? null
+    : await Internship.findOne({
+        $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+        ...activeTermFilter,
+      })
+        .sort({ createdAt: -1 })
+        .populate("companyId")
+        .populate({
+          path: "lecturerId",
+          populate: { path: "userId", select: "fullName email phone" },
+        })
+        .populate("academicTermId")
+        .lean();
 
   if (internship) {
     const evalDoc = await Evaluation.findOne({
@@ -69,33 +85,35 @@ const getStudentDashboard = async (userId, academicTermId = null) => {
     }).sort({ createdAt: -1 });
   }
 
-  // Khóa luận tốt nghiệp đang hoạt động
-  const thesis = await Thesis.findOne({
-    $or: [{ studentId: student._id }, { secondStudentId: student._id }],
-    ...termFilter,
-  })
-    .sort({ createdAt: -1 })
-    .populate({
-      path: "studentId",
-      populate: { path: "userId", select: "fullName email phone" },
-    })
-    .populate({
-      path: "secondStudentId",
-      populate: { path: "userId", select: "fullName email phone" },
-    })
-    .populate({
-      path: "supervisorId",
-      populate: { path: "userId", select: "fullName email phone" },
-    })
-    .populate({
-      path: "reviewer1Id",
-      populate: { path: "userId", select: "fullName email phone" },
-    })
-    .populate({
-      path: "reviewer2Id",
-      populate: { path: "userId", select: "fullName email phone" },
-    })
-    .populate("academicTermId");
+  // Khóa luận tốt nghiệp trong học kỳ ACTIVE (không fallback sang học kỳ cũ)
+  const thesis = scope.empty
+    ? null
+    : await Thesis.findOne({
+        $or: [{ studentId: student._id }, { secondStudentId: student._id }],
+        ...activeTermFilter,
+      })
+        .sort({ createdAt: -1 })
+        .populate({
+          path: "studentId",
+          populate: { path: "userId", select: "fullName email phone" },
+        })
+        .populate({
+          path: "secondStudentId",
+          populate: { path: "userId", select: "fullName email phone" },
+        })
+        .populate({
+          path: "supervisorId",
+          populate: { path: "userId", select: "fullName email phone" },
+        })
+        .populate({
+          path: "reviewer1Id",
+          populate: { path: "userId", select: "fullName email phone" },
+        })
+        .populate({
+          path: "reviewer2Id",
+          populate: { path: "userId", select: "fullName email phone" },
+        })
+        .populate("academicTermId");
 
   // Báo cáo tiến độ khóa luận gần nhất
   let latestProgress = null;
@@ -116,35 +134,49 @@ const getStudentDashboard = async (userId, academicTermId = null) => {
     isRead: false,
   });
 
-  // Xác định các công việc đang chờ xử lý
+  // Xác định các công việc đang chờ xử lý dựa trên eligibility thực tế (không gợi ý ĐK nếu đã đạt hoặc đang chờ kết quả)
   const pendingActions = [];
-  if (!internship) {
+  if (!scope.empty && !internship && internshipEligibility.canRegister) {
     pendingActions.push({
       type: "INTERNSHIP_REGISTER",
-      title: "Chưa đăng ký Thực tập Doanh nghiệp",
-      description: "Hãy đăng ký thông tin doanh nghiệp thực tập để bắt đầu quá trình thực tập.",
-      actionLabel: "Đăng ký ngay",
+      title:
+        internshipEligibility.status === "FAILED"
+          ? "Đăng ký lại Thực tập Doanh nghiệp"
+          : "Chưa đăng ký Thực tập Doanh nghiệp",
+      description:
+        internshipEligibility.status === "FAILED"
+          ? "Bạn chưa đạt Thực tập doanh nghiệp ở học kỳ trước. Bạn có thể đăng ký lại ở học kỳ hiện tại nếu cổng đăng ký đang mở."
+          : "Hãy đăng ký thông tin doanh nghiệp thực tập để bắt đầu quá trình thực tập.",
+      actionLabel:
+        internshipEligibility.status === "FAILED" ? "Đăng ký lại" : "Đăng ký ngay",
       actionUrl: "/student/internship/register",
       link: "/student/internship/register",
       priority: "NORMAL",
     });
   }
 
-  if (!thesis) {
+  if (!scope.empty && !thesis && thesisEligibility.canRegister) {
     pendingActions.push({
       type: "THESIS_REGISTER",
-      title: "Chưa đăng ký Đề tài Khóa luận",
-      description: "Hãy đăng ký đề tài KLTN (cá nhân hoặc nhóm 2 SV) và chọn GVHD.",
-      actionLabel: "Đăng ký ngay",
+      title:
+        thesisEligibility.status === "FAILED"
+          ? "Đăng ký lại Đề tài Khóa luận"
+          : "Chưa đăng ký Đề tài Khóa luận",
+      description:
+        thesisEligibility.status === "FAILED"
+          ? "Bạn chưa đạt Khóa luận tốt nghiệp ở học kỳ trước. Bạn có thể đăng ký lại ở học kỳ hiện tại nếu cổng đăng ký đang mở."
+          : "Hãy đăng ký đề tài KLTN (cá nhân hoặc nhóm 2 SV) và chọn GVHD.",
+      actionLabel:
+        thesisEligibility.status === "FAILED" ? "Đăng ký lại" : "Đăng ký ngay",
       actionUrl: "/student/thesis/register",
       link: "/student/thesis/register",
       priority: "NORMAL",
     });
-  } else if (thesis.status === "REJECTED") {
+  } else if (!scope.empty && thesis && thesis.status === "REJECTED" && thesisEligibility.canRegister) {
     pendingActions.push({
       type: "RE_REGISTER_THESIS",
       title: "Đề tài Khóa luận bị từ chối",
-      description: "Đề tài khóa luận của bạn đã bị từ chối bởi TBM. Vui lòng xem lý do và đăng ký lại đề tài mới.",
+      description: "Đề tài khóa luận của bạn đã bị từ chối. Vui lòng xem lý do và đăng ký lại đề tài mới.",
       thesisId: thesis._id,
       thesisTitle: thesis.thesisTitle,
       status: "REJECTED",
@@ -184,8 +216,11 @@ const getStudentDashboard = async (userId, academicTermId = null) => {
 
   return {
     student,
+    activeTerm: scope.term || null,
     internship,
     thesis,
+    internshipEligibility,
+    thesisEligibility,
     latestReport,
     latestProgress,
     notifications,
