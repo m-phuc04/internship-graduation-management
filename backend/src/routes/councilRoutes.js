@@ -12,46 +12,46 @@ router.use(authMiddleware);
 router.get("/", councilController.getCouncils);
 router.get("/:id", councilController.getCouncilById);
 
-// Quản lý hội đồng khóa luận (TBM / ADMIN)
+// Quản lý hội đồng khóa luận (chỉ TBM / ADMIN)
 router.post(
   "/",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.createCouncil
 );
 
 router.put(
   "/bulk/report-date",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.bulkUpdateReportDate
 );
 
 router.post(
   "/batch/assign-theses",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.batchAssignTheses
 );
 
 router.put(
   "/:id",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.updateCouncil
 );
 
 router.delete(
   "/clear-all",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.clearAllCouncils
 );
 
 router.delete(
   "/:id",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.deleteCouncil
 );
 
 router.post(
   "/assign-thesis",
-  authorizeRoles("TBM", "ADMIN", "DEAN", "LECTURER"),
+  authorizeRoles("TBM", "ADMIN"),
   councilController.assignCouncilToThesis
 );
 

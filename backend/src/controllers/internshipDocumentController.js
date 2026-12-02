@@ -13,6 +13,7 @@ export const getDocuments = async (req, res, next) => {
     const documents = await internshipDocumentService.getAllDocuments({
       academicTermId,
       search,
+      userRole: req.user?.role,
     });
     res.status(200).json({
       success: true,

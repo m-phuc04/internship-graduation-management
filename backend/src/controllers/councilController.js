@@ -10,6 +10,7 @@ const getCouncils = async (req, res, next) => {
     const councils = await councilService.getCouncils({
       academicTermId,
       search,
+      userRole: req.user?.role,
     });
 
     res.status(200).json({
@@ -27,7 +28,7 @@ const getCouncils = async (req, res, next) => {
 // ====================
 const getCouncilById = async (req, res, next) => {
   try {
-    const council = await councilService.getCouncilById(req.params.id);
+    const council = await councilService.getCouncilById(req.params.id, req.user);
 
     res.status(200).json({
       success: true,

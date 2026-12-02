@@ -23,6 +23,11 @@ import {
 } from "../utils/termGuard.js";
 import { checkInternshipEligibility } from "./eligibilityService.js";
 import {
+  isInternshipScorePublished,
+  sanitizeInternshipEvaluationForStudent,
+  sanitizeEligibilityForStudent,
+} from "../utils/scoreSanitizer.js";
+import {
   calculateInternshipWeeks,
   checkInternshipDiaryCompletion,
 } from "../utils/internshipDateUtils.js";
@@ -820,14 +825,19 @@ const completeInternship = async (internshipId, requestingUser) => {
   evaluation.confirmedAt = new Date();
   await evaluation.save();
 
-  // Gửi thông báo cho sinh viên
+  // Gửi thông báo cho sinh viên (không lộ điểm nếu chưa công bố)
+  const scorePublished = isInternshipScorePublished(evaluation, internship);
+  const completionMessage = scorePublished
+    ? `Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Điểm đánh giá: ${evaluation.score}/10.`
+    : "Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Kết quả đánh giá sẽ được hiển thị sau khi Bộ môn công bố điểm.";
+
   const student = await Student.findById(internship.studentId).populate("userId");
   if (student?.userId?._id) {
     await notificationService.createNotification({
       recipientId: student.userId._id,
       type: "INTERNSHIP",
       title: "Kỳ thực tập đã hoàn thành",
-      message: `Giảng viên Giám sát đã xác nhận hoàn thành kỳ thực tập của bạn. Điểm đánh giá: ${evaluation.score}/10.`,
+      message: completionMessage,
       referenceId: internship._id,
       referenceModel: "Internship",
       link: "/student/internship",
@@ -929,12 +939,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
     }).lean();
 
     if (evalDoc) {
-      isPublished = Boolean(
-        internship.isScorePublished ||
-        internship.scorePublishStatus === "PUBLISHED" ||
-        evalDoc.isScorePublished ||
-        evalDoc.scorePublishStatus === "PUBLISHED"
-      );
+      isPublished = isInternshipScorePublished(evalDoc, internship);
 
       if (isPublished) {
         evaluation = evalDoc;
@@ -962,7 +967,7 @@ const getMyInternship = async (userId, academicTermId = null) => {
     hasPassedInternship: eligibility.status === "PASSED",
     isScorePublished: Boolean(isPublished),
     canRegisterNew: Boolean(canRegisterNew),
-    eligibility,
+    eligibility: sanitizeEligibilityForStudent(eligibility),
     diaryStatus,
   };
 };
@@ -1195,12 +1200,18 @@ const getInternshipById = async (internshipId, requestingUser) => {
     throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
   }
 
-  // Kiểm soát quyền truy cập: If requester is STUDENT, they can ONLY view their own internship
+  // Kiểm soát quyền truy cập: If requester is STUDENT, they can ONLY view their own internship in ACTIVE term
   if (requestingUser && requestingUser.role === "STUDENT") {
     const student = await Student.findOne({ userId: requestingUser.userId });
-    if (!student || internship.studentId._id.toString() !== student._id.toString()) {
+    const isSV1 = internship.studentId?._id?.toString() === student?._id?.toString();
+    const isSV2 =
+      internship.secondStudentId &&
+      (internship.secondStudentId?._id?.toString() || internship.secondStudentId?.toString()) ===
+        student?._id?.toString();
+    if (!student || (!isSV1 && !isSV2)) {
       throw new AppError("Bạn không có quyền xem hồ sơ thực tập của sinh viên khác", 403);
     }
+    await resolveStudentActiveTerm(internship.academicTermId, { required: true });
   }
 
   // Kiểm soát quyền truy cập: If requester is LECTURER, they can ONLY view internships assigned to them
@@ -1224,7 +1235,11 @@ const getInternshipById = async (internshipId, requestingUser) => {
   }).lean();
 
   const internshipObj = internship.toObject ? internship.toObject() : internship;
-  internshipObj.evaluation = evalDoc || null;
+  if (requestingUser && requestingUser.role === "STUDENT") {
+    internshipObj.evaluation = sanitizeInternshipEvaluationForStudent(evalDoc, internshipObj);
+  } else {
+    internshipObj.evaluation = evalDoc || null;
+  }
 
   return internshipObj;
 };
@@ -1918,6 +1933,7 @@ const getReportFile = async (internshipId, requestingUser) => {
     ) {
       throw new AppError("Bạn không có quyền truy cập file báo cáo này", 403);
     }
+    await resolveStudentActiveTerm(internship.academicTermId, { required: true });
   } else if (requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
     if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {

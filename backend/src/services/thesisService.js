@@ -2,6 +2,7 @@ import Thesis from "../models/Thesis.js";
 import ThesisTopic from "../models/ThesisTopic.js";
 import ThesisEvaluationCriteria from "../models/ThesisEvaluationCriteria.js";
 import ThesisGradingPeriod from "../models/ThesisGradingPeriod.js";
+import Council from "../models/Council.js";
 import Student from "../models/Student.js";
 import Lecturer from "../models/Lecturer.js";
 import User from "../models/User.js";
@@ -19,6 +20,10 @@ import {
   sameTerm,
 } from "../utils/termGuard.js";
 import { checkThesisEligibility } from "./eligibilityService.js";
+import {
+  sanitizeThesisForStudent,
+  sanitizeEligibilityForStudent,
+} from "../utils/scoreSanitizer.js";
 import { formatTopicTitle } from "../utils/textUtils.js";
 import { logActivity } from "./logService.js";
 
@@ -415,8 +420,8 @@ const lookupStudentByCode = async (
 // ====================
 // Get Available Supervisors (Lecturers with Capacity)
 // ====================
-const getAvailableSupervisors = async (academicTermId = null) => {
-  const scope = await resolveTargetTerm(academicTermId);
+const getAvailableSupervisors = async (academicTermId = null, userRole = null) => {
+  const scope = await resolveTargetTerm(academicTermId, { userRole });
   const lecturers = await Lecturer.find({ isAvailable: true, isActive: { $ne: false } })
     .populate({
       path: "userId",
@@ -571,18 +576,25 @@ const getMyThesis = async (userId, academicTermId = null) => {
 
   return {
     student,
-    thesis,
+    thesis: sanitizeThesisForStudent(thesis),
     canRegisterNew,
     hasPassedThesis: eligibility.status === "PASSED",
-    eligibility,
+    eligibility: sanitizeEligibilityForStudent(eligibility),
   };
 };
 
 // ====================
 // Get Thesis By Student ID
 // ====================
-const getThesisByStudent = async (studentId, academicTermId = null) => {
-  const scope = await resolveTargetTerm(academicTermId);
+const getThesisByStudent = async (studentId, academicTermId = null, requestingUser = null) => {
+  if (requestingUser?.role === "STUDENT") {
+    const me = await Student.findOne({ userId: requestingUser.userId }).select("_id").lean();
+    if (!me || String(me._id) !== String(studentId)) {
+      throw new AppError("Bạn không có quyền xem thông tin khóa luận của sinh viên khác.", 403);
+    }
+  }
+
+  const scope = await resolveTargetTerm(academicTermId, { userRole: requestingUser?.role });
   const thesis = await Thesis.findOne({
     ...termFilter(scope),
     $or: [{ studentId }, { secondStudentId: studentId }],
@@ -604,13 +616,16 @@ const getThesisByStudent = async (studentId, academicTermId = null) => {
     .populate("reviewer2Id")
     .populate("academicTermId");
 
+  if (requestingUser?.role === "STUDENT") {
+    return sanitizeThesisForStudent(thesis);
+  }
   return thesis;
 };
 
 // ====================
 // Get Thesis By Thesis ID (Detail view)
 // ====================
-const getThesisById = async (id) => {
+const getThesisById = async (id, requestingUser = null) => {
   const thesis = await Thesis.findById(id)
     .populate({
       path: "studentId",
@@ -643,6 +658,38 @@ const getThesisById = async (id) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  if (requestingUser?.role === "STUDENT") {
+    const me = await Student.findOne({ userId: requestingUser.userId }).select("_id").lean();
+    const s1Id = thesis.studentId?._id?.toString() || thesis.studentId?.toString();
+    const s2Id = thesis.secondStudentId?._id?.toString() || thesis.secondStudentId?.toString();
+    if (!me || (String(me._id) !== s1Id && String(me._id) !== s2Id)) {
+      throw new AppError("Bạn không có quyền xem thông tin đề tài khóa luận này.", 403);
+    }
+    await resolveStudentActiveTerm(thesis.academicTermId, { required: true });
+  } else if (requestingUser?.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId: requestingUser.userId }).select("_id").lean();
+    if (!lecturer) {
+      throw new AppError("Bạn không có quyền xem thông tin đề tài khóa luận này.", 403);
+    }
+    const lecIdStr = lecturer._id.toString();
+    const supId = thesis.supervisorId?._id?.toString() || thesis.supervisorId?.toString();
+    const rev1Id = thesis.reviewer1Id?._id?.toString() || thesis.reviewer1Id?.toString();
+    const rev2Id = thesis.reviewer2Id?._id?.toString() || thesis.reviewer2Id?.toString();
+    const inReviewers =
+      Array.isArray(thesis.reviewers) &&
+      thesis.reviewers.some(
+        (r) => (r.lecturerId?._id?.toString() || r.lecturerId?.toString()) === lecIdStr
+      );
+    const inCouncil =
+      Array.isArray(thesis.councilId?.lecturers) &&
+      thesis.councilId.lecturers.some(
+        (m) => (m.lecturerId?._id?.toString() || m.lecturerId?.toString()) === lecIdStr
+      );
+    if (lecIdStr !== supId && lecIdStr !== rev1Id && lecIdStr !== rev2Id && !inReviewers && !inCouncil) {
+      throw new AppError("Bạn không được phân công vào đề tài khóa luận này.", 403);
+    }
+  }
+
 
   if (
     thesis.status === "REJECTED" &&
@@ -652,6 +699,9 @@ const getThesisById = async (id) => {
     await Thesis.updateOne({ _id: thesis._id }, { $set: { status: "GRADED" } });
   }
 
+  if (requestingUser?.role === "STUDENT") {
+    return sanitizeThesisForStudent(thesis);
+  }
   return thesis;
 };
 
@@ -2324,6 +2374,50 @@ const markStudentFail = async (
     }
   }
 
+  const isAdminOrTbm = userRole === "ADMIN" || userRole === "TBM";
+  let isAssignedSupervisor = false;
+  let isAssignedRev1 = false;
+  let isAssignedRev2 = false;
+  let isAssignedCouncil = false;
+
+  if (lecturer) {
+    const lecIdStr = lecturer._id.toString();
+    isAssignedSupervisor = thesis.supervisorId?.toString() === lecIdStr;
+    isAssignedRev1 =
+      thesis.reviewer1Id?.toString() === lecIdStr ||
+      (Array.isArray(thesis.reviewers) &&
+        thesis.reviewers.some(
+          (r) =>
+            r.isPrivateReviewer &&
+            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr
+        ));
+    isAssignedRev2 =
+      thesis.reviewer2Id?.toString() === lecIdStr ||
+      (Array.isArray(thesis.reviewers) &&
+        thesis.reviewers.some(
+          (r) =>
+            r.isCouncilReviewer &&
+            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr
+        ));
+    if (thesis.councilId) {
+      const councilDoc = await Council.findById(thesis.councilId).select("lecturers").lean();
+      if (councilDoc && Array.isArray(councilDoc.lecturers)) {
+        isAssignedCouncil = councilDoc.lecturers.some(
+          (m) => (m.lecturerId?.toString() || m.lecturerId?._id?.toString()) === lecIdStr
+        );
+      }
+    }
+  }
+
+  if (!isAdminOrTbm) {
+    if (!lecturer || (!isAssignedSupervisor && !isAssignedRev1 && !isAssignedRev2 && !isAssignedCouncil)) {
+      throw new AppError(
+        "Bạn không được phân công hướng dẫn, phản biện hoặc chấm hội đồng cho đề tài này.",
+        403
+      );
+    }
+  }
+
   if (!thesis.scores) {
     thesis.scores = {};
   }
@@ -2346,34 +2440,31 @@ const markStudentFail = async (
   if (targetStage === "COUNCIL_MEMBER" || targetStage === "GV_HOIDONG" || targetStage === "HOIDONG") targetStage = "COUNCIL";
 
   if (!targetStage && lecturer) {
-    const lecIdStr = lecturer._id.toString();
-    if (thesis.supervisorId?.toString() === lecIdStr) {
+    if (isAssignedSupervisor) {
       targetStage = "SUPERVISOR";
-    } else if (
-      thesis.reviewer1Id?.toString() === lecIdStr ||
-      (Array.isArray(thesis.reviewers) &&
-        thesis.reviewers.some(
-          (r) =>
-            r.isPrivateReviewer &&
-            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr
-        ))
-    ) {
+    } else if (isAssignedRev1) {
       targetStage = "REVIEWER_1";
-    } else if (
-      thesis.reviewer2Id?.toString() === lecIdStr ||
-      (Array.isArray(thesis.reviewers) &&
-        thesis.reviewers.some(
-          (r) =>
-            r.isCouncilReviewer &&
-            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr
-        ))
-    ) {
+    } else if (isAssignedRev2) {
       targetStage = "REVIEWER_2";
-    } else {
+    } else if (isAssignedCouncil) {
       targetStage = "COUNCIL";
     }
   }
   if (!targetStage) targetStage = "SUPERVISOR";
+
+  if (!isAdminOrTbm) {
+    const allowedByStage =
+      (targetStage === "SUPERVISOR" && isAssignedSupervisor) ||
+      (targetStage === "REVIEWER_1" && isAssignedRev1) ||
+      (targetStage === "REVIEWER_2" && isAssignedRev2) ||
+      (targetStage === "COUNCIL" && isAssignedCouncil);
+    if (!allowedByStage) {
+      throw new AppError(
+        `Bạn không có quyền đánh dấu không đạt ở giai đoạn ${targetStage} cho đề tài này.`,
+        403
+      );
+    }
+  }
 
   const reason = failReason || "Giảng viên đánh dấu không đạt (Rớt)";
 
@@ -2524,6 +2615,50 @@ const unmarkStudentFail = async (thesisId, { studentIndex, requestingUserId, use
 
   if (thesis.status === "COMPLETED") {
     throw new AppError("Khóa luận đã hoàn thành và không thể thay đổi trạng thái.", 400);
+  }
+
+  const isAdminOrTbm = userRole === "ADMIN" || userRole === "TBM";
+  if (!isAdminOrTbm) {
+    let lecturer = await Lecturer.findOne({ userId: requestingUserId }).select("_id").lean();
+    if (!lecturer) {
+      lecturer = await Lecturer.findById(requestingUserId).select("_id").lean();
+    }
+    if (!lecturer) {
+      throw new AppError("Bạn không có quyền thực hiện thao tác này.", 403);
+    }
+    const lecIdStr = lecturer._id.toString();
+    const isSup = thesis.supervisorId?.toString() === lecIdStr;
+    const isRev1 =
+      thesis.reviewer1Id?.toString() === lecIdStr ||
+      (Array.isArray(thesis.reviewers) &&
+        thesis.reviewers.some(
+          (r) =>
+            r.isPrivateReviewer &&
+            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr
+        ));
+    const isRev2 =
+      thesis.reviewer2Id?.toString() === lecIdStr ||
+      (Array.isArray(thesis.reviewers) &&
+        thesis.reviewers.some(
+          (r) =>
+            r.isCouncilReviewer &&
+            (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr
+        ));
+    let isCouncil = false;
+    if (thesis.councilId) {
+      const councilDoc = await Council.findById(thesis.councilId).select("lecturers").lean();
+      if (councilDoc && Array.isArray(councilDoc.lecturers)) {
+        isCouncil = councilDoc.lecturers.some(
+          (m) => (m.lecturerId?.toString() || m.lecturerId?._id?.toString()) === lecIdStr
+        );
+      }
+    }
+    if (!isSup && !isRev1 && !isRev2 && !isCouncil) {
+      throw new AppError(
+        "Bạn không được phân công vào đề tài này nên không thể bỏ đánh dấu không đạt.",
+        403
+      );
+    }
   }
 
   if (!thesis.scores) {
@@ -2733,8 +2868,9 @@ const gradeThesisByLecturer = async (
     payload = arg3;
   }
 
-  const { role, roleType, score, student1Score, student2Score, comment } = payload;
+  const { role, roleType, score, student1Score, student2Score, comment, userRole } = payload;
   const activeRole = role || roleType || "SUPERVISOR";
+  const isAdminOrTbm = userRole === "ADMIN" || userRole === "TBM";
 
   let lecturer = await Lecturer.findOne({ userId: requestingUserId }).populate(
     "userId",
@@ -2878,22 +3014,19 @@ const gradeThesisByLecturer = async (
     }
 
     // Check Criteria Checklist
+    const criteriaTermFilter = thesis.academicTermId
+      ? { academicTermId: thesis.academicTermId }
+      : { academicTermId: { $in: [] } };
     let activeCriteria = await ThesisEvaluationCriteria.find({
       isActive: true,
-      $or: [
-        ...(thesis.academicTermId ? [{ academicTermId: thesis.academicTermId }] : []),
-        { academicTermId: null },
-      ],
+      ...criteriaTermFilter,
     }).sort({ order: 1 });
 
-    if (activeCriteria.length === 0) {
+    if (activeCriteria.length === 0 && thesis.academicTermId) {
       await seedDefaultCriteria(thesis.academicTermId);
       activeCriteria = await ThesisEvaluationCriteria.find({
         isActive: true,
-        $or: [
-          ...(thesis.academicTermId ? [{ academicTermId: thesis.academicTermId }] : []),
-          { academicTermId: null },
-        ],
+        academicTermId: thesis.academicTermId,
       }).sort({ order: 1 });
     }
 
@@ -2984,12 +3117,22 @@ const gradeThesisByLecturer = async (
         400,
       );
     }
+    const isRev2Legacy = thesis.reviewer2Id?.toString() === lecIdStr;
+    const isRev2Array =
+      Array.isArray(thesis.reviewers) &&
+      thesis.reviewers.some(
+        (r) =>
+          (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr &&
+          r.isCouncilReviewer
+      );
+    if (!isAdminOrTbm && !isRev2Legacy && !isRev2Array) {
+      throw new AppError(
+        "Bạn không được phân công chấm Phản biện 2 (GVPB_2) cho đề tài này",
+        403,
+      );
+    }
     if (thesis.scores?.isReviewer2ScoreLocked) {
       throw new AppError("Điểm phản biện 2 của đề tài này đang bị khóa. Vui lòng mở khóa để chỉnh sửa.", 400);
-    }
-
-    if (!thesis.reviewer2Id) {
-      thesis.reviewer2Id = lecturer._id;
     }
 
     if (s1 !== null) thesis.scores.student1Reviewer2Score = s1;
@@ -3011,6 +3154,25 @@ const gradeThesisByLecturer = async (
     activeRole === "HOIDONG" ||
     activeRole === "GVPB_HOIDONG"
   ) {
+    if (!isAdminOrTbm) {
+      if (!thesis.councilId) {
+        throw new AppError("Đề tài chưa được phân công hội đồng bảo vệ.", 403);
+      }
+      const councilDoc = await Council.findById(thesis.councilId).select("lecturers").lean();
+      const isCouncilMember = Boolean(
+        councilDoc &&
+          Array.isArray(councilDoc.lecturers) &&
+          councilDoc.lecturers.some(
+            (m) => (m.lecturerId?.toString() || m.lecturerId?._id?.toString()) === lecIdStr
+          )
+      );
+      if (!isCouncilMember) {
+        throw new AppError(
+          "Bạn không thuộc hội đồng bảo vệ được phân công cho đề tài này",
+          403,
+        );
+      }
+    }
     if (!hasReviewersGraded) {
       throw new AppError(
         "Chưa thể chấm điểm hội đồng do các giảng viên phản biện được phân công chưa hoàn tất chấm điểm.",
@@ -3142,6 +3304,7 @@ const gradeThesisByLecturer = async (
   thesis.scores.student2ReviewerScore = s2_rev;
 
   // Auto-calculate final score: GVHD (50%) + PB Kín (30%) + Hội đồng (20%)
+  const isTwoStudentGroup = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
   const hasSup = thesis.scores.supervisorScore !== null && thesis.scores.supervisorScore !== undefined;
   const hasRev = thesis.scores.reviewerScore !== null && thesis.scores.reviewerScore !== undefined;
   const hasCoun = thesis.scores.councilScore !== null && thesis.scores.councilScore !== undefined;
@@ -3156,17 +3319,22 @@ const gradeThesisByLecturer = async (
     thesis.status = "GRADED";
   } else {
     thesis.scores.finalScore = null;
-    thesis.scores.student1FinalScore = null;
-    thesis.scores.student2FinalScore = null;
   }
 
-  // Calculate individual final scores if available
+  // Calculate individual final scores independently for SV1 and SV2.
+  // Never fallback to group councilScore for a 2-student group; never overwrite a failed student's final score.
   const s1_sup = thesis.scores.student1SupervisorScore;
   const s2_sup = thesis.scores.student2SupervisorScore;
-  const s1_coun = thesis.scores.student1CouncilScore ?? (hasCoun ? thesis.scores.councilScore : null);
-  const s2_coun = thesis.scores.student2CouncilScore ?? (hasCoun ? thesis.scores.councilScore : null);
+  const s1_coun = isTwoStudentGroup
+    ? (thesis.scores.student1CouncilScore ?? null)
+    : (thesis.scores.student1CouncilScore ?? (hasCoun ? thesis.scores.councilScore : null));
+  const s2_coun = isTwoStudentGroup
+    ? (thesis.scores.student2CouncilScore ?? null)
+    : null;
 
-  if (s1_sup != null && s1_rev != null && s1_coun != null) {
+  if (thesis.scores.isStudent1Failed) {
+    thesis.scores.student1FinalScore = 0;
+  } else if (s1_sup != null && s1_rev != null && s1_coun != null) {
     thesis.scores.student1FinalScore = Number(
       (
         s1_sup * 0.5 +
@@ -3174,15 +3342,35 @@ const gradeThesisByLecturer = async (
         s1_coun * 0.2
       ).toFixed(2),
     );
+  } else {
+    thesis.scores.student1FinalScore = null;
   }
-  if (s2_sup != null && s2_rev != null && s2_coun != null) {
-    thesis.scores.student2FinalScore = Number(
-      (
-        s2_sup * 0.5 +
-        s2_rev * 0.3 +
-        s2_coun * 0.2
-      ).toFixed(2),
-    );
+
+  if (isTwoStudentGroup) {
+    if (thesis.scores.isStudent2Failed) {
+      thesis.scores.student2FinalScore = 0;
+    } else if (s2_sup != null && s2_rev != null && s2_coun != null) {
+      thesis.scores.student2FinalScore = Number(
+        (
+          s2_sup * 0.5 +
+          s2_rev * 0.3 +
+          s2_coun * 0.2
+        ).toFixed(2),
+      );
+    } else {
+      thesis.scores.student2FinalScore = null;
+    }
+  } else {
+    thesis.scores.student2FinalScore = null;
+  }
+
+  // Nếu ít nhất một SV đã có kết quả tổng kết cá nhân đầy đủ (hoặc cả nhóm đã đủ), cập nhật trạng thái GRADED
+  if (
+    thesis.status !== "COMPLETED" &&
+    (thesis.scores.student1FinalScore != null ||
+      (isTwoStudentGroup && thesis.scores.student2FinalScore != null))
+  ) {
+    thesis.status = "GRADED";
   }
 
   thesis.markModified("scores");
@@ -3269,22 +3457,19 @@ const evaluateCriteriaBySupervisor = async (
     throw new AppError("Đề tài đã được phân công phản biện khóa luận (PBK). Không thể chỉnh sửa đánh giá tiêu chí.", 400);
   }
 
+  const criteriaTermFilter = thesis.academicTermId
+    ? { academicTermId: thesis.academicTermId }
+    : { academicTermId: { $in: [] } };
   let activeCriteria = await ThesisEvaluationCriteria.find({
     isActive: true,
-    $or: [
-      ...(thesis.academicTermId ? [{ academicTermId: thesis.academicTermId }] : []),
-      { academicTermId: null },
-    ],
+    ...criteriaTermFilter,
   }).sort({ order: 1 });
 
-  if (activeCriteria.length === 0) {
+  if (activeCriteria.length === 0 && thesis.academicTermId) {
     await seedDefaultCriteria(thesis.academicTermId);
     activeCriteria = await ThesisEvaluationCriteria.find({
       isActive: true,
-      $or: [
-        ...(thesis.academicTermId ? [{ academicTermId: thesis.academicTermId }] : []),
-        { academicTermId: null },
-      ],
+      academicTermId: thesis.academicTermId,
     }).sort({ order: 1 });
   }
 
@@ -3588,72 +3773,139 @@ const completeThesisEvaluation = async (thesisId, tbmUserId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  await assertDocTermWritable(thesis, "xác nhận hoàn tất đánh giá đề tài");
 
   if (!thesis.scores) {
     thesis.scores = {};
   }
   const s = thesis.scores;
+  const isTwoStudentGroup = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
 
-  // RULE: Khi TBM bấm nút "Xác nhận" hoàn tất đề tài ở bước cuối cùng (chốt sổ),
-  // hệ thống sẽ tiến hành gán giá trị 0 cho tất cả các cột điểm còn trống/chưa có điểm
-  // của đề tài đó để khóa vĩnh viễn.
+  const avgNonNull = (...vals) => {
+    const nums = vals.filter((v) => v !== null && v !== undefined && !isNaN(Number(v))).map(Number);
+    if (nums.length === 0) return null;
+    return Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2));
+  };
 
-  // 1. Assign 0 to all empty/null component scores for Student 1
-  if (s.student1SupervisorScore === null || s.student1SupervisorScore === undefined) s.student1SupervisorScore = 0;
-  if (s.student1Reviewer1Score === null || s.student1Reviewer1Score === undefined) s.student1Reviewer1Score = 0;
-  if (s.student1Reviewer2Score === null || s.student1Reviewer2Score === undefined) s.student1Reviewer2Score = 0;
-  if (s.student1ReviewerScore === null || s.student1ReviewerScore === undefined) s.student1ReviewerScore = 0;
-  if (s.student1CouncilScore === null || s.student1CouncilScore === undefined) s.student1CouncilScore = 0;
-  if (s.student1FinalScore === null || s.student1FinalScore === undefined) {
-    if (s.isStudent1Failed) {
-      s.student1FinalScore = 0;
-    } else {
-      s.student1FinalScore = Number(
-        (s.student1SupervisorScore * 0.5 + s.student1ReviewerScore * 0.3 + s.student1CouncilScore * 0.2).toFixed(2)
-      );
+  // Recompute derived reviewer / council scores per student ONLY from existing individual scores (never fabricate 0)
+  const isAssignedPB1 = Boolean(
+    thesis.reviewer1Id ||
+      (Array.isArray(thesis.reviewers) && thesis.reviewers.some((r) => r.isPrivateReviewer && r.lecturerId)),
+  );
+  const isAssignedPB2 = Boolean(
+    thesis.reviewer2Id ||
+      (Array.isArray(thesis.reviewers) && thesis.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId)),
+  );
+
+  const computeIndividualReviewer = (pb1, pb2) => {
+    if (isAssignedPB1 && isAssignedPB2) {
+      return pb1 != null && pb2 != null ? Number(((Number(pb1) + Number(pb2)) / 2).toFixed(2)) : null;
     }
+    if (isAssignedPB1) return pb1 != null ? Number(pb1) : null;
+    if (isAssignedPB2) return pb2 != null ? Number(pb2) : null;
+    return null;
+  };
+
+  if (s.student1ReviewerScore == null) {
+    const derivedS1Rev = computeIndividualReviewer(s.student1Reviewer1Score, s.student1Reviewer2Score);
+    if (derivedS1Rev != null) s.student1ReviewerScore = derivedS1Rev;
+  }
+  if (isTwoStudentGroup && s.student2ReviewerScore == null) {
+    const derivedS2Rev = computeIndividualReviewer(s.student2Reviewer1Score, s.student2Reviewer2Score);
+    if (derivedS2Rev != null) s.student2ReviewerScore = derivedS2Rev;
   }
 
-  // 2. Assign 0 to all empty/null component scores for Student 2 (if group)
-  if (thesis.studentCount === 2 && thesis.secondStudentId) {
-    if (s.student2SupervisorScore === null || s.student2SupervisorScore === undefined) s.student2SupervisorScore = 0;
-    if (s.student2Reviewer1Score === null || s.student2Reviewer1Score === undefined) s.student2Reviewer1Score = 0;
-    if (s.student2Reviewer2Score === null || s.student2Reviewer2Score === undefined) s.student2Reviewer2Score = 0;
-    if (s.student2ReviewerScore === null || s.student2ReviewerScore === undefined) s.student2ReviewerScore = 0;
-    if (s.student2CouncilScore === null || s.student2CouncilScore === undefined) s.student2CouncilScore = 0;
-    if (s.student2FinalScore === null || s.student2FinalScore === undefined) {
-      if (s.isStudent2Failed) {
-        s.student2FinalScore = 0;
-      } else {
-        s.student2FinalScore = Number(
-          (s.student2SupervisorScore * 0.5 + s.student2ReviewerScore * 0.3 + s.student2CouncilScore * 0.2).toFixed(2)
+  if (Array.isArray(s.councilLecturerScores) && s.councilLecturerScores.length > 0) {
+    if (s.student1CouncilScore == null) {
+      const s1List = s.councilLecturerScores
+        .map((e) => e.student1Score)
+        .filter((v) => v !== null && v !== undefined);
+      if (s1List.length >= 2) {
+        s.student1CouncilScore = Number(
+          (s1List.reduce((acc, curr) => acc + Number(curr), 0) / s1List.length).toFixed(2),
+        );
+      }
+    }
+    if (isTwoStudentGroup && s.student2CouncilScore == null) {
+      const s2List = s.councilLecturerScores
+        .map((e) => e.student2Score)
+        .filter((v) => v !== null && v !== undefined);
+      if (s2List.length >= 2) {
+        s.student2CouncilScore = Number(
+          (s2List.reduce((acc, curr) => acc + Number(curr), 0) / s2List.length).toFixed(2),
         );
       }
     }
   }
 
-  // 3. Thesis overall scores
-  if (s.supervisorScore === null || s.supervisorScore === undefined) {
-    s.supervisorScore = thesis.studentCount === 2 && thesis.secondStudentId
-      ? Number(((s.student1SupervisorScore + s.student2SupervisorScore) / 2).toFixed(2))
-      : s.student1SupervisorScore;
+  // 1. Final score for Student 1 — distinguish missing (null) vs explicit 0 vs failed
+  if (s.isStudent1Failed) {
+    s.student1FinalScore = 0;
+  } else if (
+    s.student1FinalScore == null &&
+    s.student1SupervisorScore != null &&
+    s.student1ReviewerScore != null &&
+    s.student1CouncilScore != null
+  ) {
+    s.student1FinalScore = Number(
+      (
+        Number(s.student1SupervisorScore) * 0.5 +
+        Number(s.student1ReviewerScore) * 0.3 +
+        Number(s.student1CouncilScore) * 0.2
+      ).toFixed(2),
+    );
   }
-  if (s.reviewer1Score === null || s.reviewer1Score === undefined) s.reviewer1Score = s.student1Reviewer1Score;
-  if (s.reviewer2Score === null || s.reviewer2Score === undefined) s.reviewer2Score = s.student1Reviewer2Score;
-  if (s.reviewerScore === null || s.reviewerScore === undefined) {
-    s.reviewerScore = thesis.studentCount === 2 && thesis.secondStudentId
-      ? Number(((s.student1ReviewerScore + s.student2ReviewerScore) / 2).toFixed(2))
-      : s.student1ReviewerScore;
+
+  // 2. Final score for Student 2 (if group) — completely independent from Student 1
+  if (isTwoStudentGroup) {
+    if (s.isStudent2Failed) {
+      s.student2FinalScore = 0;
+    } else if (
+      s.student2FinalScore == null &&
+      s.student2SupervisorScore != null &&
+      s.student2ReviewerScore != null &&
+      s.student2CouncilScore != null
+    ) {
+      s.student2FinalScore = Number(
+        (
+          Number(s.student2SupervisorScore) * 0.5 +
+          Number(s.student2ReviewerScore) * 0.3 +
+          Number(s.student2CouncilScore) * 0.2
+        ).toFixed(2),
+      );
+    }
   }
-  if (s.councilScore === null || s.councilScore === undefined) {
-    s.councilScore = thesis.studentCount === 2 && thesis.secondStudentId
-      ? Number(((s.student1CouncilScore + s.student2CouncilScore) / 2).toFixed(2))
-      : s.student1CouncilScore;
+
+  // 3. Thesis overall summary scores (only from non-null values, never coercing null -> 0)
+  if (s.supervisorScore == null) {
+    s.supervisorScore = isTwoStudentGroup
+      ? avgNonNull(s.student1SupervisorScore, s.student2SupervisorScore)
+      : (s.student1SupervisorScore ?? null);
   }
-  if (s.finalScore === null || s.finalScore === undefined) {
-    s.finalScore = thesis.studentCount === 2 && thesis.secondStudentId
-      ? Number(((s.student1FinalScore + s.student2FinalScore) / 2).toFixed(2))
-      : s.student1FinalScore;
+  if (s.reviewer1Score == null) {
+    s.reviewer1Score = isTwoStudentGroup
+      ? avgNonNull(s.student1Reviewer1Score, s.student2Reviewer1Score)
+      : (s.student1Reviewer1Score ?? null);
+  }
+  if (s.reviewer2Score == null) {
+    s.reviewer2Score = isTwoStudentGroup
+      ? avgNonNull(s.student1Reviewer2Score, s.student2Reviewer2Score)
+      : (s.student1Reviewer2Score ?? null);
+  }
+  if (s.reviewerScore == null) {
+    s.reviewerScore = isTwoStudentGroup
+      ? avgNonNull(s.student1ReviewerScore, s.student2ReviewerScore)
+      : (s.student1ReviewerScore ?? null);
+  }
+  if (s.councilScore == null) {
+    s.councilScore = isTwoStudentGroup
+      ? avgNonNull(s.student1CouncilScore, s.student2CouncilScore)
+      : (s.student1CouncilScore ?? null);
+  }
+  if (s.finalScore == null) {
+    s.finalScore = isTwoStudentGroup
+      ? avgNonNull(s.student1FinalScore, s.student2FinalScore)
+      : (s.student1FinalScore ?? null);
   }
 
   // Lock all scores
@@ -5211,8 +5463,8 @@ const seedDefaultCriteria = async (academicTermId = null) => {
   }
 };
 
-const getThesisEvaluationCriteria = async ({ academicTermId = null, includeInactive = false } = {}) => {
-  const scope = await resolveTargetTerm(academicTermId);
+const getThesisEvaluationCriteria = async ({ academicTermId = null, includeInactive = false, userRole = null } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId, { userRole });
   if (scope.termId && scope.term?.status !== "CLOSED") {
     await seedDefaultCriteria(scope.termId);
   }
@@ -5308,11 +5560,9 @@ const deleteThesisEvaluationCriteria = async (id) => {
 // ====================
 // Thesis Grading Periods Management
 // ====================
-const getThesisGradingPeriods = async ({ academicTermId = null } = {}) => {
-  const query = {};
-  if (academicTermId && academicTermId !== "ALL") {
-    query.academicTermId = academicTermId;
-  }
+const getThesisGradingPeriods = async ({ academicTermId = null, userRole = null } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true, userRole });
+  const query = { ...termFilter(scope) };
 
   const periods = await ThesisGradingPeriod.find(query)
     .sort({ startDate: -1 })
@@ -5918,6 +6168,7 @@ const cancelStudent2Invite = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  await assertDocTermWritable(thesis, "hủy lời mời thành viên nhóm", { requireActive: true });
 
   if (thesis.studentId._id.toString() !== student._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền hủy lời mời", 403);
@@ -6119,6 +6370,7 @@ const cancelGroupRegistrationByStudent1 = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  await assertDocTermWritable(thesis, "hủy đăng ký nhóm khóa luận", { requireActive: true });
 
   if (thesis.studentId._id.toString() !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm (SV1) mới có quyền hủy đăng ký nhóm", 403);
@@ -6222,6 +6474,7 @@ const removeStudent2ByStudent1 = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
+  await assertDocTermWritable(thesis, "xóa thành viên khỏi nhóm khóa luận", { requireActive: true });
 
   if (thesis.studentId._id.toString() !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền xóa thành viên", 403);

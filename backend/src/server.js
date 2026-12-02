@@ -26,6 +26,7 @@ import academicTermService from "./services/academicTermService.js";
 import newsRoutes from "./routes/newsRoutes.js";
 import councilRoutes from "./routes/councilRoutes.js";
 import researchFieldRoutes from "./routes/researchFieldRoutes.js";
+import fileRoutes from "./routes/fileRoutes.js";
 import { initSocketServer } from "./socket/socketHandler.js";
 
 import path from "path";
@@ -52,8 +53,9 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Cung cấp tệp tĩnh (Static files)
-app.use("/uploads", express.static(path.join(__dirname, "../public/uploads")));
+// Truy cập tệp tài liệu riêng tư qua API có xác thực & kiểm tra quyền sở hữu (không công khai /uploads)
+app.use("/api/files", fileRoutes);
+app.use("/uploads", fileRoutes);
 
 // Tuyến đường dữ liệu danh mục & hệ thống
 app.use("/api/auth", authRoutes);

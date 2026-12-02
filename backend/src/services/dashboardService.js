@@ -13,6 +13,10 @@ import {
   checkInternshipEligibility,
   checkThesisEligibility,
 } from "./eligibilityService.js";
+import {
+  sanitizeThesisForStudent,
+  sanitizeEligibilityForStudent,
+} from "../utils/scoreSanitizer.js";
 
 // ====================
 // 1. Dashboard Sinh viên (bắt buộc theo học kỳ ACTIVE)
@@ -218,9 +222,9 @@ const getStudentDashboard = async (userId, academicTermId = null) => {
     student,
     activeTerm: scope.term || null,
     internship,
-    thesis,
-    internshipEligibility,
-    thesisEligibility,
+    thesis: sanitizeThesisForStudent(thesis),
+    internshipEligibility: sanitizeEligibilityForStudent(internshipEligibility),
+    thesisEligibility: sanitizeEligibilityForStudent(thesisEligibility),
     latestReport,
     latestProgress,
     notifications,

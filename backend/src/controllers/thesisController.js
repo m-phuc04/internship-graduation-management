@@ -84,7 +84,10 @@ const searchStudents = async (req, res, next) => {
 const getAvailableSupervisors = async (req, res, next) => {
   try {
     const { academicTermId } = req.query;
-    const supervisors = await thesisService.getAvailableSupervisors(academicTermId || null);
+    const supervisors = await thesisService.getAvailableSupervisors(
+      academicTermId || null,
+      req.user?.role,
+    );
 
     res.status(200).json({
       success: true,
@@ -126,7 +129,11 @@ const getMyThesis = async (req, res, next) => {
 // ====================
 const getThesisByStudent = async (req, res, next) => {
   try {
-    const thesis = await thesisService.getThesisByStudent(req.params.studentId);
+    const thesis = await thesisService.getThesisByStudent(
+      req.params.studentId,
+      req.query.academicTermId || null,
+      req.user,
+    );
 
     res.status(200).json({
       success: true,
@@ -143,7 +150,7 @@ const getThesisByStudent = async (req, res, next) => {
 // ====================
 const getThesisById = async (req, res, next) => {
   try {
-    const thesis = await thesisService.getThesisById(req.params.id);
+    const thesis = await thesisService.getThesisById(req.params.id, req.user);
     res.status(200).json({
       success: true,
       message: "Lấy thông tin chi tiết đề tài khóa luận thành công",
@@ -938,6 +945,7 @@ const getThesisEvaluationCriteria = async (req, res, next) => {
     const criteria = await thesisService.getThesisEvaluationCriteria({
       academicTermId,
       includeInactive: includeInactive === "true",
+      userRole: req.user?.role,
     });
 
     res.status(200).json({
@@ -1003,7 +1011,10 @@ const deleteThesisEvaluationCriteria = async (req, res, next) => {
 const getThesisGradingPeriods = async (req, res, next) => {
   try {
     const { academicTermId } = req.query;
-    const periods = await thesisService.getThesisGradingPeriods({ academicTermId });
+    const periods = await thesisService.getThesisGradingPeriods({
+      academicTermId,
+      userRole: req.user?.role,
+    });
 
     res.status(200).json({
       success: true,

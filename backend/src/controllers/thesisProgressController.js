@@ -252,6 +252,7 @@ const updateTimeline = async (req, res, next) => {
     const thesis = await thesisProgressService.updateThesisTimeline(
       req.params.thesisId,
       { startDate, endDate },
+      req.user,
     );
 
     res.status(200).json({

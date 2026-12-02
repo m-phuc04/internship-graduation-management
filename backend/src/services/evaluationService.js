@@ -9,7 +9,8 @@ import AcademicTerm from "../models/AcademicTerm.js";
 import InternshipReport from "../models/InternshipReport.js";
 import InternshipDocument from "../models/InternshipDocument.js";
 import AppError from "../utils/AppError.js";
-import { resolveTargetTerm, termFilter } from "../utils/termGuard.js";
+import { resolveTargetTerm, resolveStudentActiveTerm, termFilter } from "../utils/termGuard.js";
+import { sanitizeInternshipEvaluationForStudent } from "../utils/scoreSanitizer.js";
 import notificationService from "./notificationService.js";
 import { checkInternshipDiaryCompletion } from "../utils/internshipDateUtils.js";
 import {
@@ -242,13 +243,22 @@ const getEvaluationById = async (evaluationId, requestingUser) => {
     }
   } else if (requestingUser.role === "STUDENT") {
     const student = await Student.findOne({ userId: requestingUser.userId });
-    if (!student || internship.studentId._id.toString() !== student._id.toString()) {
+    const isSV1 = internship.studentId?._id?.toString() === student?._id?.toString();
+    const isSV2 =
+      internship.secondStudentId &&
+      (internship.secondStudentId?._id?.toString() || internship.secondStudentId?.toString()) ===
+        student?._id?.toString();
+    if (!student || (!isSV1 && !isSV2)) {
       throw new AppError("Bạn không có quyền xem đánh giá của sinh viên khác", 403);
     }
+    await resolveStudentActiveTerm(internship.academicTermId, { required: true });
   }
 
   return {
-    evaluation,
+    evaluation:
+      requestingUser.role === "STUDENT"
+        ? sanitizeInternshipEvaluationForStudent(evaluation, internship)
+        : evaluation,
     internship,
   };
 };

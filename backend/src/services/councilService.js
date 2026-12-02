@@ -7,6 +7,7 @@ import AppError from "../utils/AppError.js";
 import notificationService from "./notificationService.js";
 import {
   resolveTargetTerm,
+  resolveStudentActiveTerm,
   termFilter,
   assertTermIsWritable,
   assertDocTermWritable,
@@ -75,9 +76,9 @@ const isCouncilReportTimeExpired = (council) => {
 // ====================
 // 1. Get Councils List
 // ====================
-const getCouncils = async ({ academicTermId, search } = {}) => {
+const getCouncils = async ({ academicTermId, search, userRole = null } = {}) => {
   const normalizedTermId = academicTermId === "default" ? "" : academicTermId;
-  const scope = await resolveTargetTerm(normalizedTermId);
+  const scope = await resolveTargetTerm(normalizedTermId, { userRole });
   const query = { ...termFilter(scope) };
 
   if (search && search.trim()) {
@@ -103,7 +104,7 @@ const getCouncils = async ({ academicTermId, search } = {}) => {
 // ====================
 // 2. Get Council by ID
 // ====================
-const getCouncilById = async (id) => {
+const getCouncilById = async (id, requestingUser = null) => {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     throw new AppError("ID phòng hội đồng không hợp lệ", 400);
   }
@@ -121,6 +122,10 @@ const getCouncilById = async (id) => {
 
   if (!council) {
     throw new AppError("Không tìm thấy phòng hội đồng", 404);
+  }
+
+  if (requestingUser?.role === "STUDENT") {
+    await resolveStudentActiveTerm(council.academicTermId, { required: true });
   }
 
   return council;

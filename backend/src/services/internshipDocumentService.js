@@ -44,8 +44,8 @@ const unlinkFileSafe = (fileUrl) => {
 // 1. Phía Trưởng Bộ Môn (TBM / Quản trị)
 // ==========================================
 
-export const getAllDocuments = async ({ academicTermId = null, search = "" } = {}) => {
-  const scope = await resolveTargetTerm(academicTermId, { allowAll: true });
+export const getAllDocuments = async ({ academicTermId = null, search = "", userRole = null } = {}) => {
+  const scope = await resolveTargetTerm(academicTermId, { allowAll: true, userRole });
   const query = {
     documentType: { $in: ["DEPARTMENT", null] },
     ...termFilter(scope),

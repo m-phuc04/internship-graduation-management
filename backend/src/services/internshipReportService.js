@@ -809,6 +809,7 @@ const getReportById = async (reportId, requestingUser) => {
     if (!student || (!isSV1 && !isSV2)) {
       throw new AppError("Bạn không có quyền xem nhật ký của nhóm sinh viên khác", 403);
     }
+    await resolveStudentActiveTerm(report.internshipId?.academicTermId, { required: true });
   } else if (requestingUser && requestingUser.role === "LECTURER") {
     const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
     const internLecturerId = report.internshipId?.lecturerId?._id?.toString();
@@ -1012,6 +1013,7 @@ const getReportsByInternshipId = async (internshipId, requestingUser) => {
       if (!student || (!isSV1 && !isSV2)) {
         throw new AppError("Bạn không có quyền xem nhật ký của sinh viên khác", 403);
       }
+      await resolveStudentActiveTerm(internship.academicTermId, { required: true });
     } else if (requestingUser.role === "LECTURER") {
       const lecturer = await Lecturer.findOne({ userId: requestingUser.userId });
       const internLecturerId = internship.lecturerId?._id?.toString();

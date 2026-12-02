@@ -982,9 +982,37 @@ const getProgressByThesis = async (thesisId, requestingUser, academicTermId) => 
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
-  // Nếu client gửi học kỳ thì phải khớp học kỳ của Thesis cha
-  if (academicTermId) {
-    const scope = await resolveTargetTerm(academicTermId);
+
+  if (requestingUser?.role === "STUDENT") {
+    const student = await Student.findOne({ userId: requestingUser.userId }).select("_id").lean();
+    const s1Id = thesis.studentId?.toString();
+    const s2Id = thesis.secondStudentId?.toString();
+    if (!student || (String(student._id) !== s1Id && String(student._id) !== s2Id)) {
+      throw new AppError("Bạn không có quyền xem tiến độ của đề tài khóa luận này.", 403);
+    }
+    const activeScope = await resolveStudentActiveTerm(academicTermId, { required: true });
+    if (!sameTerm(thesis.academicTermId, activeScope.termId)) {
+      throw new AppError("Bạn chỉ được phép truy cập dữ liệu của học kỳ hiện tại.", 403, "TERM_ACCESS_DENIED");
+    }
+  } else if (requestingUser?.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId: requestingUser.userId }).select("_id").lean();
+    const lecIdStr = lecturer?._id?.toString();
+    const isSup = lecIdStr && thesis.supervisorId?.toString() === lecIdStr;
+    const isRev1 = lecIdStr && thesis.reviewer1Id?.toString() === lecIdStr;
+    const isRev2 = lecIdStr && thesis.reviewer2Id?.toString() === lecIdStr;
+    const inReviewers =
+      lecIdStr &&
+      Array.isArray(thesis.reviewers) &&
+      thesis.reviewers.some((r) => (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr);
+    if (!isSup && !isRev1 && !isRev2 && !inReviewers) {
+      throw new AppError("Bạn không được phân công vào đề tài khóa luận này.", 403);
+    }
+    if (academicTermId) {
+      const scope = await resolveTargetTerm(academicTermId, { userRole: requestingUser.role });
+      if (!sameTerm(thesis.academicTermId, scope.termId)) return [];
+    }
+  } else if (academicTermId) {
+    const scope = await resolveTargetTerm(academicTermId, { userRole: requestingUser?.role });
     if (!sameTerm(thesis.academicTermId, scope.termId)) return [];
   }
 
@@ -1018,7 +1046,7 @@ const getProgressByThesis = async (thesisId, requestingUser, academicTermId) => 
 // ====================
 // 9. Update Thesis Timeline (Start & End Date)
 // ====================
-const updateThesisTimeline = async (thesisId, { startDate, endDate }) => {
+const updateThesisTimeline = async (thesisId, { startDate, endDate }, requestingUser = null) => {
   if (!startDate || !endDate) {
     throw new AppError("Ngày bắt đầu và ngày kết thúc là bắt buộc", 400);
   }
@@ -1032,6 +1060,14 @@ const updateThesisTimeline = async (thesisId, { startDate, endDate }) => {
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
+
+  if (requestingUser?.role === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId: requestingUser.userId }).select("_id").lean();
+    if (!lecturer || thesis.supervisorId?.toString() !== lecturer._id.toString()) {
+      throw new AppError("Chỉ giảng viên hướng dẫn của đề tài này mới có quyền cập nhật mốc thời gian.", 403);
+    }
+  }
+
   await assertDocTermWritable(thesis, "cập nhật thời gian thực hiện khóa luận");
 
   thesis.startDate = start;
