@@ -592,7 +592,7 @@ const TbmEvaluationManagement = () => {
 
         const isItemPass = hasValidScore && Number(item.evaluation.score) >= 4.0;
         const isItemFail = hasValidScore && Number(item.evaluation.score) < 4.0;
-        const resultStr = isItemPass ? 'Đạt (PASS)' : isItemFail ? 'Rớt (FAIL)' : 'Đang thực hiện';
+        const resultStr = isItemPass ? 'Đạt' : isItemFail ? 'Không đạt' : 'Đang thực hiện';
 
         const isHidden = item.scorePublishStatus === 'HIDDEN';
         const isPublished = item.scorePublishStatus === 'PUBLISHED' || (!item.scorePublishStatus && item.isScorePublished);
@@ -932,11 +932,11 @@ const TbmEvaluationManagement = () => {
                           {isItemPass ? (
                             <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                              <span>PASS (Đạt)</span>
+                              <span>Đạt</span>
                             </span>
                           ) : isItemFail ? (
                             <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                              FAIL (Rớt)
+                              Không đạt
                             </span>
                           ) : (
                             <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
@@ -1096,15 +1096,15 @@ const TbmEvaluationManagement = () => {
                         </div>
                       </div>
 
-                      {/* Single Unified Result Badge: PASS (Đạt) / FAIL (Rớt) / Đang thực hiện */}
+                      {/* Huy hiệu kết quả: Đạt / Không đạt / Đang thực hiện */}
                       {isItemPass ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1 shrink-0">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>PASS (Đạt)</span>
+                          <span>Đạt</span>
                         </span>
                       ) : isItemFail ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-100 text-rose-800 border border-rose-300 shrink-0">
-                          FAIL (Rớt)
+                          Không đạt
                         </span>
                       ) : (
                         <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">

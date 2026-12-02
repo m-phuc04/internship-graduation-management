@@ -22,7 +22,6 @@ import {
   Clock,
   RefreshCw,
   FileSpreadsheet,
-  Eye,
   EyeOff,
   Check,
   FileText,
@@ -1806,7 +1805,7 @@ const TbmThesisEvaluationManagement = () => {
                                 title={`${studentName || 'Sinh viên'} (${studentCode || ''}): ${info.failReason}`}
                               >
                                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                <span>FAIL (K.Đạt)</span>
+                                <span>Không đạt</span>
                               </span>
                               {!isCompleted && isTermActive && (
                                 <button
@@ -1826,7 +1825,7 @@ const TbmThesisEvaluationManagement = () => {
                               title={`${studentName || 'Sinh viên'} (${studentCode || ''}): Đạt yêu cầu`}
                             >
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>PASS</span>
+                              <span>Đạt</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium text-slate-500 bg-slate-100 border border-slate-200">
@@ -2066,10 +2065,10 @@ const TbmThesisEvaluationManagement = () => {
                               <button
                                 type="button"
                                 onClick={() => handleOpenDetail(item)}
-                                className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-lg transition cursor-pointer"
+                                className="p-1.5 hover:bg-blue-50 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
                                 title="Xem chi tiết điểm & nhận xét"
                               >
-                                <Eye className="w-4 h-4" />
+                                <FileText className="w-4 h-4" />
                               </button>
 
 {/* Xác nhận hoàn tất button */}
@@ -2252,7 +2251,7 @@ const TbmThesisEvaluationManagement = () => {
                               title={`${studentName || 'Sinh viên'} (${studentCode || ''}): ${info.failReason}`}
                             >
                               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                              <span>FAIL (K.Đạt)</span>
+                              <span>Không đạt</span>
                             </span>
                             {!isCompleted && isTermActive && (
                               <button
@@ -2272,7 +2271,7 @@ const TbmThesisEvaluationManagement = () => {
                             title={`${studentName || 'Sinh viên'} (${studentCode || ''}): Đạt yêu cầu`}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span>PASS</span>
+                            <span>Đạt</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium text-slate-500 bg-slate-100 border border-slate-200">
@@ -2460,9 +2459,9 @@ const TbmThesisEvaluationManagement = () => {
                           <button
                             type="button"
                             onClick={() => handleOpenDetail(item)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-[#123891] font-semibold rounded-xl text-xs transition cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            <FileText className="w-3.5 h-3.5" />
                             <span>Chi tiết</span>
                           </button>
 
@@ -3237,11 +3236,11 @@ const TbmThesisEvaluationManagement = () => {
                     {modalScoreInfo.finalScore !== null &&
                       (modalScoreInfo.finalScore >= 5.0 ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          PASS (Đạt)
+                          Đạt
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                          FAIL (Không đạt)
+                          Không đạt
                         </span>
                       ))}
                   </div>
