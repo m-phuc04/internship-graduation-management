@@ -14,6 +14,7 @@ export const getDocuments = async (req, res, next) => {
       academicTermId,
       search,
       userRole: req.user?.role,
+      userId: getUserId(req),
     });
     res.status(200).json({
       success: true,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams, useLocation } from 'react-router-dom';
 import internshipDocumentApi from '../../api/internshipDocumentApi';
+import internshipApi from '../../api/internshipApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { useToast } from '../../context/ToastContext';
 import SearchInput from '../../components/common/SearchInput';
@@ -29,7 +30,152 @@ import {
   Tag,
   ArrowRight,
   ShieldAlert,
+  Clock,
+  CheckCircle2,
 } from 'lucide-react';
+
+const ALLOWED_INTERNSHIP_DOCUMENT_STATUSES = [
+  'APPROVED',
+  'PENDING_SUPERVISOR_ACCEPTANCE',
+  'INTERNING',
+  'COMPLETED',
+];
+
+const EMPTY_GUIDES_DATA = {
+  hasInternship: false,
+  internship: null,
+  supervisor: null,
+  documents: [],
+  canSubmit: false,
+  isReadOnlyLocked: false,
+  submitBlockReason: '',
+};
+
+const hasValidAssignedLecturer = (internship) => {
+  if (!internship) return false;
+  const lec = internship.lecturerId;
+  if (!lec) return false;
+  if (typeof lec === 'object') return Boolean(lec._id);
+  return Boolean(String(lec).trim());
+};
+
+const getInternshipDocumentAccessState = (internship, eligibility = null, canRegisterNew = true) => {
+  if (!internship) {
+    const isPassed = eligibility?.status === 'PASSED';
+    const isPendingPrev = eligibility?.status === 'PENDING_PREVIOUS_RESULT';
+    if (isPassed) {
+      return {
+        allowed: false,
+        variant: 'passed',
+        title: 'Bạn đã hoàn thành và đạt Thực tập Doanh nghiệp',
+        description:
+          eligibility?.reason ||
+          'Bạn đã hoàn thành học phần Thực tập Doanh nghiệp ở học kỳ trước nên không cần đăng ký lại trong kỳ này.',
+        showRegisterButton: false,
+        registerButtonText: '',
+        rejectionReason: null,
+      };
+    }
+    if (isPendingPrev) {
+      return {
+        allowed: false,
+        variant: 'pending',
+        title: 'Hồ sơ Thực tập học kỳ trước chưa có kết quả cuối cùng',
+        description:
+          eligibility?.reason ||
+          'Vui lòng chờ kết quả cuối cùng từ học kỳ trước trước khi thực hiện đăng ký mới.',
+        showRegisterButton: false,
+        registerButtonText: '',
+        rejectionReason: null,
+      };
+    }
+    return {
+      allowed: false,
+      variant: 'unregistered',
+      title: 'Bạn chưa đăng ký hồ sơ Thực tập Doanh nghiệp',
+      description:
+        'Hãy nộp đơn đăng ký thực tập để được Trưởng Bộ Môn xét duyệt và phân công Giảng viên Giám sát trong kỳ này.',
+      showRegisterButton: Boolean(canRegisterNew),
+      registerButtonText: 'Đăng ký Thực tập ngay',
+      rejectionReason: null,
+    };
+  }
+
+  if (internship.status === 'REJECTED' || internship.rejectedAt) {
+    return {
+      allowed: false,
+      variant: 'rejected',
+      title: 'Hồ sơ Thực tập của bạn đã bị từ chối',
+      description:
+        'Hồ sơ đăng ký thực tập của bạn đã bị từ chối nên không thể truy cập tài liệu hoặc nộp file. Bạn có thể tiến hành đăng ký lại hồ sơ thực tập mới.',
+      showRegisterButton: Boolean(canRegisterNew),
+      registerButtonText: 'Đăng ký lại Thực tập',
+      rejectionReason: internship.rejectionReason || null,
+    };
+  }
+
+  if (internship.status === 'CANCELLED') {
+    return {
+      allowed: false,
+      variant: 'rejected',
+      title: 'Hồ sơ Thực tập của bạn đã bị hủy',
+      description:
+        'Hồ sơ thực tập của bạn đã bị hủy nên không thể truy cập tài liệu hoặc nộp file trong học kỳ này.',
+      showRegisterButton: Boolean(canRegisterNew),
+      registerButtonText: 'Đăng ký Thực tập ngay',
+      rejectionReason: null,
+    };
+  }
+
+  if (internship.status === 'PENDING') {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Hồ sơ thực tập của bạn đang chờ Trưởng Bộ Môn xét duyệt.',
+      description:
+        'Sau khi Trưởng Bộ Môn xét duyệt hồ sơ và phân công Giảng viên Giám sát, bạn sẽ có thể xem tài liệu hướng dẫn và nộp file thực tập tại đây.',
+      showRegisterButton: false,
+      registerButtonText: '',
+      rejectionReason: null,
+    };
+  }
+
+  if (!ALLOWED_INTERNSHIP_DOCUMENT_STATUSES.includes(internship.status)) {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Hồ sơ thực tập chưa ở trạng thái hợp lệ',
+      description:
+        'Hồ sơ thực tập của bạn hiện chưa đủ điều kiện để truy cập tài liệu hướng dẫn và nộp file.',
+      showRegisterButton: false,
+      registerButtonText: '',
+      rejectionReason: null,
+    };
+  }
+
+  if (!hasValidAssignedLecturer(internship)) {
+    return {
+      allowed: false,
+      variant: 'no_supervisor',
+      title: 'Hồ sơ thực tập đã được duyệt nhưng chưa được phân công Giảng viên Giám sát.',
+      description:
+        'Vui lòng chờ Trưởng Bộ Môn phân công Giảng viên Giám sát. Ngay sau khi được phân công, bạn sẽ sử dụng được chức năng tài liệu và nộp file tại đây.',
+      showRegisterButton: false,
+      registerButtonText: '',
+      rejectionReason: null,
+    };
+  }
+
+  return {
+    allowed: true,
+    variant: 'allowed',
+    title: '',
+    description: '',
+    showRegisterButton: false,
+    registerButtonText: '',
+    rejectionReason: null,
+  };
+};
 
 const formatFileSize = (bytes) => {
   if (!bytes || bytes === 0) return '0 B';
@@ -139,17 +285,13 @@ const StudentInternshipDocumentsPage = () => {
     }
   }, [searchParams, location.state]);
 
-  // Trạng thái dữ liệu
-  const [guidesData, setGuidesData] = useState({
-    hasInternship: false,
-    internship: null,
-    supervisor: null,
-    documents: [],
-    canSubmit: false,
-    submitBlockReason: '',
-  });
+  // Trạng thái dữ liệu & quyền truy cập
+  const [accessState, setAccessState] = useState(() => getInternshipDocumentAccessState(null));
+  const [guidesData, setGuidesData] = useState(EMPTY_GUIDES_DATA);
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const canAccessDocuments = Boolean(accessState.allowed);
 
   // Bộ lọc dữ liệu
   const [search, setSearch] = useState('');
@@ -168,7 +310,44 @@ const StudentInternshipDocumentsPage = () => {
   const [deletingDoc, setDeletingDoc] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Lấy danh sách tài liệu hướng dẫn from supervisor
+  const applyForbiddenLock = useCallback((err) => {
+    setGuidesData(EMPTY_GUIDES_DATA);
+    setSubmissions([]);
+    setSubmitModalOpen(false);
+    setDeleteModalOpen(false);
+    const errorCode = err?.data?.errorCode || err?.response?.data?.errorCode;
+    const msg = err?.data?.message || err?.response?.data?.message || err?.message;
+
+    if (errorCode === 'INTERNSHIP_NOT_REGISTERED') {
+      setAccessState(getInternshipDocumentAccessState(null));
+      return;
+    }
+    if (errorCode === 'INTERNSHIP_NO_SUPERVISOR') {
+      setAccessState({
+        allowed: false,
+        variant: 'no_supervisor',
+        title: msg || 'Hồ sơ thực tập đã được duyệt nhưng chưa được phân công Giảng viên Giám sát.',
+        description:
+          'Vui lòng chờ Trưởng Bộ Môn phân công Giảng viên Giám sát. Ngay sau khi được phân công, bạn sẽ sử dụng được chức năng tài liệu và nộp file tại đây.',
+        showRegisterButton: false,
+        registerButtonText: '',
+        rejectionReason: null,
+      });
+      return;
+    }
+    setAccessState({
+      allowed: false,
+      variant: 'pending',
+      title: msg || 'Bạn chưa đủ điều kiện truy cập tài liệu thực tập.',
+      description:
+        'Vui lòng kiểm tra lại trạng thái hồ sơ Thực tập Doanh nghiệp của bạn trong học kỳ hiện tại.',
+      showRegisterButton: false,
+      registerButtonText: '',
+      rejectionReason: null,
+    });
+  }, []);
+
+  // Lấy danh sách tài liệu hướng dẫn từ GVGS
   const fetchGuides = useCallback(async (reqId) => {
     if (!currentTerm?._id) return;
     try {
@@ -178,22 +357,17 @@ const StudentInternshipDocumentsPage = () => {
       });
       if (reqId !== fetchReqRef.current) return;
       if (res?.success) {
-        setGuidesData(
-          res.data || {
-            hasInternship: false,
-            internship: null,
-            supervisor: null,
-            documents: [],
-            canSubmit: false,
-            submitBlockReason: '',
-          },
-        );
+        setGuidesData(res.data || EMPTY_GUIDES_DATA);
       }
     } catch (err) {
       if (reqId !== fetchReqRef.current) return;
+      if (err?.status === 403 || err?.response?.status === 403) {
+        applyForbiddenLock(err);
+        return;
+      }
       showToast(err.message || 'Không thể tải tài liệu hướng dẫn thực tập', 'error');
     }
-  }, [currentTerm?._id, search, showToast]);
+  }, [currentTerm?._id, search, showToast, applyForbiddenLock]);
 
   // Lấy danh sách tài liệu sinh viên đã nộp
   const fetchSubmissions = useCallback(async (reqId) => {
@@ -208,33 +382,73 @@ const StudentInternshipDocumentsPage = () => {
       }
     } catch (err) {
       if (reqId !== fetchReqRef.current) return;
+      if (err?.status === 403 || err?.response?.status === 403) {
+        applyForbiddenLock(err);
+        return;
+      }
       showToast(err.message || 'Không thể tải danh sách file đã nộp', 'error');
     }
-  }, [currentTerm?._id, showToast]);
+  }, [currentTerm?._id, showToast, applyForbiddenLock]);
 
   useEffect(() => {
-    setGuidesData({
-      hasInternship: false,
-      internship: null,
-      supervisor: null,
-      documents: [],
-      canSubmit: false,
-      submitBlockReason: '',
-    });
+    setAccessState(getInternshipDocumentAccessState(null));
+    setGuidesData(EMPTY_GUIDES_DATA);
     setSubmissions([]);
   }, [currentTerm?._id]);
 
   const loadData = useCallback(async () => {
     if (termLoading) return;
     if (!currentTerm?._id) {
+      setAccessState(getInternshipDocumentAccessState(null));
+      setGuidesData(EMPTY_GUIDES_DATA);
+      setSubmissions([]);
       setLoading(false);
       return;
     }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
-    await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
-    if (reqId === fetchReqRef.current) setLoading(false);
-  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions]);
+    try {
+      // Luôn lấy trạng thái hồ sơ TTDN mới nhất từ backend (không dùng cache/localStorage)
+      const myRes = await internshipApi.getMyInternship({
+        academicTermId: currentTerm._id,
+      });
+      if (reqId !== fetchReqRef.current) return;
+
+      const payload = myRes?.success ? myRes.data : null;
+      const internship =
+        payload?.internship !== undefined
+          ? payload.internship
+          : payload?._id
+          ? payload
+          : null;
+      const eligibility = payload?.eligibility || null;
+      const canRegisterNew = Boolean(
+        eligibility ? eligibility.canRegister : (payload?.canRegisterNew ?? !internship)
+      );
+
+      const nextAccess = getInternshipDocumentAccessState(
+        internship,
+        eligibility,
+        canRegisterNew,
+      );
+      setAccessState(nextAccess);
+
+      if (!nextAccess.allowed) {
+        setGuidesData(EMPTY_GUIDES_DATA);
+        setSubmissions([]);
+        setSubmitModalOpen(false);
+        setDeleteModalOpen(false);
+        return;
+      }
+
+      await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
+    } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
+      showToast(err.message || 'Không thể kiểm tra trạng thái hồ sơ thực tập', 'error');
+    } finally {
+      if (reqId === fetchReqRef.current) setLoading(false);
+    }
+  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions, showToast]);
 
   useEffect(() => {
     loadData();
@@ -386,6 +600,107 @@ const StudentInternshipDocumentsPage = () => {
       showToast(err.response?.data?.message || err.message || 'Không thể tải tài liệu', 'error');
     }
   };
+
+  if (loading && !canAccessDocuments) {
+    return (
+      <div className="space-y-6">
+        <div className="p-4 sm:p-6 rounded-2xl sm:rounded-3xl bg-white border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-blue-50 text-[#123891] flex items-center justify-center shrink-0 shadow-xs">
+              <FileText className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                Tài Liệu Thực Tập
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Xem tài liệu hướng dẫn từ Giảng viên giám sát và nộp các báo cáo thực tập
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="p-8 bg-white rounded-3xl border border-slate-200/80 shadow-2xs">
+          <LoadingSkeleton rows={4} cols={4} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!canAccessDocuments) {
+    const isPassed = accessState.variant === 'passed';
+    const isRejected = accessState.variant === 'rejected';
+    const isPending = accessState.variant === 'pending' || accessState.variant === 'no_supervisor';
+
+    return (
+      <div className="space-y-6">
+        {/* Thẻ tiêu đề */}
+        <div className="p-4 sm:p-6 rounded-2xl sm:rounded-3xl bg-white border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-blue-50 text-[#123891] flex items-center justify-center shrink-0 shadow-xs">
+              <FileText className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+            <div>
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                Tài Liệu Thực Tập
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Xem tài liệu hướng dẫn từ Giảng viên giám sát và nộp các báo cáo thực tập
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Thẻ trạng thái chưa đủ điều kiện truy cập tài liệu */}
+        <div className="p-8 sm:p-12 rounded-3xl bg-white border border-slate-200/80 shadow-2xs text-center flex flex-col items-center justify-center">
+          <div
+            className={`w-16 h-16 rounded-3xl flex items-center justify-center mb-4 ${
+              isPassed
+                ? 'bg-emerald-50 text-emerald-600'
+                : isPending
+                ? 'bg-amber-50 text-amber-600'
+                : isRejected
+                ? 'bg-rose-50 text-rose-600'
+                : 'bg-blue-50 text-[#123891]'
+            }`}
+          >
+            {isPassed ? (
+              <CheckCircle2 className="w-8 h-8" />
+            ) : isPending ? (
+              <Clock className="w-8 h-8" />
+            ) : isRejected ? (
+              <AlertCircle className="w-8 h-8" />
+            ) : (
+              <Briefcase className="w-8 h-8" />
+            )}
+          </div>
+
+          <h3 className="text-lg font-bold text-slate-800 mb-2">
+            {accessState.title}
+          </h3>
+
+          {isRejected && accessState.rejectionReason && (
+            <div className="p-3 mb-4 max-w-md w-full rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              Lý do từ chối: <strong>{accessState.rejectionReason}</strong>
+            </div>
+          )}
+
+          <p className="text-sm text-slate-500 max-w-md mb-8 leading-relaxed">
+            {accessState.description}
+          </p>
+
+          {accessState.showRegisterButton && (
+            <Link
+              to="/student/internship/register"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-[#123891] hover:bg-[#102d7d] text-white font-bold text-sm rounded-2xl shadow-sm transition"
+            >
+              <span>{accessState.registerButtonText || 'Đăng ký Thực tập ngay'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -766,7 +1081,7 @@ const StudentInternshipDocumentsPage = () => {
 
               <button
                 type="button"
-                onClick={fetchSubmissions}
+                onClick={loadData}
                 className="p-2 text-slate-500 hover:text-[#102d7d] hover:bg-blue-50 rounded-xl transition cursor-pointer shrink-0 border border-slate-200/60 sm:border-transparent"
                 title="Tải lại danh sách"
               >
