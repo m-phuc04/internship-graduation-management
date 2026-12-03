@@ -349,6 +349,76 @@ const getEvaluationsForLecturer = async (
 };
 
 // ====================
+// Hàm bổ trợ: Nguồn chân lý thống nhất cho trạng thái phiếu đánh giá & trạng thái công bố điểm TTDN
+// Quy tắc:
+// - Không dựa vào điểm số hay kết quả Đạt/Không đạt để xác định trạng thái công bố.
+// - Không tự động chuyển DRAFT thành CONFIRMED khi phát hiện dữ liệu lịch sử bất thường;
+//   thay vào đó gắn cờ isStatusInconsistent để UI hiển thị cảnh báo rõ ràng.
+// ====================
+export const deriveInternshipEvaluationStatus = (intern, ev) => {
+  const isHidden =
+    intern?.scorePublishStatus === "HIDDEN" || ev?.scorePublishStatus === "HIDDEN";
+  const isPublished =
+    !isHidden &&
+    Boolean(
+      intern?.scorePublishStatus === "PUBLISHED" ||
+        ev?.scorePublishStatus === "PUBLISHED" ||
+        intern?.isScorePublished ||
+        ev?.isScorePublished,
+    );
+  const scorePublishStatus = isHidden
+    ? "HIDDEN"
+    : isPublished
+      ? "PUBLISHED"
+      : "UNPUBLISHED";
+
+  const hasScore = Boolean(
+    ev &&
+      ev.score !== null &&
+      ev.score !== undefined &&
+      !isNaN(Number(ev.score)),
+  );
+
+  const rawEvaluationStatus = ev ? ev.status || "DRAFT" : "UNASSESSED";
+
+  // Dữ liệu bất thường (lịch sử): đã công bố hoặc đã ẩn (từng công bố) nhưng Evaluation.status chưa ở CONFIRMED
+  const isStatusInconsistent = Boolean(
+    ev && (isPublished || isHidden) && rawEvaluationStatus !== "CONFIRMED",
+  );
+
+  const statusInconsistencyReason = isStatusInconsistent
+    ? `Dữ liệu lịch sử chưa đồng bộ: hồ sơ đang ở trạng thái "${
+        isHidden ? "Đã ẩn điểm" : "Đã công bố điểm"
+      }" nhưng trạng thái phiếu đánh giá gốc trong cơ sở dữ liệu vẫn là "${rawEvaluationStatus}".`
+    : null;
+
+  // Điểm nháp thực sự: có phiếu đánh giá ở trạng thái DRAFT và chưa từng công bố / không bị ẩn
+  const isDraftScore = Boolean(
+    ev &&
+      scorePublishStatus === "UNPUBLISHED" &&
+      rawEvaluationStatus === "DRAFT",
+  );
+
+  const effectiveEvaluationStatus = !ev
+    ? "UNASSESSED"
+    : isStatusInconsistent
+      ? "INCONSISTENT"
+      : rawEvaluationStatus;
+
+  return {
+    isHidden,
+    isPublished,
+    scorePublishStatus,
+    hasScore,
+    rawEvaluationStatus,
+    effectiveEvaluationStatus,
+    isDraftScore,
+    isStatusInconsistent,
+    statusInconsistencyReason,
+  };
+};
+
+// ====================
 // TBM lấy danh sách đánh giá toàn khoa theo học kỳ
 // ====================
 const getAllEvaluationsForTbm = async ({
@@ -394,67 +464,66 @@ const getAllEvaluationsForTbm = async ({
   }
 
   // Đưa bộ lọc status vào MongoDB query TRƯỚC skip/limit để total & totalPages chính xác (BUG-020)
+  // Dùng chung deriveInternshipEvaluationStatus với bản ghi Evaluation mới nhất của từng Internship
   const trimmedStatus = status && typeof status === "string" ? status.trim() : "";
   if (trimmedStatus && trimmedStatus !== "ALL") {
-    const baseIds = (await Internship.find({ $and: andConditions }).select("_id").lean()).map((d) => d._id);
-    if (trimmedStatus === "UNASSESSED") {
-      const assessedIds = await Evaluation.distinct("targetId", {
-        evaluationType: "INTERNSHIP",
-        targetId: { $in: baseIds },
-      });
-      andConditions.push({ _id: { $nin: assessedIds } });
-    } else if (trimmedStatus === "HIDDEN") {
-      const hiddenEvalIds = await Evaluation.distinct("targetId", {
-        evaluationType: "INTERNSHIP",
-        targetId: { $in: baseIds },
-        scorePublishStatus: "HIDDEN",
-      });
-      andConditions.push({
-        $or: [{ scorePublishStatus: "HIDDEN" }, { _id: { $in: hiddenEvalIds } }],
-      });
-    } else if (trimmedStatus === "PUBLISHED") {
-      const hiddenEvalIds = await Evaluation.distinct("targetId", {
-        evaluationType: "INTERNSHIP",
-        targetId: { $in: baseIds },
-        scorePublishStatus: "HIDDEN",
-      });
-      const publishedEvalIds = await Evaluation.distinct("targetId", {
-        evaluationType: "INTERNSHIP",
-        targetId: { $in: baseIds },
-        scorePublishStatus: { $ne: "HIDDEN" },
-        $or: [{ scorePublishStatus: "PUBLISHED" }, { isScorePublished: true }],
-      });
-      andConditions.push({
-        scorePublishStatus: { $ne: "HIDDEN" },
-        _id: { $nin: hiddenEvalIds },
-        $or: [
-          { scorePublishStatus: "PUBLISHED" },
-          { isScorePublished: true },
-          { _id: { $in: publishedEvalIds } },
-        ],
-      });
-    } else if (trimmedStatus === "UNPUBLISHED") {
-      const hiddenOrPubEvalIds = await Evaluation.distinct("targetId", {
-        evaluationType: "INTERNSHIP",
-        targetId: { $in: baseIds },
-        $or: [
-          { scorePublishStatus: { $in: ["HIDDEN", "PUBLISHED"] } },
-          { isScorePublished: true },
-        ],
-      });
-      andConditions.push({
-        scorePublishStatus: { $nin: ["HIDDEN", "PUBLISHED"] },
-        isScorePublished: { $ne: true },
-        _id: { $nin: hiddenOrPubEvalIds },
-      });
-    } else {
-      const matchingEvalIds = await Evaluation.distinct("targetId", {
-        evaluationType: "INTERNSHIP",
-        targetId: { $in: baseIds },
-        status: trimmedStatus,
-      });
-      andConditions.push({ _id: { $in: matchingEvalIds } });
+    const baseInternships = await Internship.find({ $and: andConditions })
+      .select("_id isScorePublished scorePublishStatus")
+      .lean();
+    const baseIds = baseInternships.map((d) => d._id);
+
+    const baseEvals =
+      baseIds.length > 0
+        ? await Evaluation.find({
+            evaluationType: "INTERNSHIP",
+            targetId: { $in: baseIds },
+          })
+            .select("targetId status score isScorePublished scorePublishStatus createdAt")
+            .sort({ createdAt: -1 })
+            .lean()
+        : [];
+
+    const latestEvalByTarget = new Map();
+    for (const ev of baseEvals) {
+      const key = ev.targetId.toString();
+      if (!latestEvalByTarget.has(key)) {
+        latestEvalByTarget.set(key, ev);
+      }
     }
+
+    const matchedIds = [];
+    for (const intern of baseInternships) {
+      const latestEv = latestEvalByTarget.get(intern._id.toString()) || null;
+      const derived = deriveInternshipEvaluationStatus(intern, latestEv);
+
+      let isMatch = false;
+      if (trimmedStatus === "PUBLISHED") {
+        isMatch = derived.scorePublishStatus === "PUBLISHED";
+      } else if (trimmedStatus === "HIDDEN") {
+        isMatch = derived.scorePublishStatus === "HIDDEN";
+      } else if (trimmedStatus === "UNPUBLISHED") {
+        isMatch = derived.scorePublishStatus === "UNPUBLISHED";
+      } else if (trimmedStatus === "DRAFT") {
+        // Chỉ khớp hồ sơ thực sự ở trạng thái nháp (chưa công bố và không bị ẩn)
+        isMatch = derived.isDraftScore;
+      } else if (trimmedStatus === "SUBMITTED") {
+        // Bộ lọc "Đã có điểm": hồ sơ có điểm đánh giá hợp lệ
+        isMatch = derived.hasScore;
+      } else if (trimmedStatus === "UNASSESSED") {
+        // Bộ lọc "Chưa có điểm": hồ sơ chưa có phiếu hoặc chưa có điểm hợp lệ
+        isMatch = !derived.hasScore;
+      } else if (trimmedStatus === "INCONSISTENT") {
+        isMatch = derived.isStatusInconsistent;
+      } else {
+        isMatch = Boolean(latestEv && latestEv.status === trimmedStatus);
+      }
+
+      if (isMatch) {
+        matchedIds.push(intern._id);
+      }
+    }
+
+    andConditions.push({ _id: { $in: matchedIds } });
   }
 
   const query = { $and: andConditions };
@@ -506,16 +575,7 @@ const getAllEvaluationsForTbm = async ({
   const enriched = internships.map((intern) => {
     const ev = evalMap.get(intern._id.toString());
     const evalResult = computeInternshipEvaluationResult(intern, ev, intern.academicTermId);
-
-    // Xác định 3 trạng thái công bố điểm (PUBLISHED, HIDDEN, UNPUBLISHED)
-    const isHidden = intern.scorePublishStatus === "HIDDEN" || ev?.scorePublishStatus === "HIDDEN";
-    const isPublished = !isHidden && Boolean(
-      intern.scorePublishStatus === "PUBLISHED" ||
-      ev?.scorePublishStatus === "PUBLISHED" ||
-      intern.isScorePublished ||
-      ev?.isScorePublished
-    );
-    const scorePublishStatus = isHidden ? "HIDDEN" : isPublished ? "PUBLISHED" : "UNPUBLISHED";
+    const derived = deriveInternshipEvaluationStatus(intern, ev);
 
     const publishHistory = (intern.publishHistory && intern.publishHistory.length > 0)
       ? intern.publishHistory
@@ -524,9 +584,13 @@ const getAllEvaluationsForTbm = async ({
     return {
       ...intern,
       evaluation: ev || null,
-      evaluationStatus: ev ? ev.status : "UNASSESSED",
-      isScorePublished: isPublished,
-      scorePublishStatus,
+      evaluationStatus: derived.rawEvaluationStatus,
+      effectiveEvaluationStatus: derived.effectiveEvaluationStatus,
+      isDraftScore: derived.isDraftScore,
+      isStatusInconsistent: derived.isStatusInconsistent,
+      statusInconsistencyReason: derived.statusInconsistencyReason,
+      isScorePublished: derived.isPublished,
+      scorePublishStatus: derived.scorePublishStatus,
       publishHistory,
       scorePublishedAt: intern.scorePublishedAt || ev?.publishedAt || null,
       evaluationResult: evalResult.result,
@@ -1335,17 +1399,53 @@ const publishInternshipScoresBulk = async ({ internshipIds, tbmUserId }) => {
       );
       const action = wasAlreadyPublished ? "REPUBLISH" : "PUBLISH";
 
+      const numericScore = Number(evaluation.score);
+      const previousStatus =
+        evaluation.student1Status && evaluation.student1Status !== "UNGRADED"
+          ? evaluation.student1Status
+          : evaluation.status || "DRAFT";
+
+      evaluation.score = numericScore;
+      evaluation.student1Score = numericScore;
+      evaluation.student1Status = "PUBLISHED";
+      evaluation.student1PublishedAt = now;
+      evaluation.student1PublishedBy = tbmUserId;
+      if (
+        internship.secondStudentId &&
+        evaluation.student2Score !== null &&
+        evaluation.student2Score !== undefined &&
+        !isNaN(Number(evaluation.student2Score))
+      ) {
+        evaluation.student2Status = "PUBLISHED";
+        evaluation.student2PublishedAt = now;
+        evaluation.student2PublishedBy = tbmUserId;
+      }
+
       evaluation.status = "CONFIRMED";
       if (!evaluation.confirmedAt) evaluation.confirmedAt = now;
       evaluation.isScorePublished = true;
       evaluation.scorePublishStatus = "PUBLISHED";
       evaluation.publishedAt = now;
       evaluation.publishedBy = tbmUserId;
+      evaluation.academicTermId = internship.academicTermId;
       if (!Array.isArray(evaluation.publishHistory)) evaluation.publishHistory = [];
       evaluation.publishHistory.push({
         action,
         performedBy: tbmUserId,
         performedAt: now,
+      });
+      if (!Array.isArray(evaluation.editHistory)) evaluation.editHistory = [];
+      evaluation.editHistory.push({
+        editedBy: tbmUserId,
+        performedRole: "TBM",
+        studentId: internship.studentId?._id || internship.studentId || null,
+        studentIndex: 1,
+        editedAt: now,
+        previousScore: numericScore,
+        newScore: numericScore,
+        previousStatus,
+        newStatus: "PUBLISHED",
+        action: "CONFIRM_PUBLISH",
       });
       await evaluation.save();
 
@@ -1563,6 +1663,23 @@ const republishInternshipScore = async ({ id, tbmUserId, reason = "" }) => {
 
   const now = new Date();
   const cleanReason = reason ? String(reason).trim() : null;
+
+  const numericScore = Number(evaluation.score);
+  evaluation.score = numericScore;
+  evaluation.student1Score = numericScore;
+  evaluation.student1Status = "PUBLISHED";
+  evaluation.student1PublishedAt = now;
+  evaluation.student1PublishedBy = tbmUserId;
+  if (
+    internship.secondStudentId &&
+    evaluation.student2Score !== null &&
+    evaluation.student2Score !== undefined &&
+    !isNaN(Number(evaluation.student2Score))
+  ) {
+    evaluation.student2Status = "PUBLISHED";
+    evaluation.student2PublishedAt = now;
+    evaluation.student2PublishedBy = tbmUserId;
+  }
 
   evaluation.status = "CONFIRMED";
   if (!evaluation.confirmedAt) evaluation.confirmedAt = now;
