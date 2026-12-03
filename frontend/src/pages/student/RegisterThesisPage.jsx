@@ -713,7 +713,7 @@ const RegisterThesisPage = () => {
                     type="text"
                     value={topicSv2Code}
                     onChange={(e) => handleSearchTopicStudents(e.target.value)}
-                    placeholder="Gõ MSSV (VD: 22635201...) hoặc họ tên để tìm kiếm..."
+                    placeholder="Gõ MSSV hoặc họ tên để tìm kiếm..."
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition"
                   />
                   {searchingStudents && (
