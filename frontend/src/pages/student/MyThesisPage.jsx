@@ -375,11 +375,19 @@ const MyThesisPage = () => {
   };
 
   // Determine current student role in thesis
-  const isStudent1 =
-    student?._id &&
+  const isStudent1 = Boolean(
     thesis?.studentId &&
-    (thesis.studentId?._id?.toString() === student._id.toString() ||
-      thesis.studentId?.toString() === student._id.toString());
+      ((student?._id &&
+        (thesis.studentId?._id?.toString() === student._id.toString() ||
+          thesis.studentId?.toString() === student._id.toString())) ||
+        (user?._id &&
+          thesis.studentId?.userId &&
+          String(thesis.studentId.userId?._id || thesis.studentId.userId) ===
+            String(user._id)) ||
+        (student?.studentCode &&
+          thesis.studentId?.studentCode &&
+          thesis.studentId.studentCode === student.studentCode))
+  );
 
   const isStudent2 = Boolean(
     thesis?.secondStudentId &&
@@ -1867,7 +1875,7 @@ const MyThesisPage = () => {
                     type="text"
                     value={inviteSv2Code}
                     onChange={(e) => handleSearchInviteStudents(e.target.value)}
-                    placeholder="Nhập MSSV (VD: 20012345) hoặc tên SV..."
+                    placeholder="Nhập MSSV hoặc tên sinh viên..."
                     className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] outline-hidden"
                   />
                   {searchingInviteStudents && (
