@@ -54,6 +54,12 @@ const LecturerThesisEvaluationDetailPage = () => {
     studentName: '',
     loading: false,
   });
+  const [confirmReopenDialog, setConfirmReopenDialog] = useState({
+    isOpen: false,
+    studentIndex: null,
+    studentName: '',
+    loading: false,
+  });
 
   const handleRequestFailStudent = (studentIndex, studentName) => {
     setConfirmFailDialog({
@@ -65,7 +71,7 @@ const LecturerThesisEvaluationDetailPage = () => {
   };
 
   const handleConfirmFailStudent = async () => {
-    if (!thesis?._id || !confirmFailDialog.studentIndex) return;
+    if (!thesis?._id || !confirmFailDialog.studentIndex || confirmFailDialog.loading) return;
     setConfirmFailDialog((prev) => ({ ...prev, loading: true }));
     try {
       const res = await thesisApi.markStudentFail(thesis._id, {
@@ -73,6 +79,7 @@ const LecturerThesisEvaluationDetailPage = () => {
         reason: 'Giảng viên đánh dấu không đạt (Rớt)',
         stage: 'SUPERVISOR',
         role: 'SUPERVISOR',
+        source: 'SUPERVISOR_EVALUATION',
       });
       if (res.success) {
         showToast(`Đã đánh dấu rớt cho sinh viên ${confirmFailDialog.studentName}!`, 'success');
@@ -87,6 +94,45 @@ const LecturerThesisEvaluationDetailPage = () => {
     } catch (err) {
       showToast(err.message || 'Đánh dấu rớt thất bại', 'error');
       setConfirmFailDialog((prev) => ({ ...prev, loading: false }));
+    }
+  };
+
+  const handleRequestReopenStudent = (studentIndex, studentName) => {
+    setConfirmReopenDialog({
+      isOpen: true,
+      studentIndex,
+      studentName,
+      loading: false,
+    });
+  };
+
+  const handleConfirmReopenStudent = async () => {
+    if (!thesis?._id || !confirmReopenDialog.studentIndex || confirmReopenDialog.loading) return;
+    setConfirmReopenDialog((prev) => ({ ...prev, loading: true }));
+    try {
+      const res = await thesisApi.unmarkStudentFail(thesis._id, {
+        studentIndex: confirmReopenDialog.studentIndex,
+        stage: 'SUPERVISOR',
+        role: 'SUPERVISOR',
+        source: 'SUPERVISOR_EVALUATION',
+      });
+      if (res.success) {
+        showToast(
+          `Đã mở lại đánh giá cho sinh viên ${confirmReopenDialog.studentName}. Vui lòng nhập điểm mới và lưu lại.`,
+          'success'
+        );
+        if (confirmReopenDialog.studentIndex === 1) {
+          setStudent1Score('');
+        } else {
+          setStudent2Score('');
+        }
+        setError('');
+        setConfirmReopenDialog({ isOpen: false, studentIndex: null, studentName: '', loading: false });
+        fetchThesisData();
+      }
+    } catch (err) {
+      showToast(err.message || 'Mở lại đánh giá thất bại', 'error');
+      setConfirmReopenDialog((prev) => ({ ...prev, loading: false }));
     }
   };
 
@@ -153,7 +199,7 @@ const LecturerThesisEvaluationDetailPage = () => {
             setGradingPeriodInfo({
               hasPeriods: false,
               isActive: false,
-              statusText: 'Chưa tạo thời gian nhập điểm KLTN. Chưa thể chấm điểm.',
+              statusText: 'Chưa mở đợt nhập điểm KLTN. Chưa thể chấm điểm.',
               period: null,
             });
           } else {
@@ -165,28 +211,28 @@ const LecturerThesisEvaluationDetailPage = () => {
               setGradingPeriodInfo({
                 hasPeriods: true,
                 isActive: true,
-                statusText: `Đợt nhập điểm "${active.name}" đang mở (đến ${new Date(active.endDate).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })})`,
+                statusText: '',
                 period: active,
               });
             } else if (upcoming) {
               setGradingPeriodInfo({
                 hasPeriods: true,
                 isActive: false,
-                statusText: `Đợt nhập điểm "${upcoming.name}" chưa bắt đầu (bắt đầu lúc ${new Date(upcoming.startDate).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })})`,
+                statusText: 'Đợt nhập điểm KLTN chưa mở. Chưa thể chấm điểm.',
                 period: upcoming,
               });
             } else if (expired.length > 0) {
               setGradingPeriodInfo({
                 hasPeriods: true,
                 isActive: false,
-                statusText: 'Đã hết thời gian nhập điểm KLTN. Không thể chấm điểm.',
+                statusText: 'Đợt nhập điểm KLTN đã đóng. Không thể chấm điểm.',
                 period: expired[0],
               });
             } else {
               setGradingPeriodInfo({
                 hasPeriods: false,
                 isActive: false,
-                statusText: 'Chưa tạo thời gian nhập điểm KLTN. Chưa thể chấm điểm.',
+                statusText: 'Chưa mở đợt nhập điểm KLTN. Chưa thể chấm điểm.',
                 period: null,
               });
             }
@@ -241,30 +287,45 @@ const LecturerThesisEvaluationDetailPage = () => {
   const isTwoStudents = thesis?.studentCount === 2 && thesis?.secondStudentId;
 
   // Determine current lecturer's role on this thesis
-  const lecIdStr = user?._id?.toString() || '';
+  const currentUserIds = [
+    user?._id,
+    user?.id,
+    user?.userId,
+    user?.lecturerId,
+    user?.lecturer?._id,
+  ]
+    .filter(Boolean)
+    .map((v) => v.toString());
 
-  const isSupervisor =
-    thesis?.supervisorId?._id?.toString() === lecIdStr ||
-    thesis?.supervisorId?.toString() === lecIdStr;
+  const matchesLecturerRef = (lecRef) => {
+    if (!lecRef || currentUserIds.length === 0) return false;
+    const candidateIds = [
+      lecRef?._id,
+      lecRef?.id,
+      lecRef?.userId?._id,
+      lecRef?.userId?.id,
+      typeof lecRef?.userId === 'string' ? lecRef.userId : null,
+      typeof lecRef === 'string' ? lecRef : null,
+    ]
+      .filter(Boolean)
+      .map((v) => v.toString());
+    return candidateIds.some((cid) => currentUserIds.includes(cid));
+  };
+
+  const isSupervisor = matchesLecturerRef(thesis?.supervisorId);
 
   const isReviewer1 =
-    thesis?.reviewer1Id?._id?.toString() === lecIdStr ||
-    thesis?.reviewer1Id?.toString() === lecIdStr ||
+    matchesLecturerRef(thesis?.reviewer1Id) ||
     (Array.isArray(thesis?.reviewers) &&
       thesis.reviewers.some(
-        (r) =>
-          (r.lecturerId?._id?.toString() || r.lecturerId?.toString()) ===
-          lecIdStr && r.isPrivateReviewer,
+        (r) => matchesLecturerRef(r.lecturerId) && r.isPrivateReviewer,
       ));
 
   const isReviewer2 =
-    thesis?.reviewer2Id?._id?.toString() === lecIdStr ||
-    thesis?.reviewer2Id?.toString() === lecIdStr ||
+    matchesLecturerRef(thesis?.reviewer2Id) ||
     (Array.isArray(thesis?.reviewers) &&
       thesis.reviewers.some(
-        (r) =>
-          (r.lecturerId?._id?.toString() || r.lecturerId?.toString()) ===
-          lecIdStr && r.isCouncilReviewer,
+        (r) => matchesLecturerRef(r.lecturerId) && r.isCouncilReviewer,
       ));
 
   const isBothReviewers = isReviewer1 && isReviewer2;
@@ -376,6 +437,62 @@ const LecturerThesisEvaluationDetailPage = () => {
     isPeriodClosed ||
     isStageLocked ||
     isCriteriaIncompleteForSupervisor;
+
+  // Eligibility for GVHD fail-marking and reopening evaluation (respects role, assignment, term, grading period, and TBM confirmation/publish locks)
+  const isStudentResultPublished = (studentIndex) => {
+    const studentKey = studentIndex === 2 ? 'student2' : 'student1';
+    return Boolean(
+      thesis?.publishedScores?.finalScore ||
+        thesis?.publishedScores?.supervisorScore ||
+        thesis?.studentScoreStatus?.[studentKey]?.status === 'PUBLISHED'
+    );
+  };
+
+  const canManageSupervisorFailBase =
+    activeRoleTab === 'SUPERVISOR' &&
+    user?.role === 'TBM' &&
+    isSupervisor &&
+    !isPastTerm &&
+    !isCompleted &&
+    !isRejected &&
+    !isRoleScoreLocked &&
+    !isPeriodClosed &&
+    !isSupervisorLockedByPBK;
+
+  const canMarkStudentFail = (studentIndex) => {
+    const isFailed =
+      studentIndex === 2
+        ? Boolean(thesis?.scores?.isStudent2Failed)
+        : Boolean(thesis?.scores?.isStudent1Failed);
+    return (
+      canManageSupervisorFailBase &&
+      !isFailed &&
+      !isStudentResultPublished(studentIndex)
+    );
+  };
+
+  const canReopenStudentEvaluation = (studentIndex) => {
+    const isFailed =
+      studentIndex === 2
+        ? Boolean(thesis?.scores?.isStudent2Failed)
+        : Boolean(thesis?.scores?.isStudent1Failed);
+    if (!isFailed || !canManageSupervisorFailBase || isStudentResultPublished(studentIndex)) {
+      return false;
+    }
+    const failedStages =
+      studentIndex === 2
+        ? thesis?.scores?.student2FailedStages
+        : thesis?.scores?.student1FailedStages;
+    const failedStage =
+      studentIndex === 2
+        ? thesis?.scores?.student2FailedStage
+        : thesis?.scores?.student1FailedStage;
+    const normalizedStages =
+      Array.isArray(failedStages) && failedStages.length > 0
+        ? failedStages
+        : [failedStage || 'SUPERVISOR'];
+    return normalizedStages.includes('SUPERVISOR');
+  };
 
   // Toggle criteria checkbox
   const handleToggleCriteria = (criteriaId) => {
@@ -1169,7 +1286,7 @@ const LecturerThesisEvaluationDetailPage = () => {
 
             {/* Current Role Banner & Grading Period Notice */}
             <div className="space-y-3">
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2.5">
                   <Award className="w-5 h-5 text-[#123891]" />
                   <span className="font-bold text-slate-900 text-sm">{roleTitle}</span>
@@ -1179,15 +1296,10 @@ const LecturerThesisEvaluationDetailPage = () => {
                 </span>
               </div>
 
-              {/* Grading Period Banner */}
-              {gradingPeriodInfo.statusText && (
-                <div
-                  className={`p-4 rounded-2xl text-xs flex items-center gap-3 border ${gradingPeriodInfo.isActive
-                      ? 'bg-blue-50 border-blue-200 text-blue-900'
-                      : 'bg-amber-50 border-amber-200 text-amber-900'
-                    }`}
-                >
-                  <Clock className="w-5 h-5 shrink-0 text-blue-600" />
+              {/* Grading Period Banner (chỉ hiển thị thông báo ngắn gọn khi đợt nhập điểm chưa mở hoặc đã đóng) */}
+              {!gradingPeriodInfo.isActive && gradingPeriodInfo.statusText && (
+                <div className="p-4 rounded-2xl text-xs flex items-center gap-3 border bg-amber-50 border-amber-200 text-amber-900">
+                  <Clock className="w-5 h-5 shrink-0 text-amber-600" />
                   <div className="flex-1 font-medium text-xs">{gradingPeriodInfo.statusText}</div>
                 </div>
               )}
@@ -1237,31 +1349,50 @@ const LecturerThesisEvaluationDetailPage = () => {
                 {(() => {
                   const isSv1Failed = Boolean(thesis?.scores?.isStudent1Failed);
                   const isLocked1 = isFormLocked || isSv1Failed;
+                  const canMarkFail1 = canMarkStudentFail(1);
+                  const canReopen1 = canReopenStudentEvaluation(1);
                   return (
                     <div className={`p-4 rounded-2xl border-2 transition space-y-3 ${isSv1Failed ? 'bg-rose-50/50 border-rose-200' : 'bg-white border-slate-200 hover:border-blue-300'}`}>
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="font-bold text-[#123891] text-xs flex items-center gap-2">
                           <span className={`w-2.5 h-2.5 rounded-full ${isSv1Failed ? 'bg-rose-500' : 'bg-[#123891]'}`} />
                           SV 1: {thesis.studentId?.userId?.fullName}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
                           <span className="text-xs font-mono text-slate-400">
                             {thesis.studentId?.studentCode}
                           </span>
                           {isSv1Failed ? (
-                            <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
-                              Đã đánh dấu rớt (0 điểm)
-                            </span>
+                            <>
+                              <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
+                                Đã đánh dấu rớt (0 điểm)
+                              </span>
+                              {canReopen1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestReopenStudent(1, thesis.studentId?.userId?.fullName || 'Sinh viên 1')}
+                                  disabled={confirmReopenDialog.loading}
+                                  className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Mở lại đánh giá cho sinh viên 1"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Mở lại đánh giá</span>
+                                </button>
+                              )}
+                            </>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleRequestFailStudent(1, thesis.studentId?.userId?.fullName || 'Sinh viên 1')}
-                              className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
-                              title="Đánh dấu rớt cho sinh viên 1"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Rớt</span>
-                            </button>
+                            canMarkFail1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestFailStudent(1, thesis.studentId?.userId?.fullName || 'Sinh viên 1')}
+                                disabled={confirmFailDialog.loading}
+                                className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Đánh dấu rớt (0 điểm) cho sinh viên 1"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Đánh dấu rớt (0 điểm)</span>
+                              </button>
+                            )
                           )}
                         </div>
                       </div>
@@ -1325,31 +1456,50 @@ const LecturerThesisEvaluationDetailPage = () => {
                 {isTwoStudents && (() => {
                   const isSv2Failed = Boolean(thesis?.scores?.isStudent2Failed);
                   const isLocked2 = isFormLocked || isSv2Failed;
+                  const canMarkFail2 = canMarkStudentFail(2);
+                  const canReopen2 = canReopenStudentEvaluation(2);
                   return (
                     <div className={`p-4 rounded-2xl border-2 transition space-y-3 ${isSv2Failed ? 'bg-rose-50/50 border-rose-200' : 'bg-white border-slate-200 hover:border-blue-300'}`}>
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="font-bold text-[#123891] text-xs flex items-center gap-2">
                           <span className={`w-2.5 h-2.5 rounded-full ${isSv2Failed ? 'bg-rose-500' : 'bg-[#123891]'}`} />
                           SV 2: {thesis.secondStudentId?.userId?.fullName}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
                           <span className="text-xs font-mono text-slate-400">
                             {thesis.secondStudentId?.studentCode}
                           </span>
                           {isSv2Failed ? (
-                            <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
-                              Đã đánh dấu rớt (0 điểm)
-                            </span>
+                            <>
+                              <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
+                                Đã đánh dấu rớt (0 điểm)
+                              </span>
+                              {canReopen2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestReopenStudent(2, thesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                  disabled={confirmReopenDialog.loading}
+                                  className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Mở lại đánh giá cho sinh viên 2"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Mở lại đánh giá</span>
+                                </button>
+                              )}
+                            </>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleRequestFailStudent(2, thesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
-                              className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
-                              title="Đánh dấu rớt cho sinh viên 2"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Rớt</span>
-                            </button>
+                            canMarkFail2 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestFailStudent(2, thesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                disabled={confirmFailDialog.loading}
+                                className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Đánh dấu rớt (0 điểm) cho sinh viên 2"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Đánh dấu rớt (0 điểm)</span>
+                              </button>
+                            )
                           )}
                         </div>
                       </div>
@@ -1445,7 +1595,7 @@ const LecturerThesisEvaluationDetailPage = () => {
                 <button
                   type="submit"
                   disabled={submitting || isFormLocked}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer text-xs"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer text-xs"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{submitting ? 'Đang lưu...' : 'Lưu'}</span>
@@ -1549,13 +1699,34 @@ const LecturerThesisEvaluationDetailPage = () => {
       <ConfirmDialog
         isOpen={confirmFailDialog.isOpen}
         title="Xác nhận đánh dấu rớt sinh viên"
-        message={`Bạn có chắc chắn muốn đánh dấu rớt cho sinh viên ${confirmFailDialog.studentName}? Thao tác này sẽ tự động gán 0 điểm và khóa chấm điểm của sinh viên này.`}
+        message={`Bạn có chắc chắn muốn đánh dấu rớt (0 điểm) cho sinh viên ${confirmFailDialog.studentName}? Thao tác này sẽ tự động gán 0 điểm và khóa chấm điểm của sinh viên này.`}
         confirmText="Xác nhận rớt"
         cancelText="Hủy bỏ"
         isDanger={true}
         loading={confirmFailDialog.loading}
         onConfirm={handleConfirmFailStudent}
-        onClose={() => setConfirmFailDialog({ isOpen: false, studentIndex: null, studentName: '', loading: false })}
+        onClose={() => {
+          if (!confirmFailDialog.loading) {
+            setConfirmFailDialog({ isOpen: false, studentIndex: null, studentName: '', loading: false });
+          }
+        }}
+      />
+
+      {/* Confirmation Modal: Reopen Student Evaluation */}
+      <ConfirmDialog
+        isOpen={confirmReopenDialog.isOpen}
+        title="Xác nhận mở lại đánh giá"
+        message={`Bạn có chắc chắn muốn mở lại đánh giá cho sinh viên ${confirmReopenDialog.studentName}? Thao tác này sẽ hủy trạng thái đánh dấu rớt (0 điểm) để giảng viên hướng dẫn có thể nhập điểm mới và lưu lại theo quy trình hiện tại.`}
+        confirmText="Mở lại đánh giá"
+        cancelText="Hủy bỏ"
+        isDanger={false}
+        loading={confirmReopenDialog.loading}
+        onConfirm={handleConfirmReopenStudent}
+        onClose={() => {
+          if (!confirmReopenDialog.loading) {
+            setConfirmReopenDialog({ isOpen: false, studentIndex: null, studentName: '', loading: false });
+          }
+        }}
       />
     </div>
   );

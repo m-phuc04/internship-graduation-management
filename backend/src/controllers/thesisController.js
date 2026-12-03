@@ -396,19 +396,43 @@ const gradeThesisByLecturer = async (req, res, next) => {
 // ====================
 const markStudentFail = async (req, res, next) => {
   try {
-    const { studentIndex, reason, stage, role } = req.body;
+    const { studentIndex, reason, stage, role, source } = req.body;
+    const normalizedStudentIndex = Number(studentIndex) === 2 ? 2 : 1;
     const thesis = await thesisService.markStudentFail(req.params.id, {
-      studentIndex: Number(studentIndex),
+      studentIndex: normalizedStudentIndex,
       failReason: reason,
       stage: stage || role,
       role: role || stage,
+      source: source || null,
       requestingUserId: req.user.userId || req.user._id,
       userRole: req.user.role,
     });
 
+    const targetStudent =
+      normalizedStudentIndex === 2 ? thesis?.secondStudentId : thesis?.studentId;
+    const targetStudentId = targetStudent?._id || targetStudent || null;
+
+    await logActivity(req, {
+      action: "Đánh dấu sinh viên rớt KLTN (0 điểm)",
+      module: "THESIS",
+      description: `Đánh dấu rớt (0 điểm) cho SV${normalizedStudentIndex} của đề tài KLTN ${thesis?._id || req.params.id}`,
+      targetId: thesis?._id || req.params.id,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+      metadata: {
+        thesisId: String(thesis?._id || req.params.id),
+        studentId: targetStudentId ? String(targetStudentId) : null,
+        studentIndex: normalizedStudentIndex,
+        stage: stage || role || "SUPERVISOR",
+        source: source || null,
+        reason: reason || "Giảng viên đánh dấu không đạt (Rớt)",
+        performedAt: new Date().toISOString(),
+      },
+    });
+
     res.status(200).json({
       success: true,
-      message: `Đã đánh dấu rớt cho sinh viên ${Number(studentIndex) === 2 ? '2' : '1'} thành công`,
+      message: `Đã đánh dấu rớt cho sinh viên ${normalizedStudentIndex} thành công`,
       data: thesis,
     });
   } catch (error) {
@@ -417,20 +441,45 @@ const markStudentFail = async (req, res, next) => {
 };
 
 // ====================
-// Giảng viên / TBM / Admin: Bỏ đánh dấu không đạt cho sinh viên
+// Giảng viên / TBM / Admin: Bỏ đánh dấu không đạt / Mở lại đánh giá cho sinh viên
 // ====================
 const unmarkStudentFail = async (req, res, next) => {
   try {
-    const { studentIndex } = req.body;
+    const { studentIndex, stage, role, source } = req.body;
+    const normalizedStudentIndex = Number(studentIndex) === 2 ? 2 : 1;
     const thesis = await thesisService.unmarkStudentFail(req.params.id, {
-      studentIndex: Number(studentIndex),
+      studentIndex: normalizedStudentIndex,
+      stage: stage || role || null,
+      role: role || stage || null,
+      source: source || null,
       requestingUserId: req.user.userId || req.user._id,
       userRole: req.user.role,
     });
 
+    const targetStudent =
+      normalizedStudentIndex === 2 ? thesis?.secondStudentId : thesis?.studentId;
+    const targetStudentId = targetStudent?._id || targetStudent || null;
+
+    await logActivity(req, {
+      action: "Mở lại đánh giá KLTN cho sinh viên",
+      module: "THESIS",
+      description: `Mở lại đánh giá (hủy đánh dấu rớt) cho SV${normalizedStudentIndex} của đề tài KLTN ${thesis?._id || req.params.id}`,
+      targetId: thesis?._id || req.params.id,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+      metadata: {
+        thesisId: String(thesis?._id || req.params.id),
+        studentId: targetStudentId ? String(targetStudentId) : null,
+        studentIndex: normalizedStudentIndex,
+        stage: stage || role || null,
+        source: source || null,
+        performedAt: new Date().toISOString(),
+      },
+    });
+
     res.status(200).json({
       success: true,
-      message: `Đã bỏ trạng thái rớt cho sinh viên ${Number(studentIndex) === 2 ? '2' : '1'} thành công`,
+      message: `Đã mở lại đánh giá cho sinh viên ${normalizedStudentIndex} thành công`,
       data: thesis,
     });
   } catch (error) {
