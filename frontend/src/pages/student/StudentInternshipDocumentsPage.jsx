@@ -438,14 +438,7 @@ const StudentInternshipDocumentsPage = () => {
             </div>
           )}
         </div>
-      ) : (
-        <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/60 shadow-2xs flex items-center gap-3 text-xs text-amber-800">
-          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>
-            Bạn chưa đăng ký hoặc chưa có hồ sơ thực tập được duyệt. Bạn vẫn có thể xem và tải các tài liệu hướng dẫn chung và biểu mẫu bên dưới.
-          </span>
-        </div>
-      )}
+      ) : null}
 
       {/* Banner thông báo chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
       {Boolean(guidesData?.isReadOnlyLocked) && <ReadOnlyLockedBanner />}
