@@ -92,22 +92,6 @@ const RegisterThesisPage = () => {
   const [topicSearchResults, setTopicSearchResults] = useState([]);
   const [searchingStudents, setSearchingStudents] = useState(false);
 
-  // Helper to format Date of Birth
-  const formatDOB = (dob) => {
-    if (!dob) return '—';
-    try {
-      const d = new Date(dob);
-      if (isNaN(d.getTime())) return '—';
-      return d.toLocaleDateString('vi-VN', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      });
-    } catch {
-      return '—';
-    }
-  };
-
   // Helper to format Lecturer Title nicely (prevents "TS. TS.")
   const formatLecturerDisplay = (title, name) => {
     if (!name) return 'Chưa cập nhật';
@@ -760,8 +744,6 @@ const RegisterThesisPage = () => {
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-                                <span>📅 Ngày sinh: <strong>{formatDOB(st.dateOfBirth)}</strong></span>
-                                <span>•</span>
                                 <span>🎓 Ngành: <strong>{st.major || 'Công nghệ Thông tin'}</strong></span>
                                 <span>•</span>
                                 <span>Lớp: {st.className}</span>
@@ -824,10 +806,6 @@ const RegisterThesisPage = () => {
                       <div>
                         <span className="text-[10px] text-emerald-700 block">Mã số SV (MSSV):</span>
                         <strong className="font-mono text-blue-700 text-xs">{topicStudent2.studentCode}</strong>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-emerald-700 block">Ngày tháng năm sinh:</span>
-                        <strong className="text-slate-800 text-xs">{formatDOB(topicStudent2.dateOfBirth)}</strong>
                       </div>
                       <div>
                         <span className="text-[10px] text-emerald-700 block">Ngành học:</span>
