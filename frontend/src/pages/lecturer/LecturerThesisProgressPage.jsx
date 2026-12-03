@@ -215,7 +215,7 @@ const LecturerThesisProgressPage = () => {
   // Open Review Modal
   const handleOpenReview = (report) => {
     if (isPastTerm) {
-      showToast('Học kỳ này đã kết thúc (CLOSED). Bạn đang ở chế độ xem lại lịch sử, không thể chỉnh sửa hoặc đánh giá.', 'warning');
+      showToast('Học kỳ này đã kết thúc. Bạn đang ở chế độ xem lại lịch sử, không thể chỉnh sửa hoặc đánh giá.', 'warning');
       return;
     }
     setSelectedProgress(report);
@@ -337,7 +337,7 @@ const LecturerThesisProgressPage = () => {
             <div className="flex-1">
               <span className="font-bold">Đang xem học kỳ trước (Lịch sử - {currentTerm?.name} • {currentTerm?.academicYear}):</span>
               <span className="ml-1 text-amber-800">
-                Học kỳ này đã kết thúc. Chế độ <strong>Chỉ xem (Read-Only)</strong> đang bật — giảng viên chỉ được xem lại tiến độ và nhận xét lịch sử.
+                Học kỳ này đã kết thúc — giảng viên chỉ được xem lại tiến độ và nhận xét lịch sử.
               </span>
             </div>
             <span className="px-2.5 py-1 bg-amber-200/80 text-amber-900 rounded-xl font-bold text-[10px] uppercase tracking-wider shrink-0 border border-amber-300">

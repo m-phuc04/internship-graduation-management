@@ -12,6 +12,7 @@ import {
   EyeOff,
   Clock,
   Info,
+  AlertTriangle,
 } from 'lucide-react';
 
 const hasValue = (val) => val !== undefined && val !== null && String(val).trim() !== '';
@@ -50,6 +51,38 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
     internship?.status === 'COMPLETED' ||
     ev?.status === 'CONFIRMED' ||
     ev?.status === 'COMPLETED';
+
+  // Đọc trạng thái thống nhất từ Backend (có fallback an toàn khi mở từ nguồn khác)
+  const isHidden =
+    internship?.scorePublishStatus === 'HIDDEN' || ev?.scorePublishStatus === 'HIDDEN';
+  const isPublished =
+    !isHidden &&
+    Boolean(
+      internship?.scorePublishStatus === 'PUBLISHED' ||
+        ev?.scorePublishStatus === 'PUBLISHED' ||
+        internship?.isScorePublished ||
+        ev?.isScorePublished
+    );
+  const rawEvalStatus = internship?.evaluationStatus || ev?.status || 'UNASSESSED';
+  const isStatusInconsistent =
+    typeof internship?.isStatusInconsistent === 'boolean'
+      ? internship.isStatusInconsistent
+      : Boolean(ev && (isPublished || isHidden) && rawEvalStatus !== 'CONFIRMED');
+  const statusInconsistencyReason =
+    internship?.statusInconsistencyReason ||
+    (isStatusInconsistent
+      ? `Dữ liệu lịch sử chưa đồng bộ: hồ sơ đang ở trạng thái "${
+          isHidden ? 'Đã ẩn điểm' : 'Đã công bố điểm'
+        }" nhưng trạng thái phiếu đánh giá gốc trong cơ sở dữ liệu vẫn là "${rawEvalStatus}".`
+      : null);
+  const effectiveEvaluationStatus =
+    internship?.effectiveEvaluationStatus ||
+    (!ev ? 'UNASSESSED' : isStatusInconsistent ? 'INCONSISTENT' : rawEvalStatus);
+  const hasValidScore = Boolean(
+    ev?.score !== undefined && ev?.score !== null && !isNaN(Number(ev?.score))
+  );
+  const isItemPass = Boolean(internship?.isPass);
+  const isItemFail = Boolean(internship?.isFail);
 
   const student1 = internship.studentId;
   const student2 =
@@ -154,6 +187,8 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
       ? internship.publishHistory
       : ev?.publishHistory || [];
 
+  const editHistory = Array.isArray(ev?.editHistory) ? ev.editHistory : [];
+
   const headerMetaParts = [
     hasValue(student1?.studentCode) ? (
       <span key="code">
@@ -240,31 +275,32 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
                         {student1.userId.fullName}
                       </span>
                     )}
-                    <StatusBadge status={ev?.status || 'UNASSESSED'} size="sm" />
-                    {ev?.score !== undefined && ev?.score !== null && !isNaN(ev?.score) ? (
+                    <StatusBadge
+                      status={effectiveEvaluationStatus}
+                      variant={isStatusInconsistent ? 'warning' : 'default'}
+                      size="sm"
+                    />
+                    {isItemPass ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                         <span>Đạt</span>
                       </span>
-                    ) : internship?.isFail ? (
+                    ) : isItemFail ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
                         Không đạt
                       </span>
                     ) : null}
-                    {internship?.scorePublishStatus === 'HIDDEN' || ev?.scorePublishStatus === 'HIDDEN' ? (
+                    {isHidden ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1">
                         <EyeOff className="w-3 h-3 text-amber-600" />
                         <span>Đã ẩn điểm</span>
                       </span>
-                    ) : internship?.scorePublishStatus === 'PUBLISHED' ||
-                      ev?.scorePublishStatus === 'PUBLISHED' ||
-                      internship?.isScorePublished ||
-                      ev?.isScorePublished ? (
+                    ) : isPublished ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                         <span>Đã công bố điểm</span>
                       </span>
-                    ) : ev?.score !== undefined && ev?.score !== null ? (
+                    ) : hasValidScore ? (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
                         Chưa công bố điểm
                       </span>
@@ -311,6 +347,20 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
                 </div>
               )}
             </div>
+
+            {isStatusInconsistent && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5 text-xs">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="font-bold text-amber-900">
+                    Cảnh báo dữ liệu lịch sử chưa đồng bộ trạng thái
+                  </div>
+                  <p className="text-amber-800 leading-relaxed">
+                    {statusInconsistencyReason} Hệ thống giữ nguyên dữ liệu lịch sử (không tự động ghi đè điểm hay lịch sử) để quản trị viên xác minh và chuẩn hóa.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {!ev && (
               <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
@@ -461,6 +511,73 @@ const EvaluationDetailModal = ({ isOpen, onClose, internship, onDeleteEvaluation
                         </span>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Lịch sử nhập, chỉnh sửa và điều chỉnh điểm */}
+              {editHistory.length > 0 && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
+                  <div className="font-bold text-slate-800 uppercase text-[11px] flex items-center gap-1.5 pb-1 border-b border-slate-200">
+                    <Clock className="w-3.5 h-3.5 text-[#123891]" />
+                    <span>Lịch sử nhập, sửa &amp; điều chỉnh điểm ({editHistory.length})</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {[...editHistory].reverse().map((h, i) => {
+                      const editedAtStr = formatDate(h.editedAt, true);
+                      const actionLabel =
+                        h.action === 'ADJUST_PUBLISHED'
+                          ? 'Điều chỉnh điểm đã công bố'
+                          : h.action === 'CONFIRM_PUBLISH'
+                          ? 'Xác nhận & công bố'
+                          : h.action === 'SAVE_DRAFT' || h.action === 'CREATE'
+                          ? 'Lưu điểm nháp'
+                          : 'Cập nhật điểm';
+                      const badgeCls =
+                        h.action === 'ADJUST_PUBLISHED'
+                          ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                          : h.action === 'CONFIRM_PUBLISH'
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                          : 'bg-blue-100 text-blue-800 border border-blue-200';
+                      return (
+                        <div
+                          key={i}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-2.5 bg-white rounded-xl border border-slate-100 text-[11px]"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${badgeCls}`}>
+                              {actionLabel}
+                            </span>
+                            <span className="font-mono font-semibold text-slate-800">
+                              {h.previousScore !== null && h.previousScore !== undefined ? h.previousScore : '—'}
+                              {' → '}
+                              {h.newScore !== null && h.newScore !== undefined ? h.newScore : '—'}
+                            </span>
+                            {h.studentIndex && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[10px]">
+                                SV{h.studentIndex}
+                              </span>
+                            )}
+                            <span className="text-slate-600">
+                              bởi{' '}
+                              <strong className="text-slate-800">
+                                {h.editedBy?.fullName || h.editedBy?.email || h.performedRole || 'TBM'}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-slate-500">
+                            {hasValue(h.reason) && (
+                              <span className="italic text-amber-800 font-medium">
+                                Lý do: &ldquo;{h.reason}&rdquo;
+                              </span>
+                            )}
+                            {editedAtStr && (
+                              <span className="font-mono text-slate-400">{editedAtStr}</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

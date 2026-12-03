@@ -42,6 +42,14 @@ export const evaluationApi = {
   // TBM: Công bố lại điểm thực tập bị ẩn
   tbmRepublishScore: (id, data) =>
     axiosClient.post(`/evaluations/tbm/republish/${id}`, data),
+
+  // TBM: Điều chỉnh điểm thực tập đã công bố (bắt buộc lý do)
+  tbmAdjustScore: (id, data) =>
+    axiosClient.post(`/evaluations/tbm/adjust/${id}`, data),
+
+  // TBM / ADMIN: Xem lịch sử nhập, sửa, công bố và điều chỉnh điểm thực tập
+  tbmGetScoreHistory: (id) =>
+    axiosClient.get(`/evaluations/tbm/history/${id}`),
 };
 
 export default evaluationApi;

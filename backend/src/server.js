@@ -23,6 +23,7 @@ import profileRoutes from "./routes/profileRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
 import academicTermRoutes from "./routes/academicTermRoutes.js";
 import academicTermService from "./services/academicTermService.js";
+import { startThesisAutoFailScheduler } from "./services/thesisAutoFailService.js";
 import newsRoutes from "./routes/newsRoutes.js";
 import councilRoutes from "./routes/councilRoutes.js";
 import researchFieldRoutes from "./routes/researchFieldRoutes.js";
@@ -180,6 +181,9 @@ const startServer = async () => {
 
     // Khởi tạo máy chủ Socket.IO
     initSocketServer(httpServer);
+
+    // Khởi chạy tác vụ tự động xử lý KLTN quá hạn 72 giờ thiếu 1 trong 3 cột điểm bắt buộc
+    startThesisAutoFailScheduler();
 
     httpServer.listen(env.port, () => {
       console.log(`Server running on port ${env.port}`);

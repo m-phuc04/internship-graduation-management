@@ -12,7 +12,9 @@ export const ToastProvider = ({ children }) => {
 
   const showToast = useCallback((message, type = 'success', duration = 4000) => {
     if (!message) return;
-    const cleanMessage = String(message).replace(/\s*\(MSSV\)/g, '');
+    const cleanMessage = String(message)
+      .replace(/\s*\(MSSV\)/g, '')
+      .replace(/\s*\(CLOSED\)/gi, '');
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, message: cleanMessage, type }]);
 

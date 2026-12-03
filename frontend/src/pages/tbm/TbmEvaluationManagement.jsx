@@ -26,6 +26,8 @@ import {
   Lock,
   FileSpreadsheet,
   Search,
+  Edit3,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 const EVAL_STATUS_FILTERS = [
@@ -33,13 +35,32 @@ const EVAL_STATUS_FILTERS = [
   { value: 'PUBLISHED', label: 'Đã công bố điểm' },
   { value: 'HIDDEN', label: 'Đã ẩn điểm' },
   { value: 'UNPUBLISHED', label: 'Chưa công bố điểm' },
+  { value: 'DRAFT', label: 'Điểm nháp' },
   { value: 'SUBMITTED', label: 'Đã có điểm' },
   { value: 'UNASSESSED', label: 'Chưa có điểm' },
 ];
 
 const TbmEvaluationManagement = () => {
   const { currentTerm, terms, setCurrentTerm, loading: termLoading } = useAcademicTerm();
-  const isTermActive = currentTerm?.status === 'ACTIVE';
+  // Nguồn sự thật duy nhất từ Header (AcademicTermContext).
+  // Khi TBM chủ động chọn "Tất cả học kỳ", gắn với headerTermId hiện tại để tự động đồng bộ lại ngay khi Header đổi học kỳ.
+  const headerTermId = currentTerm?._id ? String(currentTerm._id) : '';
+  const isValidHeaderTerm = Boolean(
+    headerTermId &&
+      (!Array.isArray(terms) || terms.length === 0 || terms.some((t) => String(t._id) === headerTermId))
+  );
+  const [allModeForHeaderTermId, setAllModeForHeaderTermId] = useState(null);
+  const isAllTermsMode = allModeForHeaderTermId !== null && allModeForHeaderTermId === headerTermId;
+  const selectedTermId = termLoading ? null : isAllTermsMode ? 'ALL' : isValidHeaderTerm ? headerTermId : '';
+
+  const selectedTermObj = useMemo(() => {
+    if (!selectedTermId || selectedTermId === 'ALL') return null;
+    if (currentTerm && String(currentTerm._id) === String(selectedTermId)) return currentTerm;
+    return Array.isArray(terms) ? terms.find((t) => String(t._id) === String(selectedTermId)) || null : null;
+  }, [selectedTermId, terms, currentTerm]);
+
+  const isSelectedTermClosed = Boolean(selectedTermObj && selectedTermObj.status === 'CLOSED');
+  const hasNoActiveTermSelected = !termLoading && selectedTermId === '';
   const fetchReqRef = useRef(0);
 
   // Trạng thái danh sách đánh giá
@@ -48,7 +69,13 @@ const TbmEvaluationManagement = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
+  // Tự động reset về trang 1 đồng bộ ngay khi đổi học kỳ mà không gây gọi API trùng lặp
+  const [pageState, setPageState] = useState({ termId: '', page: 1 });
+  const page = pageState.termId === (selectedTermId || '') ? pageState.page : 1;
+  const setPage = useCallback(
+    (nextPage) => setPageState({ termId: selectedTermId || '', page: nextPage }),
+    [selectedTermId]
+  );
 
   // Modal chi tiết
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -86,7 +113,109 @@ const TbmEvaluationManagement = () => {
   const [hideBulkSearch, setHideBulkSearch] = useState('');
   const [hiding, setHiding] = useState(false);
 
+  // Modal xử lý: TBM Nhập / Sửa điểm nháp
+  const [gradeModalOpen, setGradeModalOpen] = useState(false);
+  const [gradeTarget, setGradeTarget] = useState(null);
+  const [gradeForm, setGradeForm] = useState({ score: '', comments: '', studentIndex: 1 });
+  const [savingGrade, setSavingGrade] = useState(false);
+
+  // Modal xử lý: TBM Điều chỉnh điểm đã công bố (bắt buộc lý do)
+  const [adjustModalOpen, setAdjustModalOpen] = useState(false);
+  const [adjustTarget, setAdjustTarget] = useState(null);
+  const [adjustForm, setAdjustForm] = useState({ score: '', reason: '', comments: '', studentIndex: 1 });
+  const [adjusting, setAdjusting] = useState(false);
+
   const { showToast } = useToast();
+
+  const handleOpenGradeModal = (item, studentIndex = 1) => {
+    const existingScore =
+      studentIndex === 2
+        ? item.evaluation?.student2Score ?? ''
+        : item.evaluation?.student1Score ?? item.evaluation?.score ?? '';
+    setGradeTarget(item);
+    setGradeForm({
+      score: existingScore !== null && existingScore !== undefined ? String(existingScore) : '',
+      comments: item.evaluation?.comments || '',
+      studentIndex,
+    });
+    setGradeModalOpen(true);
+  };
+
+  const handleSaveDraftScore = async () => {
+    if (!gradeTarget) return;
+    const numeric = Number(gradeForm.score);
+    if (gradeForm.score === '' || isNaN(numeric) || numeric < 0 || numeric > 10) {
+      showToast('Điểm đánh giá phải là số hợp lệ từ 0 đến 10.', 'error');
+      return;
+    }
+    setSavingGrade(true);
+    try {
+      const res = await evaluationApi.gradeInternship({
+        internshipId: gradeTarget._id,
+        academicTermId: gradeTarget.academicTermId?._id || gradeTarget.academicTermId || undefined,
+        studentIndex: gradeForm.studentIndex,
+        score: numeric,
+        comments: gradeForm.comments,
+      });
+      if (res?.success) {
+        showToast('Đã lưu điểm nháp TTDN thành công (chưa công bố).', 'success');
+        setGradeModalOpen(false);
+        setGradeTarget(null);
+        await fetchEvaluations();
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Không thể lưu điểm nháp', 'error');
+    } finally {
+      setSavingGrade(false);
+    }
+  };
+
+  const handleOpenAdjustModal = (item, studentIndex = 1) => {
+    const currentScore =
+      studentIndex === 2
+        ? item.evaluation?.student2Score ?? ''
+        : item.evaluation?.student1Score ?? item.evaluation?.score ?? '';
+    setAdjustTarget(item);
+    setAdjustForm({
+      score: currentScore !== null && currentScore !== undefined ? String(currentScore) : '',
+      reason: '',
+      comments: item.evaluation?.comments || '',
+      studentIndex,
+    });
+    setAdjustModalOpen(true);
+  };
+
+  const handleConfirmAdjustScore = async () => {
+    if (!adjustTarget) return;
+    const numeric = Number(adjustForm.score);
+    if (adjustForm.score === '' || isNaN(numeric) || numeric < 0 || numeric > 10) {
+      showToast('Điểm mới phải là số hợp lệ từ 0 đến 10.', 'error');
+      return;
+    }
+    if (!adjustForm.reason.trim()) {
+      showToast('Bắt buộc nhập lý do khi điều chỉnh điểm đã công bố.', 'error');
+      return;
+    }
+    setAdjusting(true);
+    try {
+      const res = await evaluationApi.tbmAdjustScore(adjustTarget._id, {
+        score: numeric,
+        reason: adjustForm.reason.trim(),
+        comments: adjustForm.comments,
+        studentIndex: adjustForm.studentIndex,
+      });
+      if (res?.success) {
+        showToast('Đã điều chỉnh điểm đã công bố và lưu lịch sử thành công!', 'success');
+        setAdjustModalOpen(false);
+        setAdjustTarget(null);
+        await fetchEvaluations();
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Không thể điều chỉnh điểm', 'error');
+    } finally {
+      setAdjusting(false);
+    }
+  };
 
   const handleOpenComplete = (intern) => {
     setTargetInternship(intern);
@@ -125,18 +254,17 @@ const TbmEvaluationManagement = () => {
     }
   };
 
-  useEffect(() => {
-    setPage(1);
-    setEvaluations([]);
-    setPagination(null);
-  }, [currentTerm?._id]);
-
   const fetchEvaluations = useCallback(async () => {
-    if (termLoading) return;
-    if (!currentTerm?._id) {
+    // Đợi xác định xong học kỳ từ Header (AcademicTermContext); không gọi API khi chưa sẵn sàng
+    if (termLoading || selectedTermId === null) return;
+    // Nếu học kỳ không tồn tại / không hợp lệ -> hiển thị trạng thái rỗng rõ ràng
+    if (selectedTermId === '') {
+      setEvaluations([]);
+      setPagination(null);
       setLoading(false);
       return;
     }
+
     const reqId = ++fetchReqRef.current;
     setLoading(true);
     try {
@@ -147,21 +275,13 @@ const TbmEvaluationManagement = () => {
         limit: 10,
         search,
         status: filterStatus,
-        academicTermId: currentTerm._id,
+        academicTermId: selectedTermId,
       });
 
       if (reqId !== fetchReqRef.current) return;
 
       if (res?.success) {
-        let list = res.data || [];
-        if (status === 'PUBLISHED') {
-          list = list.filter((it) => it.scorePublishStatus === 'PUBLISHED' || (!it.scorePublishStatus && it.isScorePublished));
-        } else if (status === 'HIDDEN') {
-          list = list.filter((it) => it.scorePublishStatus === 'HIDDEN');
-        } else if (status === 'UNPUBLISHED') {
-          list = list.filter((it) => it.scorePublishStatus === 'UNPUBLISHED' || (!it.isScorePublished && it.scorePublishStatus !== 'HIDDEN'));
-        }
-        setEvaluations(list);
+        setEvaluations(res.data || []);
         setPagination(res.pagination || null);
       }
     } catch (err) {
@@ -170,7 +290,7 @@ const TbmEvaluationManagement = () => {
     } finally {
       if (reqId === fetchReqRef.current) setLoading(false);
     }
-  }, [page, search, status, termLoading, currentTerm?._id, showToast]);
+  }, [page, search, status, termLoading, selectedTermId, showToast]);
 
   useEffect(() => {
     fetchEvaluations();
@@ -178,13 +298,17 @@ const TbmEvaluationManagement = () => {
 
   // Mở modal công bố điểm hàng loạt
   const handleOpenPublishAllModal = async () => {
+    if (!selectedTermId) {
+      showToast('Vui lòng chọn học kỳ hoặc "Tất cả học kỳ" trước khi công bố điểm.', 'info');
+      return;
+    }
     setPublishAllModalOpen(true);
     setLoadingAllInternships(true);
     try {
       const res = await evaluationApi.getForTbm({
         page: 1,
         limit: 1000,
-        academicTermId: currentTerm?._id || '',
+        academicTermId: selectedTermId,
       });
 
       let list = [];
@@ -384,6 +508,10 @@ const TbmEvaluationManagement = () => {
 
   // Xử lý ẩn điểm hàng loạt
   const handleOpenHideBulkModal = async () => {
+    if (!selectedTermId) {
+      showToast('Vui lòng chọn học kỳ hoặc "Tất cả học kỳ" trước khi ẩn điểm.', 'info');
+      return;
+    }
     setHideBulkModalOpen(true);
     setLoadingAllInternships(true);
     setHideBulkReason('');
@@ -392,7 +520,7 @@ const TbmEvaluationManagement = () => {
       const res = await evaluationApi.getForTbm({
         page: 1,
         limit: 1000,
-        academicTermId: currentTerm?._id || '',
+        academicTermId: selectedTermId,
       });
 
       let list = [];
@@ -505,17 +633,10 @@ const TbmEvaluationManagement = () => {
             limit: pagination.total,
             search,
             status,
-            academicTermId: currentTerm?._id || '',
+            academicTermId: selectedTermId,
           });
           if (res?.success && res.data) {
-            let list = res.data || [];
-            if (status === 'PUBLISHED') {
-              list = list.filter((it) => it.scorePublishStatus === 'PUBLISHED' || (!it.scorePublishStatus && it.isScorePublished));
-            } else if (status === 'HIDDEN') {
-              list = list.filter((it) => it.scorePublishStatus === 'HIDDEN');
-            } else if (status === 'UNPUBLISHED') {
-              list = list.filter((it) => it.scorePublishStatus === 'UNPUBLISHED' || (!it.isScorePublished && it.scorePublishStatus !== 'HIDDEN'));
-            }
+            const list = res.data || [];
             if (list.length > 0) listToExport = list;
           }
         } catch {
@@ -523,8 +644,18 @@ const TbmEvaluationManagement = () => {
         }
       }
 
-      const termCode = currentTerm?.code ? currentTerm.code.replace(/[^a-zA-Z0-9_-]/g, '_') : 'HocKy';
-      const termName = currentTerm?.name ? `${currentTerm.name} - ${currentTerm.academicYear || ''}` : '';
+      const termCode =
+        selectedTermId === 'ALL'
+          ? 'Tat_ca_hoc_ky'
+          : selectedTermObj?.code
+          ? selectedTermObj.code.replace(/[^a-zA-Z0-9_-]/g, '_')
+          : 'HocKy';
+      const termName =
+        selectedTermId === 'ALL'
+          ? 'Tất cả học kỳ'
+          : selectedTermObj?.name
+          ? `${selectedTermObj.name} - ${selectedTermObj.academicYear || ''}`
+          : '';
       const statusLabel = EVAL_STATUS_FILTERS.find((o) => o.value === status)?.label || 'Tất cả trạng thái';
 
       const escapeHtml = (str) => {
@@ -590,9 +721,9 @@ const TbmEvaluationManagement = () => {
         );
         const scoreStr = hasValidScore ? (Number(item.evaluation.score) % 1 === 0 ? Number(item.evaluation.score).toFixed(1) : item.evaluation.score) : 'Chưa có điểm';
 
-        const isItemPass = hasValidScore && Number(item.evaluation.score) >= 4.0;
-        const isItemFail = hasValidScore && Number(item.evaluation.score) < 4.0;
-        const resultStr = isItemPass ? 'Đạt' : isItemFail ? 'Không đạt' : 'Đang thực hiện';
+        const isItemPass = hasValidScore && (item.status === 'COMPLETED' || item.evaluation?.status === 'CONFIRMED') && Number(item.evaluation.score) >= 5.0;
+        const isItemFail = hasValidScore && (item.status === 'COMPLETED' || item.evaluation?.status === 'CONFIRMED') && Number(item.evaluation.score) < 5.0;
+        const resultStr = isItemPass ? 'Đạt' : isItemFail ? 'Không đạt' : hasValidScore ? 'Nháp / Chờ công bố' : 'Đang thực hiện';
 
         const isHidden = item.scorePublishStatus === 'HIDDEN';
         const isPublished = item.scorePublishStatus === 'PUBLISHED' || (!item.scorePublishStatus && item.isScorePublished);
@@ -708,10 +839,9 @@ const TbmEvaluationManagement = () => {
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
-            disabled={!isTermActive}
             onClick={handleOpenHideBulkModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-bold rounded-xl transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            title={!isTermActive ? 'Học kỳ đã đóng, không thể thao tác' : 'Mở hộp thoại ẩn điểm các sinh viên đã được công bố điểm'}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-bold rounded-xl transition cursor-pointer"
+            title="Mở hộp thoại ẩn điểm các sinh viên đã được công bố điểm"
           >
             <EyeOff className="w-4 h-4" />
             <span>Ẩn điểm đã công bố</span>
@@ -719,10 +849,9 @@ const TbmEvaluationManagement = () => {
 
           <button
             type="button"
-            disabled={!isTermActive}
             onClick={handleOpenPublishAllModal}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            title={!isTermActive ? 'Học kỳ đã đóng, không thể thao tác' : 'Mở hộp thoại công bố điểm cho toàn bộ sinh viên có điểm'}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+            title="Mở hộp thoại công bố điểm cho toàn bộ sinh viên có điểm"
           >
             <CheckSquare className="w-4 h-4" />
             <span>Công bố điểm tất cả</span>
@@ -758,23 +887,41 @@ const TbmEvaluationManagement = () => {
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto justify-start md:justify-end">
-            {/* Bộ chọn học kỳ */}
+            {/* Bộ chọn học kỳ đồng bộ 2 chiều với Header (AcademicTermContext) */}
             <select
-              value={currentTerm?._id || ''}
+              value={selectedTermId ?? ''}
+              disabled={termLoading}
               onChange={(e) => {
-                if (setCurrentTerm && e.target.value) {
-                  setCurrentTerm(e.target.value);
-                  setPage(1);
+                const val = e.target.value;
+                if (val === 'ALL') {
+                  setAllModeForHeaderTermId(headerTermId);
+                } else {
+                  setAllModeForHeaderTermId(null);
+                  if (setCurrentTerm && val) {
+                    setCurrentTerm(val);
+                  }
                 }
               }}
-              className="w-full sm:w-auto min-w-[200px] py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer"
+              className="w-full sm:w-auto min-w-[220px] py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer disabled:opacity-60"
             >
-              {Array.isArray(terms) &&
-                terms.map((t) => (
-                  <option key={t._id} value={t._id}>
-                    {t.name} ({t.academicYear}) {t.status === 'ACTIVE' ? '• Đang diễn ra' : '• Đã đóng'}
-                  </option>
-                ))}
+              {termLoading ? (
+                <option value="">Đang tải học kỳ...</option>
+              ) : (
+                <>
+                  {hasNoActiveTermSelected && (
+                    <option value="" disabled>
+                      Chưa có học kỳ ACTIVE — Chọn học kỳ
+                    </option>
+                  )}
+                  <option value="ALL">Tất cả học kỳ</option>
+                  {Array.isArray(terms) &&
+                    terms.map((t) => (
+                      <option key={t._id} value={t._id}>
+                        {t.name} ({t.academicYear}) {t.status === 'ACTIVE' ? '• Đang diễn ra' : '• Đã đóng'}
+                      </option>
+                    ))}
+                </>
+              )}
             </select>
 
             {/* Bộ lọc theo trạng thái */}
@@ -795,22 +942,38 @@ const TbmEvaluationManagement = () => {
           </div>
         </div>
 
-        {/* Banner thông báo học kỳ đã đóng */}
-        {!isTermActive && (
+        {/* Banner thông báo khi hệ thống chưa có học kỳ ACTIVE */}
+        {hasNoActiveTermSelected && (
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-900">
-            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
-              <strong>Học kỳ đã đóng ({currentTerm?.name || 'Học kỳ cũ'}):</strong> Dữ liệu đánh giá TTDN đã được khóa và chỉ cho phép xem chi tiết. Các thao tác công bố, ẩn điểm và sửa đổi đã bị vô hiệu hóa.
+              <strong>Hiện chưa có học kỳ nào đang hoạt động (ACTIVE).</strong> Vui lòng chọn một học kỳ cũ hoặc chọn <strong>Tất cả học kỳ</strong> từ bộ lọc phía trên để tra cứu và xử lý hồ sơ.
+            </span>
+          </div>
+        )}
+
+        {/* Banner thông báo học kỳ cũ */}
+        {isSelectedTermClosed && (
+          <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl flex items-center gap-2.5 text-xs text-blue-900">
+            <AlertCircle className="w-4 h-4 text-[#123891] shrink-0" />
+            <span>
+              <strong>Học kỳ cũ ({selectedTermObj?.name || 'Học kỳ trước'}):</strong> Trưởng bộ môn vẫn có thể trực tiếp nhập điểm nháp, xác nhận công bố kết quả và điều chỉnh điểm đã công bố (kèm lý do) cho các hồ sơ thuộc học kỳ này.
             </span>
           </div>
         )}
 
         {/* Bảng kết quả đánh giá */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-          {loading ? (
+          {loading || termLoading || selectedTermId === null ? (
             <div className="p-6">
               <LoadingSkeleton rows={5} cols={7} />
             </div>
+          ) : hasNoActiveTermSelected ? (
+            <EmptyState
+              icon={Award}
+              title="Chưa có học kỳ đang hoạt động (ACTIVE)"
+              description="Hệ thống hiện không có học kỳ ACTIVE. Vui lòng chọn một học kỳ cụ thể hoặc chọn 'Tất cả học kỳ' để xem hồ sơ đánh giá."
+            />
           ) : evaluations.length === 0 ? (
             <EmptyState
               icon={Award}
@@ -840,10 +1003,13 @@ const TbmEvaluationManagement = () => {
                       item.evaluation?.score !== null &&
                       !isNaN(item.evaluation?.score)
                     );
-                    const isItemPass = item.isPass || hasValidScore;
-                    const isItemFail = item.isFail && !hasValidScore;
+                    const isItemPass = Boolean(item.isPass);
+                    const isItemFail = Boolean(item.isFail);
                     const isHidden = item.scorePublishStatus === 'HIDDEN';
                     const isPublished = !isHidden && Boolean(item.scorePublishStatus === 'PUBLISHED' || item.isScorePublished);
+                    const termLabel = item.academicTermId?.name
+                      ? `${item.academicTermId.name}${item.academicTermId.academicYear ? ` (${item.academicTermId.academicYear})` : ''}`
+                      : '';
 
                     return (
                       <tr
@@ -863,6 +1029,17 @@ const TbmEvaluationManagement = () => {
                           <div className="text-xs text-slate-400 font-mono">
                             {item.studentId?.studentCode} • {item.studentId?.className}
                           </div>
+                          {termLabel && (
+                            <div className="mt-1">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                                item.academicTermId?.status === 'ACTIVE'
+                                  ? 'bg-blue-50 text-[#123891] border-blue-200'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}>
+                                {termLabel}
+                              </span>
+                            </div>
+                          )}
                         </td>
 
                         {/* Doanh nghiệp */}
@@ -947,28 +1124,39 @@ const TbmEvaluationManagement = () => {
 
                         {/* Column: Công Bố Điểm */}
                         <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
-                          {isHidden ? (
-                            <span
-                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1 shadow-2xs"
-                              title={
-                                item.publishHistory?.[item.publishHistory.length - 1]?.reason
-                                  ? `Lý do ẩn: ${item.publishHistory[item.publishHistory.length - 1].reason}`
-                                  : 'Điểm đã được ẩn'
-                              }
-                            >
-                              <EyeOff className="w-3.5 h-3.5 text-amber-600" />
-                              <span>Đã ẩn</span>
-                            </span>
-                          ) : isPublished ? (
-                            <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-2xs">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Đã công bố</span>
-                            </span>
-                          ) : (
-                            <span className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1">
-                              <span>Chưa công bố</span>
-                            </span>
-                          )}
+                          <div className="inline-flex flex-col items-center gap-1">
+                            {isHidden ? (
+                              <span
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1 shadow-2xs"
+                                title={
+                                  item.publishHistory?.[item.publishHistory.length - 1]?.reason
+                                    ? `Lý do ẩn: ${item.publishHistory[item.publishHistory.length - 1].reason}`
+                                    : 'Điểm đã được ẩn'
+                                }
+                              >
+                                <EyeOff className="w-3.5 h-3.5 text-amber-600" />
+                                <span>Đã ẩn</span>
+                              </span>
+                            ) : isPublished ? (
+                              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-2xs">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Đã công bố</span>
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200 inline-flex items-center gap-1">
+                                <span>Chưa công bố</span>
+                              </span>
+                            )}
+                            {item.isStatusInconsistent && (
+                              <span
+                                className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center gap-1"
+                                title={item.statusInconsistencyReason || 'Trạng thái phiếu đánh giá và trạng thái công bố chưa đồng bộ'}
+                              >
+                                <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                                <span>Cần đồng bộ phiếu</span>
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Thao tác */}
@@ -977,7 +1165,7 @@ const TbmEvaluationManagement = () => {
                             className="flex items-center justify-end gap-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {/* Nút Xem chi tiết (luôn hiển thị) */}
+                            {/* Nút Xem chi tiết & lịch sử điểm */}
                             <button
                               type="button"
                               onClick={() => {
@@ -985,76 +1173,80 @@ const TbmEvaluationManagement = () => {
                                 setDetailModalOpen(true);
                               }}
                               className="p-1.5 hover:bg-blue-50 text-slate-600 hover:text-[#123891] rounded-lg transition cursor-pointer"
-                              title="Xem chi tiết phiếu đánh giá"
+                              title="Xem chi tiết phiếu đánh giá & lịch sử điểm"
                             >
                               <FileText className="w-4 h-4" />
                             </button>
 
-                            {/* Các thao tác khác chỉ cho phép khi học kỳ đang mở (isTermActive) */}
-                            {isTermActive ? (
-                              <>
-                                {/* Ẩn điểm đã công bố */}
-                                {isPublished && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenHideSingle(item)}
-                                    className="p-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition cursor-pointer"
-                                    title="Ẩn điểm đã công bố của sinh viên này"
-                                  >
-                                    <EyeOff className="w-4 h-4" />
-                                  </button>
-                                )}
+                            {/* TBM nhập/chỉnh sửa điểm nháp (khi chưa công bố, hỗ trợ mọi học kỳ) */}
+                            {!isPublished && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenGradeModal(item, 1)}
+                                className="p-1.5 text-[#123891] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                title={hasValidScore ? 'Chỉnh sửa điểm nháp' : 'Nhập điểm nháp TTDN'}
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                            )}
 
-                                {/* Công bố lại điểm (cho sinh viên Đã ẩn) */}
-                                {isHidden && hasValidScore && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenRepublishSingle(item)}
-                                    className="p-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                                    title="Công bố lại điểm cho sinh viên này"
-                                  >
-                                    <Send className="w-4 h-4" />
-                                  </button>
-                                )}
+                            {/* TBM điều chỉnh điểm đã công bố (bắt buộc nhập lý do) */}
+                            {isPublished && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenAdjustModal(item, 1)}
+                                className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                                title="Điều chỉnh điểm đã công bố (bắt buộc lý do)"
+                              >
+                                <SlidersHorizontal className="w-4 h-4" />
+                              </button>
+                            )}
 
-                                {/* Công bố điểm lần đầu */}
-                                {!isPublished && !isHidden && hasValidScore && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handlePublishSingle(item)}
-                                    className="p-1.5 text-blue-600 hover:text-[#102d7d] hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                                    title="Công bố điểm cho sinh viên này"
-                                  >
-                                    <Send className="w-4 h-4" />
-                                  </button>
-                                )}
+                            {/* Ẩn điểm đã công bố */}
+                            {isPublished && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenHideSingle(item)}
+                                className="p-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50 rounded-lg transition cursor-pointer"
+                                title="Ẩn điểm đã công bố của sinh viên này"
+                              >
+                                <EyeOff className="w-4 h-4" />
+                              </button>
+                            )}
 
-                                {hasValidScore && item.status !== 'COMPLETED' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenComplete(item)}
-                                    className="p-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                                    title="Hoàn tất và khóa kết quả"
-                                  >
-                                    <CheckCircle2 className="w-4 h-4" />
-                                  </button>
-                                )}
+                            {/* Công bố lại điểm (cho sinh viên Đã ẩn) */}
+                            {isHidden && hasValidScore && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenRepublishSingle(item)}
+                                className="p-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
+                                title="Công bố lại điểm cho sinh viên này"
+                              >
+                                <Send className="w-4 h-4" />
+                              </button>
+                            )}
 
-                                {hasValidScore && item.status !== 'COMPLETED' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenDeleteEvaluation(item)}
-                                    className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                                    title="Xóa kết quả đánh giá"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <span className="p-1 text-slate-300" title="Học kỳ đã đóng - Chỉ xem chi tiết">
-                                <Lock className="w-3.5 h-3.5" />
-                              </span>
+                            {/* Xác nhận & Công bố điểm lần đầu */}
+                            {!isPublished && !isHidden && hasValidScore && (
+                              <button
+                                type="button"
+                                onClick={() => handlePublishSingle(item)}
+                                className="p-1.5 text-blue-600 hover:text-[#102d7d] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                title="Xác nhận và công bố điểm cho sinh viên này"
+                              >
+                                <Send className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {hasValidScore && item.status !== 'COMPLETED' && !isPublished && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteEvaluation(item)}
+                                className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                title="Xóa điểm nháp"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             )}
                           </div>
                         </td>
@@ -1171,56 +1363,59 @@ const TbmEvaluationManagement = () => {
                           <FileText className="w-4 h-4" />
                         </button>
 
-                        {isTermActive ? (
-                          <>
-                            {isPublished && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenHideSingle(item)}
-                                className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition cursor-pointer"
-                                title="Ẩn điểm"
-                              >
-                                <EyeOff className="w-4 h-4" />
-                              </button>
-                            )}
+                        {!isPublished && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenGradeModal(item, 1)}
+                            className="p-1.5 text-[#123891] hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                            title="Nhập / sửa điểm nháp"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                        )}
 
-                            {isHidden && hasValidScore && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenRepublishSingle(item)}
-                                className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                                title="Công bố lại"
-                              >
-                                <Send className="w-4 h-4" />
-                              </button>
-                            )}
+                        {isPublished && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAdjustModal(item, 1)}
+                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                            title="Điều chỉnh điểm đã công bố"
+                          >
+                            <SlidersHorizontal className="w-4 h-4" />
+                          </button>
+                        )}
 
-                            {!isPublished && !isHidden && hasValidScore && (
-                              <button
-                                type="button"
-                                onClick={() => handlePublishSingle(item)}
-                                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                                title="Công bố điểm"
-                              >
-                                <Send className="w-4 h-4" />
-                              </button>
-                            )}
+                        {isPublished && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenHideSingle(item)}
+                            className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition cursor-pointer"
+                            title="Ẩn điểm"
+                          >
+                            <EyeOff className="w-4 h-4" />
+                          </button>
+                        )}
 
-                            {hasValidScore && item.status !== 'COMPLETED' && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenComplete(item)}
-                                className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                                title="Hoàn tất và khóa"
-                              >
-                                <CheckCircle2 className="w-4 h-4" />
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <span className="p-1 text-slate-300" title="Học kỳ đã đóng">
-                            <Lock className="w-3.5 h-3.5" />
-                          </span>
+                        {isHidden && hasValidScore && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRepublishSingle(item)}
+                            className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
+                            title="Công bố lại"
+                          >
+                            <Send className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {!isPublished && !isHidden && hasValidScore && (
+                          <button
+                            type="button"
+                            onClick={() => handlePublishSingle(item)}
+                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                            title="Công bố điểm"
+                          >
+                            <Send className="w-4 h-4" />
+                          </button>
                         )}
                       </div>
                     </div>
@@ -1804,8 +1999,160 @@ const TbmEvaluationManagement = () => {
           setDetailItem(null);
         }}
         internship={detailItem}
-        onDeleteEvaluation={isTermActive ? handleOpenDeleteEvaluation : null}
+        onDeleteEvaluation={handleOpenDeleteEvaluation}
       />
+
+      {/* 9. Modal TBM Nhập / Sửa điểm nháp TTDN */}
+      {gradeModalOpen && gradeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">TBM Nhập điểm nháp TTDN</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {gradeTarget.studentId?.userId?.fullName} ({gradeTarget.studentId?.studentCode})
+                  {gradeTarget.academicTermId?.name ? ` • ${gradeTarget.academicTermId.name}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGradeModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              {gradeTarget.secondStudentId && (
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Chọn sinh viên</label>
+                  <select
+                    value={gradeForm.studentIndex}
+                    onChange={(e) => setGradeForm((prev) => ({ ...prev, studentIndex: Number(e.target.value) }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 font-semibold text-slate-800"
+                  >
+                    <option value={1}>SV1: {gradeTarget.studentId?.userId?.fullName} ({gradeTarget.studentId?.studentCode})</option>
+                    <option value={2}>SV2: {gradeTarget.secondStudentId?.userId?.fullName} ({gradeTarget.secondStudentId?.studentCode})</option>
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Điểm TTDN (0 - 10) *</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="10"
+                  value={gradeForm.score}
+                  onChange={(e) => setGradeForm((prev) => ({ ...prev, score: e.target.value }))}
+                  placeholder="Nhập điểm từ 0 đến 10 (Đạt >= 5.0)"
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-[#123891] font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nhận xét / Ghi chú</label>
+                <textarea
+                  rows={3}
+                  value={gradeForm.comments}
+                  onChange={(e) => setGradeForm((prev) => ({ ...prev, comments: e.target.value }))}
+                  placeholder="Ghi chú đánh giá (tùy chọn)"
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-[#123891] text-slate-800"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                Lưu ý: Lưu điểm nháp sẽ <strong>chưa công bố</strong> cho sinh viên. Sau khi kiểm tra, TBM nhấn nút <strong>Công bố</strong> để xác nhận kết quả cuối cùng.
+              </p>
+            </div>
+            <div className="p-4 border-t border-slate-100 flex items-center justify-end gap-2 bg-slate-50/50">
+              <button
+                type="button"
+                onClick={() => setGradeModalOpen(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/70 rounded-xl cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={savingGrade}
+                onClick={handleSaveDraftScore}
+                className="px-5 py-2 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
+              >
+                {savingGrade ? 'Đang lưu...' : 'Lưu điểm nháp'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 10. Modal TBM Điều chỉnh điểm đã công bố (Bắt buộc lý do) */}
+      {adjustModalOpen && adjustTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Điều chỉnh điểm TTDN đã công bố</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {adjustTarget.studentId?.userId?.fullName} ({adjustTarget.studentId?.studentCode})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdjustModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between">
+                <span className="text-amber-900 font-semibold">Điểm cũ đã công bố:</span>
+                <span className="text-base font-extrabold text-amber-900">
+                  {adjustTarget.evaluation?.score ?? '—'} / 10
+                </span>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Điểm mới (0 - 10) *</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="10"
+                  value={adjustForm.score}
+                  onChange={(e) => setAdjustForm((prev) => ({ ...prev, score: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-[#123891] font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Lý do điều chỉnh (bắt buộc) *</label>
+                <textarea
+                  rows={3}
+                  value={adjustForm.reason}
+                  onChange={(e) => setAdjustForm((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Nhập lý do điều chỉnh điểm đã công bố..."
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-[#123891] text-slate-800"
+                />
+              </div>
+            </div>
+            <div className="p-4 border-t border-slate-100 flex items-center justify-end gap-2 bg-slate-50/50">
+              <button
+                type="button"
+                onClick={() => setAdjustModalOpen(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/70 rounded-xl cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={adjusting || !adjustForm.reason.trim()}
+                onClick={handleConfirmAdjustScore}
+                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs disabled:opacity-50 cursor-pointer"
+              >
+                {adjusting ? 'Đang lưu...' : 'Xác nhận điều chỉnh'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -46,12 +46,22 @@ import {
 
 const TbmThesisManagement = () => {
   const { showToast } = useToast();
-  const { currentTerm } = useAcademicTerm();
+  const { currentTerm, terms, setCurrentTerm, loading: termLoading, isReadOnly } = useAcademicTerm();
   const [searchParams] = useSearchParams();
 
   // Tab State: 'PROPOSED_TOPICS' | 'PRIVATE_REVIEWER' | 'COUNCIL_REVIEWER'
   const [activeMainTab, setActiveMainTab] = useState('PROPOSED_TOPICS');
   const [actionLoading, setActionLoading] = useState(false);
+
+  // Chế độ "Tất cả học kỳ" chỉ dành riêng cho Tab 2 (Phân công phản biện kín).
+  // Gắn với headerTermId hiện tại để tự động đồng bộ lại ngay khi Header đổi học kỳ.
+  const headerTermId = currentTerm?._id ? String(currentTerm._id) : '';
+  const [privateReviewerAllForHeaderTermId, setPrivateReviewerAllForHeaderTermId] = useState(null);
+  const isPrivateReviewerAllTerms =
+    activeMainTab === 'PRIVATE_REVIEWER' &&
+    privateReviewerAllForHeaderTermId !== null &&
+    privateReviewerAllForHeaderTermId === headerTermId;
+  const effectiveThesisTermId = isPrivateReviewerAllTerms ? 'ALL' : headerTermId;
 
   useEffect(() => {
     const tab = searchParams.get('tab');
@@ -835,6 +845,12 @@ const TbmThesisManagement = () => {
   }, []);
 
   const fetchTheses = useCallback(async () => {
+    if (termLoading) return;
+    if (!effectiveThesisTermId) {
+      setTheses([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const isMultiSectionTab = activeMainTab === 'COUNCIL_REVIEWER' || activeMainTab === 'PRIVATE_REVIEWER';
@@ -843,7 +859,7 @@ const TbmThesisManagement = () => {
         limit: isMultiSectionTab ? 200 : limit,
         status: isMultiSectionTab ? '' : (status === 'ALL' ? '' : status),
         search,
-        academicTermId: currentTerm?._id,
+        academicTermId: effectiveThesisTermId,
       };
       const res = await thesisApi.getAll(params);
       if (res.success) {
@@ -860,7 +876,7 @@ const TbmThesisManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, status, search, currentTerm?._id, activeMainTab, showToast]);
+  }, [page, limit, status, search, effectiveThesisTermId, termLoading, activeMainTab, showToast]);
 
   useEffect(() => {
     fetchTheses();
@@ -1257,19 +1273,39 @@ const TbmThesisManagement = () => {
             {item.status !== 'REJECTED' &&
               item.status !== 'PENDING_TBM_APPROVAL' &&
               item.status !== 'PENDING_SUPERVISOR_APPROVAL' &&
-              item.status !== 'COMPLETED' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedThesis(item);
-                    setAssignReviewersOpen(true);
-                  }}
-                  className="p-1.5 text-[#123891] hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                  title="Phân công phản biện"
-                >
-                  <UserCheck className="w-4 h-4" />
-                </button>
-              )}
+              item.status !== 'COMPLETED' && (() => {
+                const itemTermId = item.academicTermId?._id || item.academicTermId;
+                const matchedTerm = Array.isArray(terms)
+                  ? terms.find((t) => String(t._id) === String(itemTermId))
+                  : null;
+                const itemTermClosed =
+                  item.academicTermId?.status === 'CLOSED' ||
+                  matchedTerm?.status === 'CLOSED' ||
+                  (!isPrivateReviewerAllTerms && isReadOnly);
+                return (
+                  <button
+                    type="button"
+                    disabled={itemTermClosed}
+                    onClick={() => {
+                      if (itemTermClosed) return;
+                      setSelectedThesis(item);
+                      setAssignReviewersOpen(true);
+                    }}
+                    className={`p-1.5 rounded-lg transition ${
+                      itemTermClosed
+                        ? 'text-slate-300 cursor-not-allowed'
+                        : 'text-[#123891] hover:bg-blue-50 cursor-pointer'
+                    }`}
+                    title={
+                      itemTermClosed
+                        ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
+                        : 'Phân công phản biện'
+                    }
+                  >
+                    <UserCheck className="w-4 h-4" />
+                  </button>
+                );
+              })()}
 
             <button
               type="button"
@@ -2572,22 +2608,45 @@ const TbmThesisManagement = () => {
                 </select>
               ) : (
                 <select
-                  value={status}
+                  value={isPrivateReviewerAllTerms ? 'ALL' : headerTermId}
+                  disabled={termLoading || !Array.isArray(terms) || terms.length === 0}
                   onChange={(e) => {
-                    setStatus(e.target.value);
-                    setPage(1);
+                    const nextTermId = e.target.value;
+                    if (nextTermId === 'ALL') {
+                      setPrivateReviewerAllForHeaderTermId(headerTermId);
+                    } else if (nextTermId) {
+                      setPrivateReviewerAllForHeaderTermId(null);
+                      if (nextTermId !== headerTermId) {
+                        setCurrentTerm(nextTermId);
+                      }
+                    }
                   }}
-                  className="w-full md:w-auto px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer"
+                  aria-label="Chọn học kỳ"
+                  className="w-full md:w-auto min-w-[230px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer disabled:opacity-60"
                 >
-                  <option value="ALL">Tất cả trạng thái</option>
-                  <option value="PENDING_TBM_APPROVAL">PENDING_TBM_APPROVAL (Chờ duyệt)</option>
-                  <option value="APPROVED">APPROVED (Đã duyệt đề tài)</option>
-                  <option value="ASSIGNED_REVIEWERS">ASSIGNED_REVIEWERS (Đã phân phản biện)</option>
-                  <option value="IN_PROGRESS">IN_PROGRESS (Đang thực hiện)</option>
-                  <option value="SUBMITTED">SUBMITTED (Đã nộp bài)</option>
-                  <option value="GRADED">GRADED (Đã chấm điểm)</option>
-                  <option value="REJECTED">REJECTED (Đã từ chối)</option>
-                  <option value="COMPLETED">COMPLETED (Hoàn thành)</option>
+                  {termLoading ? (
+                    <option value="">Đang tải học kỳ...</option>
+                  ) : (
+                    <>
+                      {!headerTermId && !isPrivateReviewerAllTerms && (
+                        <option value="" disabled>
+                          Chưa có học kỳ ACTIVE — Chọn học kỳ
+                        </option>
+                      )}
+                      <option value="ALL">Tất cả học kỳ</option>
+                      {Array.isArray(terms) &&
+                        terms.map((t) => (
+                          <option key={t._id} value={t._id}>
+                            {t.name} ({t.academicYear}) •{' '}
+                            {t.status === 'ACTIVE'
+                              ? 'Đang diễn ra'
+                              : t.status === 'CLOSED'
+                                ? 'Đã đóng'
+                                : 'Sắp diễn ra'}
+                          </option>
+                        ))}
+                    </>
+                  )}
                 </select>
               )}
             </div>
@@ -2627,10 +2686,16 @@ const TbmThesisManagement = () => {
                     {/* Nút Tự động phân công theo lĩnh vực */}
                     <button
                       type="button"
-                      disabled={autoAssigningReviewers || unassignedReviewerTheses.length === 0}
+                      disabled={isPrivateReviewerAllTerms || isReadOnly || autoAssigningReviewers || unassignedReviewerTheses.length === 0}
                       onClick={handleAutoAssignReviewers}
                       className="inline-flex items-center justify-center px-4 py-2.5 bg-[#123891] hover:bg-[#102d7d] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-xs hover:shadow transition cursor-pointer shrink-0"
-                      title="Tự động tìm kiếm và ghép nối giảng viên cùng lĩnh vực (tối đa 5 đề tài/GV, không trùng GVHD)"
+                      title={
+                        isPrivateReviewerAllTerms
+                          ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để tự động phân công phản biện'
+                          : isReadOnly
+                            ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
+                            : 'Tự động tìm kiếm và ghép nối giảng viên cùng lĩnh vực (tối đa 5 đề tài/GV, không trùng GVHD)'
+                      }
                     >
                       <span>{autoAssigningReviewers ? 'Đang phân công...' : 'Tự động phân công theo lĩnh vực'}</span>
                     </button>

@@ -24,12 +24,16 @@ const StatusBadge = ({
     SUBMITTED: 'Đã nộp',
     GRADED: 'Đã chấm điểm',
     COMPLETED: 'Hoàn thành',
+    CONFIRMED: 'Đã xác nhận',
+    DRAFT: 'Điểm nháp',
+    UNASSESSED: 'Chưa đánh giá',
+    INCONSISTENT: 'Cần đồng bộ trạng thái',
     REJECTED: 'Từ chối',
     ACTIVE: 'Hoạt động',
     INACTIVE: 'Tạm ngưng',
   };
 
-  if (variant === 'success' || status === 'ACTIVE' || status === 'APPROVED' || status === true) {
+  if (variant === 'success' || status === 'ACTIVE' || status === 'APPROVED' || status === 'CONFIRMED' || status === true) {
     badgeStyles = 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
     dotColor = 'bg-emerald-500';
   } else if (variant === 'danger' || status === 'INACTIVE' || status === 'REJECTED' || status === false) {
@@ -47,10 +51,10 @@ const StatusBadge = ({
   } else if (status === 'PENDING_SUPERVISOR_ACCEPTANCE') {
     badgeStyles = 'bg-blue-50 text-[#102d7d] border-blue-200/80';
     dotColor = 'bg-[#123891]';
-  } else if (variant === 'warning' || status === 'PENDING' || status === 'PENDING_TBM_APPROVAL') {
+  } else if (variant === 'warning' || status === 'PENDING' || status === 'PENDING_TBM_APPROVAL' || status === 'INCONSISTENT') {
     badgeStyles = 'bg-amber-50 text-amber-700 border-amber-200/80';
     dotColor = 'bg-amber-500';
-  } else if (variant === 'info' || status === 'INTERNING' || status === 'IN_PROGRESS') {
+  } else if (variant === 'info' || status === 'INTERNING' || status === 'IN_PROGRESS' || status === 'DRAFT') {
     badgeStyles = 'bg-sky-50 text-sky-700 border-sky-200/80';
     dotColor = 'bg-sky-500';
   } else if (variant === 'purple' || status === 'COMPLETED' || status === 'GRADED' || status === 'ASSIGNED_REVIEWERS') {

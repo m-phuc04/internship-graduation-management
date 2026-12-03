@@ -13,6 +13,19 @@ const evaluationSchema = new mongoose.Schema(
       required: [true, "Đối tượng đánh giá là bắt buộc"],
     },
 
+    academicTermId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AcademicTerm",
+      default: null,
+      index: true,
+    },
+
+    studentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Student",
+      default: null,
+    },
+
     evaluationRequestId: {
       type: mongoose.Schema.Types.ObjectId,
       default: null,
@@ -33,7 +46,7 @@ const evaluationSchema = new mongoose.Schema(
 
     evaluatorRole: {
       type: String,
-      enum: ["LECTURER", "REVIEWER"],
+      enum: ["LECTURER", "REVIEWER", "TBM"],
       required: [true, "Vai trò người đánh giá là bắt buộc"],
     },
 
@@ -41,7 +54,44 @@ const evaluationSchema = new mongoose.Schema(
       type: Number,
       min: [0, "Điểm không được nhỏ hơn 0"],
       max: [10, "Điểm không được lớn hơn 10"],
-      required: [true, "Điểm đánh giá là bắt buộc"],
+      default: null,
+    },
+
+    // Điểm độc lập cho hồ sơ nhóm SV1/SV2 (nếu có)
+    student1Score: {
+      type: Number,
+      min: [0, "Điểm không được nhỏ hơn 0"],
+      max: [10, "Điểm không được lớn hơn 10"],
+      default: null,
+    },
+    student2Score: {
+      type: Number,
+      min: [0, "Điểm không được nhỏ hơn 0"],
+      max: [10, "Điểm không được lớn hơn 10"],
+      default: null,
+    },
+    student1Status: {
+      type: String,
+      enum: ["UNGRADED", "DRAFT", "PUBLISHED"],
+      default: "UNGRADED",
+    },
+    student2Status: {
+      type: String,
+      enum: ["UNGRADED", "DRAFT", "PUBLISHED"],
+      default: "UNGRADED",
+    },
+    student1PublishedAt: { type: Date, default: null },
+    student1PublishedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    student2PublishedAt: { type: Date, default: null },
+    student2PublishedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    lastEditedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    lastEditedAt: {
+      type: Date,
+      default: null,
     },
 
     comments: {
@@ -174,7 +224,7 @@ const evaluationSchema = new mongoose.Schema(
       },
     ],
 
-    // Lịch sử lưu vết chỉnh sửa điểm đánh giá (Yêu cầu Prompt 2)
+    // Lịch sử lưu vết chỉnh sửa, công bố và điều chỉnh điểm đánh giá
     editHistory: [
       {
         editedBy: {
@@ -182,17 +232,39 @@ const evaluationSchema = new mongoose.Schema(
           ref: "User",
           required: true,
         },
+        performedRole: {
+          type: String,
+          default: "TBM",
+        },
+        studentId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Student",
+          default: null,
+        },
+        studentIndex: {
+          type: Number,
+          enum: [1, 2],
+          default: 1,
+        },
         editedAt: {
           type: Date,
           default: Date.now,
         },
         previousScore: {
           type: Number,
-          required: true,
+          default: null,
         },
         newScore: {
           type: Number,
-          required: true,
+          default: null,
+        },
+        previousStatus: {
+          type: String,
+          default: null,
+        },
+        newStatus: {
+          type: String,
+          default: null,
         },
         previousComments: {
           type: String,
@@ -202,9 +274,14 @@ const evaluationSchema = new mongoose.Schema(
           type: String,
           default: null,
         },
+        reason: {
+          type: String,
+          trim: true,
+          default: null,
+        },
         action: {
           type: String,
-          enum: ["CREATE", "UPDATE"],
+          enum: ["CREATE", "UPDATE", "SAVE_DRAFT", "CONFIRM_PUBLISH", "ADJUST_PUBLISHED"],
           default: "UPDATE",
         },
       },

@@ -155,11 +155,11 @@ router.patch(
   internshipController.updatePretestStatus,
 );
 
-// GVGS: Đánh giá và chấm điểm thực tập
+// TBM: Nhập và lưu điểm nháp thực tập (CHỈ TBM)
 router.post(
   "/:id/grade",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   (req, res, next) => {
     req.body.internshipId = req.params.id;
     return evaluationController.gradeInternship(req, res, next);
@@ -169,18 +169,18 @@ router.post(
 router.put(
   "/:id/grade",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   (req, res, next) => {
     req.body.internshipId = req.params.id;
     return evaluationController.gradeInternship(req, res, next);
   },
 );
 
-// GVGS / TBM / Admin: Hoàn thành thực tập và khóa đánh giá vĩnh viễn
+// TBM: Hoàn thành thực tập và khóa đánh giá (CHỈ TBM)
 router.patch(
   "/:id/complete",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM", "ADMIN"),
+  authorizeRoles("TBM"),
   internshipController.completeInternship,
 );
 
