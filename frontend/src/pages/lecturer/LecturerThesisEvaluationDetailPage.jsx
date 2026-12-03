@@ -199,7 +199,7 @@ const LecturerThesisEvaluationDetailPage = () => {
             setGradingPeriodInfo({
               hasPeriods: false,
               isActive: false,
-              statusText: 'Chưa tạo thời gian nhập điểm KLTN. Chưa thể chấm điểm.',
+              statusText: 'Chưa mở đợt nhập điểm KLTN. Chưa thể chấm điểm.',
               period: null,
             });
           } else {
@@ -211,28 +211,28 @@ const LecturerThesisEvaluationDetailPage = () => {
               setGradingPeriodInfo({
                 hasPeriods: true,
                 isActive: true,
-                statusText: `Đợt nhập điểm "${active.name}" đang mở (đến ${new Date(active.endDate).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })})`,
+                statusText: '',
                 period: active,
               });
             } else if (upcoming) {
               setGradingPeriodInfo({
                 hasPeriods: true,
                 isActive: false,
-                statusText: `Đợt nhập điểm "${upcoming.name}" chưa bắt đầu (bắt đầu lúc ${new Date(upcoming.startDate).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })})`,
+                statusText: 'Đợt nhập điểm KLTN chưa mở. Chưa thể chấm điểm.',
                 period: upcoming,
               });
             } else if (expired.length > 0) {
               setGradingPeriodInfo({
                 hasPeriods: true,
                 isActive: false,
-                statusText: 'Đã hết thời gian nhập điểm KLTN. Không thể chấm điểm.',
+                statusText: 'Đợt nhập điểm KLTN đã đóng. Không thể chấm điểm.',
                 period: expired[0],
               });
             } else {
               setGradingPeriodInfo({
                 hasPeriods: false,
                 isActive: false,
-                statusText: 'Chưa tạo thời gian nhập điểm KLTN. Chưa thể chấm điểm.',
+                statusText: 'Chưa mở đợt nhập điểm KLTN. Chưa thể chấm điểm.',
                 period: null,
               });
             }
@@ -1286,7 +1286,7 @@ const LecturerThesisEvaluationDetailPage = () => {
 
             {/* Current Role Banner & Grading Period Notice */}
             <div className="space-y-3">
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2.5">
                   <Award className="w-5 h-5 text-[#123891]" />
                   <span className="font-bold text-slate-900 text-sm">{roleTitle}</span>
@@ -1296,15 +1296,10 @@ const LecturerThesisEvaluationDetailPage = () => {
                 </span>
               </div>
 
-              {/* Grading Period Banner */}
-              {gradingPeriodInfo.statusText && (
-                <div
-                  className={`p-4 rounded-2xl text-xs flex items-center gap-3 border ${gradingPeriodInfo.isActive
-                      ? 'bg-blue-50 border-blue-200 text-blue-900'
-                      : 'bg-amber-50 border-amber-200 text-amber-900'
-                    }`}
-                >
-                  <Clock className="w-5 h-5 shrink-0 text-blue-600" />
+              {/* Grading Period Banner (chỉ hiển thị thông báo ngắn gọn khi đợt nhập điểm chưa mở hoặc đã đóng) */}
+              {!gradingPeriodInfo.isActive && gradingPeriodInfo.statusText && (
+                <div className="p-4 rounded-2xl text-xs flex items-center gap-3 border bg-amber-50 border-amber-200 text-amber-900">
+                  <Clock className="w-5 h-5 shrink-0 text-amber-600" />
                   <div className="flex-1 font-medium text-xs">{gradingPeriodInfo.statusText}</div>
                 </div>
               )}
