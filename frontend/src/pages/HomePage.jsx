@@ -712,10 +712,10 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
                     <p className="text-[11px] text-slate-500">Sử dụng MSSV và Email sinh viên IUH</p>
                   </div>
 
-                  {/* Mã số sinh viên (MSSV) */}
+                  {/* Mã số sinh viên */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                      MÃ SỐ SINH VIÊN (MSSV) <span className="text-rose-500">*</span>
+                      MÃ SỐ SINH VIÊN <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
                       <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
@@ -723,7 +723,7 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
                         type="text"
                         value={regStudentCode}
                         onChange={(e) => setRegStudentCode(e.target.value)}
-                        placeholder="Ví dụ: 22635201 (8 chữ số)"
+                        placeholder="Mã số sinh viên"
                         maxLength={8}
                         required
                         className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50/70 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#123891] focus:ring-2 focus:ring-blue-200/50 transition"
