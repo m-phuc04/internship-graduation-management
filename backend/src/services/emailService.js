@@ -597,7 +597,7 @@ export const sendStudentRegistrationEmail = async ({
       <p>CỔNG QUẢN LÝ THỰC TẬP DOANH NGHIỆP & KHÓA LUẬN TỐT NGHIỆP</p>
     </div>
     <div class="content">
-      <div class="greeting">Xin chào Tân Sinh viên (MSSV: ${escapeHtml(studentCode)}),</div>
+      <div class="greeting">Xin chào Sinh viên (MSSV: ${escapeHtml(studentCode)}),</div>
       <p style="font-size: 14px; color: #334155;">
         Chúc mừng bạn đã đăng ký tài khoản thành công trên Hệ thống Quản lý Thực tập Doanh nghiệp và Khóa luận Tốt nghiệp (TTDN/KLTN) IUH.
       </p>
@@ -643,7 +643,7 @@ export const sendStudentRegistrationEmail = async ({
   const textContent = `
 [KHOA CNTT - ĐH CÔNG NGHIỆP TP.HCM] THÔNG TIN TÀI KHOẢN HỆ THỐNG QUẢN LÝ TTDN/KLTN IUH
 
-Xin chào Tân Sinh viên (MSSV: ${studentCode}),
+Xin chào Sinh viên (MSSV: ${studentCode}),
 
 Chúc mừng bạn đã đăng ký tài khoản thành công trên Hệ thống Quản lý Thực tập Doanh nghiệp và Khóa luận Tốt nghiệp IUH.
 
