@@ -760,7 +760,11 @@ const getAllThesesForTbm = async ({
   status = "",
   academicTermId = "",
 }) => {
-  const scope = await resolveTargetTerm(academicTermId);
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: true,
+    userRole: "TBM",
+    allowedAllRoles: ["ADMIN", "TBM"],
+  });
   const query = { ...termFilter(scope) };
 
   if (status && status !== "ALL") {
