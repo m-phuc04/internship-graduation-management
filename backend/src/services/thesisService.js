@@ -7543,12 +7543,13 @@ const cancelGroupRegistrationByStudent1 = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  await assertDocTermWritable(thesis, "hủy đăng ký nhóm khóa luận", { requireActive: true });
-  assertThesisEditableByStudent(thesis, student._id);
-
-  if (thesis.studentId._id.toString() !== student1._id.toString()) {
+  const thesisStudent1Id = thesis.studentId?._id?.toString() || thesis.studentId?.toString();
+  if (!thesisStudent1Id || thesisStudent1Id !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm (SV1) mới có quyền hủy đăng ký nhóm", 403);
   }
+
+  await assertDocTermWritable(thesis, "hủy đăng ký nhóm khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student1._id);
 
   const NON_CANCELLABLE_STATUSES = [
     "APPROVED",
@@ -7599,12 +7600,27 @@ const cancelGroupRegistrationByStudent1 = async (thesisId, userId) => {
 
   // If thesis was created from Topic, release the Topic FIFO slot
   if (thesis.topicId) {
-    await ThesisTopic.updateOne(
+    const updatedTopic = await ThesisTopic.updateOne(
       { _id: thesis.topicId, "registeredGroups.thesisId": thesis._id },
       {
         $inc: { currentGroups: -1 },
         $pull: { registeredGroups: { thesisId: thesis._id } },
       }
+    );
+
+    if (updatedTopic.matchedCount === 0) {
+      await ThesisTopic.updateOne(
+        { _id: thesis.topicId, "registeredGroups.studentId": student1._id },
+        {
+          $inc: { currentGroups: -1 },
+          $pull: { registeredGroups: { studentId: student1._id } },
+        }
+      );
+    }
+
+    await ThesisTopic.updateOne(
+      { _id: thesis.topicId, currentGroups: { $lt: 0 } },
+      { $set: { currentGroups: 0 } }
     );
   }
 
@@ -7648,12 +7664,13 @@ const removeStudent2ByStudent1 = async (thesisId, userId) => {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  await assertDocTermWritable(thesis, "xóa thành viên khỏi nhóm khóa luận", { requireActive: true });
-  assertThesisEditableByStudent(thesis, student._id);
-
-  if (thesis.studentId._id.toString() !== student1._id.toString()) {
+  const thesisStudent1Id = thesis.studentId?._id?.toString() || thesis.studentId?.toString();
+  if (!thesisStudent1Id || thesisStudent1Id !== student1._id.toString()) {
     throw new AppError("Chỉ có trưởng nhóm mới có quyền xóa thành viên", 403);
   }
+
+  await assertDocTermWritable(thesis, "xóa thành viên khỏi nhóm khóa luận", { requireActive: true });
+  assertThesisEditableByStudent(thesis, student1._id);
 
   const NON_CANCELLABLE_STATUSES = [
     "APPROVED",
