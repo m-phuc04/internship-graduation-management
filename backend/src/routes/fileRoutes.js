@@ -20,6 +20,7 @@ import {
   ALLOWED_THESIS_DOCUMENT_STATUSES,
   canStudentAccessThesisDocuments,
 } from "../utils/thesisDocumentAccess.js";
+import { canStudentAccessInternshipDocuments } from "../utils/internshipDocumentAccess.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -261,64 +262,76 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
     if (!doc) return false;
 
     const docType = doc.documentType || "DEPARTMENT";
-    if (docType === "DEPARTMENT") {
-      if (user.role === "STUDENT") {
-        const activeScope = await resolveStudentActiveTerm(null, { required: false });
-        return Boolean(activeScope.termId && sameTerm(doc.academicTermId, activeScope.termId));
-      }
-      return true;
-    }
 
-    if (docType === "GUIDE") {
-      const docSupervisorId = doc.supervisorId?.toString();
-      if (user.role === "LECTURER") {
-        return (
-          doc.uploadedBy?.toString() === user.userId?.toString() ||
-          Boolean(docSupervisorId && docSupervisorId === lecIdStr)
-        );
-      }
-
+    if (user.role === "STUDENT") {
+      // Sinh viên CHỈ được phép xem/tải tài liệu TTDN khi:
+      // 1. Tài liệu thuộc học kỳ ACTIVE hiện tại
+      // 2. Sinh viên có hồ sơ TTDN trong học kỳ ACTIVE, đã được TBM duyệt và phân công GVGS hợp lệ
       const activeScope = await resolveStudentActiveTerm(null, { required: false });
-      if (!activeScope.termId || !sameTerm(doc.academicTermId, activeScope.termId)) return false;
+      if (!activeScope.termId || !sameTerm(doc.academicTermId, activeScope.termId)) {
+        return false;
+      }
 
       const myIntern = await Internship.findOne({
         $or: [{ studentId: student._id }, { secondStudentId: student._id }],
         academicTermId: activeScope.termId,
       })
-        .select("_id lecturerId")
+        .select("_id lecturerId status rejectedAt academicTermId")
+        .sort({ createdAt: -1 })
         .lean();
 
-      const matchesSupervisor = Boolean(
-        myIntern &&
-          myIntern.lecturerId &&
-          docSupervisorId &&
-          docSupervisorId === myIntern.lecturerId.toString()
-      );
-      if (!matchesSupervisor) return false;
-
-      if (doc.scope === "SPECIFIC") {
-        const matchesInternship = Boolean(
-          doc.internshipId && doc.internshipId.toString() === myIntern._id.toString()
-        );
-        const matchesStudent = Boolean(
-          doc.studentId && doc.studentId.toString() === studentIdStr
-        );
-        return matchesInternship || matchesStudent;
+      if (!myIntern || !canStudentAccessInternshipDocuments(myIntern)) {
+        return false;
       }
+
+      const supervisorExists = await Lecturer.exists({ _id: myIntern.lecturerId });
+      if (!supervisorExists) {
+        return false;
+      }
+
+      if (docType === "DEPARTMENT") {
+        return true;
+      }
+
+      if (docType === "GUIDE") {
+        const docSupervisorId = doc.supervisorId?.toString();
+        if (docSupervisorId && docSupervisorId !== myIntern.lecturerId.toString()) {
+          return false;
+        }
+        if (doc.scope === "SPECIFIC") {
+          const matchesInternship = Boolean(
+            doc.internshipId && doc.internshipId.toString() === myIntern._id.toString()
+          );
+          const matchesStudent = Boolean(
+            doc.studentId && doc.studentId.toString() === studentIdStr
+          );
+          return matchesInternship || matchesStudent;
+        }
+        return true;
+      }
+
+      // SUBMISSION: chỉ cho phép tải file thuộc chính hồ sơ TTDN hợp lệ trong học kỳ hiện tại của sinh viên
+      return Boolean(
+        doc.internshipId && doc.internshipId.toString() === myIntern._id.toString()
+      );
+    }
+
+    // Phía LECTURER
+    if (docType === "DEPARTMENT") {
       return true;
     }
 
-    // SUBMISSION
+    if (docType === "GUIDE") {
+      const docSupervisorId = doc.supervisorId?.toString();
+      if (doc.uploadedBy) {
+        return doc.uploadedBy.toString() === user.userId?.toString();
+      }
+      return Boolean(docSupervisorId && docSupervisorId === lecIdStr);
+    }
+
+    // SUBMISSION (LECTURER)
     const internship = doc.internshipId ? await Internship.findById(doc.internshipId).lean() : null;
     if (!internship) return false;
-    if (user.role === "STUDENT") {
-      const isOwner =
-        internship.studentId?.toString() === studentIdStr ||
-        internship.secondStudentId?.toString() === studentIdStr;
-      if (!isOwner) return false;
-      const activeScope = await resolveStudentActiveTerm(null, { required: false });
-      return Boolean(activeScope.termId && sameTerm(internship.academicTermId, activeScope.termId));
-    }
     return internship.lecturerId?.toString() === lecIdStr;
   }
 
