@@ -272,10 +272,10 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
     if (docType === "GUIDE") {
       const docSupervisorId = doc.supervisorId?.toString();
       if (user.role === "LECTURER") {
-        return (
-          doc.uploadedBy?.toString() === user.userId?.toString() ||
-          Boolean(docSupervisorId && docSupervisorId === lecIdStr)
-        );
+        if (doc.uploadedBy) {
+          return doc.uploadedBy.toString() === user.userId?.toString();
+        }
+        return Boolean(docSupervisorId && docSupervisorId === lecIdStr);
       }
 
       const activeScope = await resolveStudentActiveTerm(null, { required: false });

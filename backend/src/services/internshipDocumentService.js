@@ -175,53 +175,57 @@ export const getLecturerSupervisedInternships = async (userId, academicTermId = 
   });
 };
 
-// 2.2 Lấy danh sách tài liệu hướng dẫn do giảng viên tải lên
+// 2.2 Lấy danh sách tài liệu hướng dẫn theo quyền sở hữu & vai trò người đăng nhập
 export const getLecturerGuides = async (
   userId,
   { academicTermId = null, search = "", internshipId = null } = {},
 ) => {
   if (!userId) return [];
+  const user = await User.findById(userId).select("role email").lean();
+  if (!user) return [];
+
   let lecturer = await Lecturer.findOne({ userId });
-  if (!lecturer) {
-    const user = await User.findById(userId);
-    if (user && user.email) {
-      lecturer = await Lecturer.findOne({ email: user.email.toLowerCase() });
-    }
+  if (!lecturer && user.email) {
+    lecturer = await Lecturer.findOne({ email: user.email.toLowerCase() });
   }
 
-  const guideTypeFilter = {
-    documentType: { $in: ["GUIDE", "DEPARTMENT", null] },
-  };
+  const isTbmOrAdmin = user.role === "TBM" || user.role === "ADMIN";
+  const queryConditions = [];
 
-  const queryConditions = [guideTypeFilter];
-
-  if (lecturer) {
-    if (internshipId && internshipId !== "ALL") {
-      queryConditions.push({
-        supervisorId: lecturer._id,
-        internshipId,
-      });
-    } else {
-      queryConditions.push({
-        $or: [
-          { supervisorId: lecturer._id },
-          { uploadedBy: userId },
-          { scope: "ALL" },
-          { supervisorId: null },
-          { documentType: "DEPARTMENT" },
-        ],
-      });
-    }
-  } else {
-    // Quản trị viên (Admin) hoặc Trưởng bộ môn (TBM)
+  if (isTbmOrAdmin) {
+    // TBM / ADMIN: giữ nguyên quyền quản lý tài liệu của TBM/Khoa và tài liệu do chính TBM tải lên
     queryConditions.push({
-      $or: [
-        { scope: "ALL" },
+      documentType: { $in: ["GUIDE", "DEPARTMENT", null] },
+    });
+
+    if (internshipId && internshipId !== "ALL") {
+      queryConditions.push({ internshipId });
+    } else {
+      const tbmOrClauses = [
+        { uploadedBy: userId },
         { supervisorId: null },
         { documentType: "DEPARTMENT" },
-        { uploadedBy: userId },
-      ],
-    });
+      ];
+      if (lecturer) {
+        tbmOrClauses.push({ supervisorId: lecturer._id });
+      }
+      queryConditions.push({ $or: tbmOrClauses });
+    }
+  } else {
+    // Giảng viên (LECTURER): CHỈ hiển thị tài liệu hướng dẫn (GUIDE) do chính giảng viên đang đăng nhập tải lên
+    // Không hiển thị tài liệu do TBM hoặc giảng viên khác tải lên
+    queryConditions.push({ documentType: "GUIDE" });
+
+    const ownerClauses = [{ uploadedBy: userId }];
+    if (lecturer) {
+      // Tương thích dữ liệu cũ nếu thiếu uploadedBy nhưng thuộc đúng supervisorId của giảng viên này
+      ownerClauses.push({ supervisorId: lecturer._id, uploadedBy: null });
+    }
+    queryConditions.push({ $or: ownerClauses });
+
+    if (internshipId && internshipId !== "ALL") {
+      queryConditions.push({ internshipId });
+    }
   }
 
   const scope = await resolveTargetTerm(academicTermId);
@@ -252,6 +256,7 @@ export const getLecturerGuides = async (
       ],
       select: "position studentId companyId",
     })
+    .populate("uploadedBy", "fullName email role")
     .populate("academicTermId", "termName code")
     .sort({ createdAt: -1 });
 
@@ -410,10 +415,13 @@ export const updateLecturerGuide = async (
     throw new AppError("Không tìm thấy tài liệu cần cập nhật", 404);
   }
 
-  const isOwner =
-    (lecturer && doc.supervisorId?.toString() === lecturer._id.toString()) ||
-    (doc.uploadedBy && doc.uploadedBy.toString() === userId.toString()) ||
-    (user && (user.role === "ADMIN" || user.role === "TBM"));
+  const isTbmOrAdmin = Boolean(user && (user.role === "ADMIN" || user.role === "TBM"));
+  const isOwner = isTbmOrAdmin
+    ? true
+    : doc.documentType === "GUIDE" &&
+      (doc.uploadedBy
+        ? doc.uploadedBy.toString() === userId.toString()
+        : Boolean(lecturer && doc.supervisorId?.toString() === lecturer._id.toString()));
 
   if (!isOwner) {
     throw new AppError("Bạn không có quyền chỉnh sửa tài liệu này", 403);
@@ -486,10 +494,13 @@ export const deleteLecturerGuide = async (id, userId) => {
     throw new AppError("Không tìm thấy tài liệu cần xóa", 404);
   }
 
-  const isOwner =
-    (lecturer && doc.supervisorId?.toString() === lecturer._id.toString()) ||
-    (doc.uploadedBy && doc.uploadedBy.toString() === userId.toString()) ||
-    (user && (user.role === "ADMIN" || user.role === "TBM"));
+  const isTbmOrAdmin = Boolean(user && (user.role === "ADMIN" || user.role === "TBM"));
+  const isOwner = isTbmOrAdmin
+    ? true
+    : doc.documentType === "GUIDE" &&
+      (doc.uploadedBy
+        ? doc.uploadedBy.toString() === userId.toString()
+        : Boolean(lecturer && doc.supervisorId?.toString() === lecturer._id.toString()));
 
   if (!isOwner) {
     throw new AppError("Bạn không có quyền xóa tài liệu này", 403);
@@ -572,7 +583,13 @@ export const getLecturerSubmissions = async (
 
   if (internshipId && internshipId !== "ALL") {
     const allowed = supervisedInternshipIds.some((id) => String(id) === String(internshipId));
-    submissionQuery.internshipId = allowed ? internshipId : { $in: [] };
+    if (!allowed) {
+      throw new AppError(
+        "Bạn không có quyền xem tài liệu của sinh viên không thuộc danh sách giám sát của bạn",
+        403,
+      );
+    }
+    submissionQuery.internshipId = internshipId;
   }
 
   let submissions = await InternshipDocument.find(submissionQuery)
