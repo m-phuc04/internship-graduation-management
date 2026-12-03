@@ -1445,7 +1445,7 @@ const LecturerThesisEvaluationDetailPage = () => {
                 <button
                   type="submit"
                   disabled={submitting || isFormLocked}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer text-xs"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white font-bold rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer text-xs"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{submitting ? 'Đang lưu...' : 'Lưu'}</span>
