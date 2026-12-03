@@ -16,6 +16,10 @@ import ThesisProgress from "../models/ThesisProgress.js";
 import ThesisDocument from "../models/ThesisDocument.js";
 import Council from "../models/Council.js";
 import { resolveStudentActiveTerm, sameTerm } from "../utils/termGuard.js";
+import {
+  ALLOWED_THESIS_DOCUMENT_STATUSES,
+  canStudentAccessThesisDocuments,
+} from "../utils/thesisDocumentAccess.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -353,13 +357,16 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
       const myThesis = await Thesis.findOne({
         $or: [{ studentId: student._id }, { secondStudentId: student._id }],
         academicTermId: activeScope.termId,
+        status: { $in: ALLOWED_THESIS_DOCUMENT_STATUSES },
       })
-        .select("_id supervisorId")
+        .select("_id supervisorId status secondStudentId student2Status")
+        .sort({ updatedAt: -1 })
         .lean();
 
+      if (!myThesis || !canStudentAccessThesisDocuments(myThesis)) return false;
+
       const matchesSupervisor = Boolean(
-        myThesis &&
-          myThesis.supervisorId &&
+        myThesis.supervisorId &&
           docSupervisorId &&
           docSupervisorId === myThesis.supervisorId.toString()
       );
@@ -385,6 +392,7 @@ const authorizeFileAccess = async (folder, fileUrl, user) => {
         thesis.studentId?.toString() === studentIdStr ||
         thesis.secondStudentId?.toString() === studentIdStr;
       if (!isOwner) return false;
+      if (!canStudentAccessThesisDocuments(thesis)) return false;
       const activeScope = await resolveStudentActiveTerm(null, { required: false });
       return Boolean(activeScope.termId && sameTerm(thesis.academicTermId, activeScope.termId));
     }

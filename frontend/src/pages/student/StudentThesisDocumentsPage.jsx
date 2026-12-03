@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
+import thesisApi from '../../api/thesisApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { useToast } from '../../context/ToastContext';
 import SearchInput from '../../components/common/SearchInput';
@@ -24,7 +25,109 @@ import {
   UserCheck,
   GraduationCap,
   X,
+  Clock,
+  XCircle,
 } from 'lucide-react';
+
+const ALLOWED_THESIS_DOCUMENT_STATUSES = [
+  'APPROVED',
+  'ASSIGNED_REVIEWERS',
+  'IN_PROGRESS',
+  'SUBMITTED',
+  'GRADED',
+  'COMPLETED',
+];
+
+const getThesisDocumentAccessState = (thesis) => {
+  if (!thesis) {
+    return {
+      allowed: false,
+      variant: 'empty',
+      title: 'Bạn chưa có đề tài khóa luận',
+      message:
+        'Sau khi đăng ký và được Giảng viên hướng dẫn duyệt đề tài, bạn sẽ sử dụng được chức năng tài liệu và nộp file tại đây.',
+    };
+  }
+
+  const status = thesis.status;
+
+  if (status === 'PENDING_SUPERVISOR_APPROVAL' || status === 'PENDING_SUPERVISOR_ACCEPTANCE') {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Đề tài đang chờ Giảng viên hướng dẫn duyệt',
+      message:
+        'Đề tài đang chờ Giảng viên hướng dẫn duyệt. Bạn có thể sử dụng chức năng tài liệu và nộp file sau khi đề tài được duyệt.',
+    };
+  }
+
+  if (status === 'WAITING_FOR_STUDENT2_CONFIRMATION') {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Đề tài đang chờ Sinh viên 2 xác nhận',
+      message:
+        'Đề tài đang chờ Sinh viên 2 xác nhận tham gia nhóm. Bạn chỉ có thể sử dụng chức năng tài liệu và nộp file sau khi đề tài được Giảng viên hướng dẫn duyệt.',
+    };
+  }
+
+  if (status === 'WAITING_FOR_SUPERVISOR_REQUEST') {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Nhóm chưa gửi yêu cầu duyệt đến GVHD',
+      message:
+        'Nhóm chưa gửi yêu cầu đến Giảng viên hướng dẫn. Bạn chỉ có thể sử dụng chức năng tài liệu và nộp file sau khi đề tài được duyệt.',
+    };
+  }
+
+  if (status === 'PENDING_TBM_APPROVAL') {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Đề tài đang chờ Trưởng bộ môn duyệt',
+      message:
+        'Đề tài đang chờ Trưởng bộ môn duyệt. Bạn chỉ có thể sử dụng chức năng tài liệu và nộp file sau khi đề tài được duyệt.',
+    };
+  }
+
+  if (status === 'REJECTED' || status === 'CANCELLED') {
+    return {
+      allowed: false,
+      variant: 'rejected',
+      title: 'Đề tài đã bị từ chối hoặc không còn hiệu lực',
+      message:
+        'Đề tài khóa luận của bạn đã bị từ chối hoặc không còn hiệu lực. Bạn không thể truy cập tài liệu hoặc nộp file cho đề tài này.',
+    };
+  }
+
+  if (!ALLOWED_THESIS_DOCUMENT_STATUSES.includes(status)) {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Chưa thể truy cập tài liệu khóa luận',
+      message:
+        'Hồ sơ khóa luận chưa ở trạng thái được phép sử dụng chức năng tài liệu và nộp file.',
+    };
+  }
+
+  if (thesis.secondStudentId && thesis.student2Status && thesis.student2Status !== 'ACCEPTED') {
+    return {
+      allowed: false,
+      variant: 'pending',
+      title: 'Sinh viên 2 chưa xác nhận tham gia nhóm',
+      message:
+        'Sinh viên 2 chưa xác nhận tham gia nhóm đề tài. Không thể sử dụng chức năng tài liệu và nộp file.',
+    };
+  }
+
+  return {
+    allowed: true,
+    variant: 'allowed',
+    title: '',
+    message: '',
+  };
+};
 
 const formatFileSize = (bytes) => {
   if (!bytes || bytes === 0) return '0 B';
@@ -77,6 +180,8 @@ const StudentThesisDocumentsPage = () => {
   const [activeTab, setActiveTab] = useState('GUIDES'); // 'GUIDES' | 'SUBMISSIONS'
 
   // Data states
+  const [thesisInfo, setThesisInfo] = useState(null);
+  const [accessState, setAccessState] = useState(() => getThesisDocumentAccessState(null));
   const [guidesData, setGuidesData] = useState({
     hasThesis: false,
     thesis: null,
@@ -85,6 +190,8 @@ const StudentThesisDocumentsPage = () => {
   });
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const canAccessDocuments = Boolean(accessState.allowed);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -115,6 +222,19 @@ const StudentThesisDocumentsPage = () => {
       }
     } catch (err) {
       if (reqId !== fetchReqRef.current) return;
+      if (err?.response?.status === 403 || err?.errorCode === 'THESIS_DOCUMENTS_LOCKED') {
+        setGuidesData({ hasThesis: false, thesis: null, supervisor: null, documents: [] });
+        setSubmissions([]);
+        setSubmitModalOpen(false);
+        setDeleteModalOpen(false);
+        setAccessState({
+          allowed: false,
+          variant: 'pending',
+          title: 'Chưa thể truy cập tài liệu khóa luận',
+          message: err.response?.data?.message || err.message || 'Đề tài chưa được duyệt để truy cập tài liệu.',
+        });
+        return;
+      }
       showToast(err.message || 'Không thể tải tài liệu hướng dẫn khóa luận', 'error');
     }
   }, [currentTerm?._id, search, showToast]);
@@ -132,13 +252,21 @@ const StudentThesisDocumentsPage = () => {
       }
     } catch (err) {
       if (reqId !== fetchReqRef.current) return;
+      if (err?.response?.status === 403 || err?.errorCode === 'THESIS_DOCUMENTS_LOCKED') {
+        setSubmissions([]);
+        return;
+      }
       showToast(err.message || 'Không thể tải danh sách file đã nộp', 'error');
     }
   }, [currentTerm?._id, showToast]);
 
   useEffect(() => {
+    setThesisInfo(null);
+    setAccessState(getThesisDocumentAccessState(null));
     setGuidesData({ hasThesis: false, thesis: null, supervisor: null, documents: [] });
     setSubmissions([]);
+    setSubmitModalOpen(false);
+    setDeleteModalOpen(false);
   }, [currentTerm?._id]);
 
   const loadData = useCallback(async () => {
@@ -149,16 +277,46 @@ const StudentThesisDocumentsPage = () => {
     }
     const reqId = ++fetchReqRef.current;
     setLoading(true);
-    await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
-    if (reqId === fetchReqRef.current) setLoading(false);
-  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions]);
+    try {
+      // Luôn lấy trạng thái hồ sơ KLTN mới nhất từ Backend trước khi cho phép truy cập tài liệu
+      const thesisRes = await thesisApi.getMyThesis({
+        academicTermId: currentTerm._id,
+      });
+      if (reqId !== fetchReqRef.current) return;
+
+      const latestThesis = thesisRes?.success ? thesisRes.data || null : null;
+      setThesisInfo(latestThesis);
+
+      const nextAccess = getThesisDocumentAccessState(latestThesis);
+      setAccessState(nextAccess);
+
+      if (!nextAccess.allowed) {
+        setGuidesData({ hasThesis: false, thesis: null, supervisor: null, documents: [] });
+        setSubmissions([]);
+        setSubmitModalOpen(false);
+        setDeleteModalOpen(false);
+        return;
+      }
+
+      await Promise.all([fetchGuides(reqId), fetchSubmissions(reqId)]);
+    } catch (err) {
+      if (reqId !== fetchReqRef.current) return;
+      showToast(err.message || 'Không thể tải thông tin hồ sơ khóa luận', 'error');
+    } finally {
+      if (reqId === fetchReqRef.current) setLoading(false);
+    }
+  }, [termLoading, currentTerm?._id, fetchGuides, fetchSubmissions, showToast]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const handleOpenSubmitModal = () => {
-    if (isReadOnly) {
+    if (!canAccessDocuments) {
+      showToast(accessState.message || 'Đề tài chưa được duyệt để nộp tài liệu.', 'warning');
+      return;
+    }
+    if (isReadOnly || guidesData?.isReadOnlyLocked) {
       showToast('Học kỳ đã đóng (chế độ chỉ xem). Không thể nộp thêm tài liệu.', 'warning');
       return;
     }
@@ -169,6 +327,7 @@ const StudentThesisDocumentsPage = () => {
   };
 
   const handleFileChange = (e) => {
+    if (!canAccessDocuments) return;
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 30 * 1024 * 1024) {
@@ -183,6 +342,10 @@ const StudentThesisDocumentsPage = () => {
 
   const handleSubmitFile = async (e) => {
     e.preventDefault();
+    if (!canAccessDocuments) {
+      setFormError(accessState.message || 'Đề tài chưa được duyệt để nộp tài liệu.');
+      return;
+    }
     if (!selectedFile) {
       setFormError('Vui lòng chọn một tệp tài liệu để nộp');
       return;
@@ -197,8 +360,8 @@ const StudentThesisDocumentsPage = () => {
       if (currentTerm?._id) {
         formData.append('academicTermId', currentTerm._id);
       }
-      if (guidesData?.thesis?._id) {
-        formData.append('thesisId', guidesData.thesis._id);
+      if (guidesData?.thesis?._id || thesisInfo?._id) {
+        formData.append('thesisId', guidesData?.thesis?._id || thesisInfo._id);
       }
 
       const res = await thesisDocumentApi.createStudentSubmission(formData);
@@ -215,12 +378,13 @@ const StudentThesisDocumentsPage = () => {
   };
 
   const handleOpenDelete = (doc) => {
+    if (!canAccessDocuments) return;
     setDeletingDoc(doc);
     setDeleteModalOpen(true);
   };
 
   const handleConfirmDelete = async () => {
-    if (!deletingDoc) return;
+    if (!deletingDoc || !canAccessDocuments) return;
     setDeleting(true);
     try {
       const res = await thesisDocumentApi.deleteStudentSubmission(deletingDoc._id);
@@ -228,7 +392,7 @@ const StudentThesisDocumentsPage = () => {
         showToast('Đã gỡ file tài liệu nộp thành công!', 'success');
         setDeleteModalOpen(false);
         setDeletingDoc(null);
-        fetchSubmissions();
+        loadData();
       }
     } catch (err) {
       showToast(err.response?.data?.message || err.message || 'Không thể xóa file', 'error');
@@ -238,12 +402,19 @@ const StudentThesisDocumentsPage = () => {
   };
 
   const handleDownload = async (doc) => {
+    if (!canAccessDocuments) {
+      showToast(accessState.message || 'Đề tài chưa được duyệt để tải tài liệu.', 'warning');
+      return;
+    }
     try {
       await downloadSecuredFile(doc.fileUrl, doc.fileName || 'tai-lieu-khoa-luan');
     } catch (err) {
       showToast(err.response?.data?.message || err.message || 'Không thể tải tài liệu', 'error');
     }
   };
+
+  const displayThesis = guidesData.thesis || thesisInfo;
+  const displaySupervisor = guidesData.supervisor || thesisInfo?.supervisorId;
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -265,20 +436,20 @@ const StudentThesisDocumentsPage = () => {
       </div>
 
       {/* Thesis Info Banner (If student has a thesis) */}
-      {guidesData.thesis && (
+      {displayThesis && (
         <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/70 to-indigo-50/50 border border-blue-200/60 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5">
             <GraduationCap className="w-5 h-5 text-[#123891] shrink-0" />
             <div>
               <span className="text-slate-500">Đề tài: </span>
-              <strong className="text-slate-900 font-bold">{guidesData.thesis.thesisTitle}</strong>
+              <strong className="text-slate-900 font-bold">{displayThesis.thesisTitle}</strong>
             </div>
           </div>
-          {guidesData.supervisor && (
+          {displaySupervisor && (
             <div className="flex items-center gap-2 text-slate-600 shrink-0">
               <UserCheck className="w-4 h-4 text-emerald-600" />
               <span>
-                GVHD: <strong>{formatLecturerDisplay(guidesData.supervisor.academicTitle, guidesData.supervisor.userId?.fullName || guidesData.supervisor.fullName)}</strong>
+                GVHD: <strong>{formatLecturerDisplay(displaySupervisor.academicTitle, displaySupervisor.userId?.fullName || displaySupervisor.fullName)}</strong>
               </span>
             </div>
           )}
@@ -286,8 +457,59 @@ const StudentThesisDocumentsPage = () => {
       )}
 
       {/* Banner thông báo chế độ chỉ xem khi đã hoàn thành và công bố kết quả */}
-      {Boolean(guidesData?.isReadOnlyLocked) && <ReadOnlyLockedBanner />}
+      {canAccessDocuments && Boolean(guidesData?.isReadOnlyLocked) && <ReadOnlyLockedBanner />}
 
+      {/* Kiểm tra trạng thái hồ sơ trước khi render khu vực tài liệu & nộp file */}
+      {loading ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-6">
+          <LoadingSkeleton rows={4} cols={4} />
+        </div>
+      ) : !canAccessDocuments ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+          {accessState.variant === 'empty' ? (
+            <EmptyState
+              icon={GraduationCap}
+              title={accessState.title}
+              description={accessState.message}
+            />
+          ) : (
+            <div className="p-6 sm:p-10 text-center max-w-xl mx-auto space-y-4">
+              <div
+                className={`w-14 h-14 rounded-2xl mx-auto flex items-center justify-center ${
+                  accessState.variant === 'rejected'
+                    ? 'bg-rose-50 text-rose-600 border border-rose-200/70'
+                    : 'bg-amber-50 text-amber-600 border border-amber-200/70'
+                }`}
+              >
+                {accessState.variant === 'rejected' ? (
+                  <XCircle className="w-7 h-7" />
+                ) : (
+                  <Clock className="w-7 h-7" />
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                  {accessState.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  {accessState.message}
+                </p>
+              </div>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={loadData}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-[#123891] bg-blue-50 hover:bg-blue-100 border border-blue-200/70 transition cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>Kiểm tra lại trạng thái</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Tabs Switcher */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-scrollbar">
         <button
@@ -535,7 +757,8 @@ const StudentThesisDocumentsPage = () => {
               )}
 
               <button
-                onClick={fetchSubmissions}
+                type="button"
+                onClick={loadData}
                 className="p-2 text-slate-500 hover:text-[#102d7d] hover:bg-blue-50 rounded-xl transition cursor-pointer shrink-0 border border-slate-200/60 sm:border-transparent"
                 title="Tải lại danh sách"
               >
@@ -721,9 +944,11 @@ const StudentThesisDocumentsPage = () => {
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* MODAL: NỘP FILE MỚI */}
-      {submitModalOpen && (
+      {canAccessDocuments && submitModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[90vh] animate-in zoom-in-95">
             <div className="px-4 py-3.5 sm:px-6 sm:py-5 bg-[#123891] text-white flex items-center justify-between shrink-0">
@@ -841,7 +1066,7 @@ const StudentThesisDocumentsPage = () => {
       )}
 
       {/* MODAL: XÁC NHẬN GỠ FILE NỘP */}
-      {deleteModalOpen && deletingDoc && (
+      {canAccessDocuments && deleteModalOpen && deletingDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="bg-white rounded-2xl sm:rounded-3xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95">
             <div className="p-4 sm:p-6 text-center space-y-4">
