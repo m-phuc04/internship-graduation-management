@@ -386,19 +386,19 @@ router.get(
   thesisController.getAssignedThesesForLecturer,
 );
 
-// TBM: Đánh dấu sinh viên không đạt độc lập (CHỈ TBM)
+// Giảng viên (GVHD / GVPB / Hội đồng được phân công) & TBM: Đánh dấu sinh viên không đạt độc lập
 router.patch(
   "/:id/fail-student",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   thesisController.markStudentFail,
 );
 
-// TBM: Hủy đánh dấu không đạt cho sinh viên (CHỈ TBM)
+// Giảng viên (GVHD / GVPB / Hội đồng được phân công) & TBM: Hủy đánh dấu không đạt / Mở lại đánh giá cho sinh viên
 router.patch(
   "/:id/unfail-student",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   thesisController.unmarkStudentFail,
 );
 

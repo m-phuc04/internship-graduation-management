@@ -256,6 +256,14 @@ const thesisSchema = new mongoose.Schema(
       student2FailedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Lecturer", default: null },
       student1FailedAt: { type: Date, default: null },
       student2FailedAt: { type: Date, default: null },
+      isStudent1Reopened: { type: Boolean, default: false },
+      isStudent2Reopened: { type: Boolean, default: false },
+      student1ReopenedAt: { type: Date, default: null },
+      student2ReopenedAt: { type: Date, default: null },
+      student1ReopenedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      student2ReopenedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      student1ReopenedStage: { type: String, default: null },
+      student2ReopenedStage: { type: String, default: null },
     },
 
     criteriaEvaluations: [
@@ -376,6 +384,7 @@ const thesisSchema = new mongoose.Schema(
             "REPUBLISH",
             "MARK_FAIL",
             "UNMARK_FAIL",
+            "REGRADE_AFTER_REOPEN",
           ],
           required: true,
         },

@@ -1404,18 +1404,25 @@ const LecturerThesisEvaluationDetailPage = () => {
                               )}
                             </>
                           ) : (
-                            canMarkFail1 && (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestFailStudent(1, thesis.studentId?.userId?.fullName || 'Sinh viên 1')}
-                                disabled={confirmFailDialog.loading}
-                                className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                title="Đánh dấu rớt (0 điểm) cho sinh viên 1"
-                              >
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                                <span>Đánh dấu rớt (0 điểm)</span>
-                              </button>
-                            )
+                            <>
+                              {thesis?.scores?.isStudent1Reopened && (
+                                <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
+                                  Đang mở đánh giá
+                                </span>
+                              )}
+                              {canMarkFail1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestFailStudent(1, thesis.studentId?.userId?.fullName || 'Sinh viên 1')}
+                                  disabled={confirmFailDialog.loading}
+                                  className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Đánh dấu rớt (0 điểm) cho sinh viên 1"
+                                >
+                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>Đánh dấu rớt (0 điểm)</span>
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </div>
@@ -1511,18 +1518,25 @@ const LecturerThesisEvaluationDetailPage = () => {
                               )}
                             </>
                           ) : (
-                            canMarkFail2 && (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestFailStudent(2, thesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
-                                disabled={confirmFailDialog.loading}
-                                className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                title="Đánh dấu rớt (0 điểm) cho sinh viên 2"
-                              >
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                                <span>Đánh dấu rớt (0 điểm)</span>
-                              </button>
-                            )
+                            <>
+                              {thesis?.scores?.isStudent2Reopened && (
+                                <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
+                                  Đang mở đánh giá
+                                </span>
+                              )}
+                              {canMarkFail2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestFailStudent(2, thesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                  disabled={confirmFailDialog.loading}
+                                  className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Đánh dấu rớt (0 điểm) cho sinh viên 2"
+                                >
+                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>Đánh dấu rớt (0 điểm)</span>
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </div>
