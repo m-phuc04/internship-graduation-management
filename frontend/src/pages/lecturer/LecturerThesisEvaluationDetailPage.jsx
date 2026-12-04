@@ -167,7 +167,30 @@ const LecturerThesisEvaluationDetailPage = () => {
       if (res.success && res.data) {
         const t = res.data;
         setThesis(t);
-        loadRoleData(t, activeRoleTab);
+        const isSup = matchesLecturerRef(t?.supervisorId);
+        const isRev1 =
+          matchesLecturerRef(t?.reviewer1Id) ||
+          (Array.isArray(t?.reviewers) &&
+            t.reviewers.some(
+              (r) => matchesLecturerRef(r.lecturerId) && r.isPrivateReviewer,
+            ));
+        const isRev2 =
+          matchesLecturerRef(t?.reviewer2Id) ||
+          (Array.isArray(t?.reviewers) &&
+            t.reviewers.some(
+              (r) => matchesLecturerRef(r.lecturerId) && r.isCouncilReviewer,
+            ));
+        let resolvedRole = activeRoleTab;
+        if (user?.role !== 'TBM' && activeRoleTab === 'SUPERVISOR' && !isSup) {
+          if (isRev1) {
+            resolvedRole = 'REVIEWER1';
+            setActiveRoleTab('REVIEWER1');
+          } else if (isRev2) {
+            resolvedRole = 'REVIEWER2';
+            setActiveRoleTab('REVIEWER2');
+          }
+        }
+        loadRoleData(t, resolvedRole);
 
         const termId = t.academicTermId?._id || t.academicTermId || '';
 

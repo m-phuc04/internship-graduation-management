@@ -3242,11 +3242,10 @@ const gradeThesisByLecturer = async (
   const { role, roleType, score, student1Score, student2Score, comment, userRole } = payload;
   const activeRole = role || roleType || "SUPERVISOR";
 
-  // Chỉ TBM mới được trực tiếp nhập điểm chính thức KLTN
-  if (userRole !== "TBM") {
-    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền nhập điểm Khóa luận tốt nghiệp.", 403, "FORBIDDEN_TBM_ONLY");
+  if (userRole !== "TBM" && userRole !== "LECTURER") {
+    throw new AppError("Bạn không có quyền thực hiện thao tác này", 403, "FORBIDDEN_ROLE");
   }
-  const isAdminOrTbm = true;
+  const isAdminOrTbm = userRole === "TBM";
 
   let lecturer = await Lecturer.findOne({ userId: requestingUserId }).populate(
     "userId",
@@ -3254,15 +3253,21 @@ const gradeThesisByLecturer = async (
   if (!lecturer) {
     lecturer = await Lecturer.findById(requestingUserId).populate("userId");
   }
+  if (!lecturer && !isAdminOrTbm) {
+    throw new AppError("Không tìm thấy thông tin giảng viên", 404);
+  }
 
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
   }
 
-  // Cho phép TBM nhập điểm cho hồ sơ thuộc mọi học kỳ chưa công bố, nhưng KHÓA CỨNG nếu hồ sơ học kỳ cũ đã công bố
+  // Giảng viên chỉ được chấm trong học kỳ chưa đóng (ACTIVE); TBM được phép nhập điểm cho kỳ cũ chưa công bố
   if (!thesis.academicTermId) {
     throw new AppError("Đề tài khóa luận chưa được gắn với học kỳ hợp lệ.", 400, "ACADEMIC_TERM_REQUIRED");
+  }
+  if (!isAdminOrTbm) {
+    await assertDocTermWritable(thesis, "chấm điểm khóa luận");
   }
   await assertThesisNotLockedByOldTerm(thesis, {
     actionName: "chỉnh sửa điểm khóa luận",
@@ -3283,16 +3288,16 @@ const gradeThesisByLecturer = async (
     );
   }
 
-  const s1 =
-    student1Score !== undefined && student1Score !== null && student1Score !== ""
-      ? Number(student1Score)
-      : score !== undefined && score !== null && score !== ""
-      ? Number(score)
-      : null;
-  const s2 =
-    student2Score !== undefined && student2Score !== null && student2Score !== ""
-      ? Number(student2Score)
-      : null;
+  const hasExplicitS1 =
+    student1Score !== undefined && student1Score !== null && student1Score !== "";
+  const hasExplicitS2 =
+    student2Score !== undefined && student2Score !== null && student2Score !== "";
+  const s1 = hasExplicitS1
+    ? Number(student1Score)
+    : !hasExplicitS2 && score !== undefined && score !== null && score !== ""
+    ? Number(score)
+    : null;
+  const s2 = hasExplicitS2 ? Number(student2Score) : null;
 
   if (s1 !== null && (isNaN(s1) || s1 < 0 || s1 > 10)) {
     throw new AppError("Điểm sinh viên 1 phải từ 0 đến 10", 400);
@@ -3380,7 +3385,9 @@ const gradeThesisByLecturer = async (
         400,
       );
     }
-    const isSup = Boolean(lecIdStr && thesis.supervisorId?.toString() === lecIdStr);
+    const isSup = Boolean(
+      lecIdStr && (thesis.supervisorId?._id || thesis.supervisorId)?.toString() === lecIdStr,
+    );
     if (!isAdminOrTbm && !isSup) {
       throw new AppError(
         "Bạn không phải là giảng viên hướng dẫn của đề tài này",
@@ -3409,12 +3416,22 @@ const gradeThesisByLecturer = async (
     }
 
     const requiredCriteria = activeCriteria.filter((c) => c.isRequired !== false);
+    const hasIncomingCriteria =
+      Array.isArray(payload.checkedCriteriaIds) || Array.isArray(payload.criteriaEvaluations);
     const incomingEvaluations = payload.criteriaEvaluations || [];
     const incomingCheckedIds = Array.isArray(payload.checkedCriteriaIds)
       ? payload.checkedCriteriaIds.map((id) => id.toString())
-      : incomingEvaluations
+      : Array.isArray(payload.criteriaEvaluations)
+      ? incomingEvaluations
           .filter((e) => e.isPassed)
-          .map((e) => (e.criteriaId?._id || e.criteriaId)?.toString());
+          .map((e) => (e.criteriaId?._id || e.criteriaId)?.toString())
+      : Array.isArray(thesis.criteriaEvaluations) && thesis.criteriaEvaluations.length > 0
+      ? thesis.criteriaEvaluations
+          .filter((e) => e.isPassed)
+          .map((e) => (e.criteriaId?._id || e.criteriaId)?.toString())
+      : thesis.isCriteriaPassed
+      ? activeCriteria.map((c) => c._id.toString())
+      : [];
 
     // Check if all required criteria are checked
     const allRequiredPassed = requiredCriteria.every((rc) =>
@@ -3428,17 +3445,24 @@ const gradeThesisByLecturer = async (
       );
     }
 
-    // Save criteria evaluations
-    thesis.criteriaEvaluations = activeCriteria.map((c) => ({
-      criteriaId: c._id,
-      criteriaName: c.name,
-      isPassed: incomingCheckedIds.includes(c._id.toString()),
-      evaluatedAt: new Date(),
-    }));
+    // Save criteria evaluations when provided or not yet saved
+    if (hasIncomingCriteria || !Array.isArray(thesis.criteriaEvaluations) || thesis.criteriaEvaluations.length === 0) {
+      thesis.criteriaEvaluations = activeCriteria.map((c) => ({
+        criteriaId: c._id,
+        criteriaName: c.name,
+        isPassed: incomingCheckedIds.includes(c._id.toString()),
+        evaluatedAt: new Date(),
+      }));
+    }
     thesis.isCriteriaPassed = true;
 
-    if (s1 !== null) thesis.scores.student1SupervisorScore = s1;
-    if (s2 !== null) thesis.scores.student2SupervisorScore = s2;
+    const isTwoStudentThesis = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
+    if (s1 !== null && !thesis.scores.isStudent1Failed) {
+      thesis.scores.student1SupervisorScore = s1;
+    }
+    if (s2 !== null && isTwoStudentThesis && !thesis.scores.isStudent2Failed) {
+      thesis.scores.student2SupervisorScore = s2;
+    }
 
     const finalS1 = thesis.scores.student1SupervisorScore ?? null;
     const finalS2 = thesis.scores.student2SupervisorScore ?? null;

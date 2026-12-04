@@ -402,11 +402,11 @@ router.patch(
   thesisController.unmarkStudentFail,
 );
 
-// TBM: Chấm điểm đề tài (CHỈ TBM)
+// Giảng viên (GVHD / GVPB / Hội đồng được phân công) & TBM: Chấm điểm đề tài theo vai trò độc lập
 router.patch(
   "/:id/grade",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   thesisController.gradeThesisByLecturer,
 );
 
