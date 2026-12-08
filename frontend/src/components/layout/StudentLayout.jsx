@@ -139,29 +139,29 @@ const StudentLayout = () => {
         {/* Thanh tiêu đề trên cùng */}
         <header className="student-sticky-header bg-white/95 border-b border-slate-200/80 sticky top-0 z-40 shadow-xs backdrop-blur-md">
           <div className="px-3 sm:px-6 lg:px-8">
-            <div className="flex items-center justify-between h-16 gap-2 sm:gap-4">
+            <div className="flex items-center justify-between h-14 sm:h-16 gap-2 sm:gap-4 min-w-0">
               {/* Bên trái: Nút mở menu và tiêu đề trang */}
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                 {/* Nút mở menu Mobile */}
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen(true)}
-                  className="student-hamburger-btn p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition shrink-0 cursor-pointer"
+                  className="student-hamburger-btn items-center justify-center p-2 -ml-1 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition shrink-0 cursor-pointer"
                   title="Mở menu điều hướng"
                   aria-label="Mở menu điều hướng"
                 >
-                  <Menu className="w-5 h-5" />
+                  <Menu className="w-5 h-5 shrink-0" />
                 </button>
 
                 {/* Nút mở menu Desktop */}
                 <button
                   type="button"
                   onClick={toggleSidebar}
-                  className="student-desktop-toggle p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition shrink-0 cursor-pointer"
+                  className="student-desktop-toggle items-center justify-center p-2 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition shrink-0 cursor-pointer"
                   title={isSidebarCollapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
                   aria-label="Đóng/mở thanh điều hướng"
                 >
-                  <Menu className="w-5 h-5" />
+                  <Menu className="w-5 h-5 shrink-0" />
                 </button>
 
                 {/* Tiêu đề thương hiệu cho Mobile / Tablet */}
@@ -189,17 +189,21 @@ const StudentLayout = () => {
 
               {/* Bên phải: Thông báo nhanh & hồ sơ người dùng */}
               <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-                <AcademicTermSelector />
-                <NotificationDropdown />
+                <div className="hidden sm:block min-w-0">
+                  <AcademicTermSelector />
+                </div>
+                <div className="shrink-0">
+                  <NotificationDropdown />
+                </div>
 
                 {/* Menu người dùng */}
-                <div className="relative">
+                <div className="relative shrink-0">
                   <button
                     type="button"
                     onClick={() => setDropdownOpen(!dropdownOpen)}
-                    className="flex items-center gap-1.5 sm:gap-2.5 p-1 sm:p-1.5 sm:pl-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition cursor-pointer"
+                    className="flex items-center gap-1.5 sm:gap-2.5 p-1 sm:p-1.5 md:pl-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition cursor-pointer"
                   >
-                    <div className="text-right hidden sm:block">
+                    <div className="text-right hidden md:block">
                       <div className="text-xs font-bold text-slate-900 leading-tight">
                         {user?.fullName || 'Sinh viên'}
                       </div>
@@ -210,7 +214,7 @@ const StudentLayout = () => {
                     <div className="w-8 h-8 rounded-lg bg-blue-100 text-[#123891] flex items-center justify-center font-bold text-xs shrink-0">
                       {user?.fullName ? user.fullName.charAt(0).toUpperCase() : 'S'}
                     </div>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 mr-0.5 shrink-0" />
                   </button>
 
                   {dropdownOpen && (
@@ -269,6 +273,11 @@ const StudentLayout = () => {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* Hàng riêng cho bộ chọn học kỳ trên Mobile (< 640px) */}
+          <div className="sm:hidden px-3 py-1.5 border-t border-slate-100 bg-slate-50/70">
+            <AcademicTermSelector />
           </div>
         </header>
 
