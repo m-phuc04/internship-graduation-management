@@ -3,15 +3,15 @@ import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { useAuth } from '../../context/AuthContext';
 import { GraduationCap, Lock, RotateCcw } from 'lucide-react';
 
-const AcademicTermSelector = () => {
+const AcademicTermSelector = ({ className = '' }) => {
   const { user } = useAuth();
   const isStudent = user?.role === 'STUDENT';
   const { terms, activeTerm, currentTerm, loading, setCurrentTerm, isReadOnly } = useAcademicTerm();
 
   if (loading && !currentTerm) {
     return (
-      <div className="h-9 px-3 bg-slate-100 rounded-xl animate-pulse flex items-center gap-2">
-        <div className="w-4 h-4 rounded-full bg-slate-200" />
+      <div className={`h-9 px-3 bg-slate-100 rounded-xl animate-pulse flex items-center gap-2 min-w-0 max-w-full ${className}`}>
+        <div className="w-4 h-4 rounded-full bg-slate-200 shrink-0" />
         <div className="w-24 h-3 bg-slate-200 rounded" />
       </div>
     );
@@ -22,27 +22,27 @@ const AcademicTermSelector = () => {
     const displayTerm = activeTerm || currentTerm;
     return (
       <div
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs select-none"
+        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs select-none min-w-0 max-w-full w-full sm:w-auto ${className}`}
         title={displayTerm ? `Học kỳ hiện tại: ${displayTerm.code}` : 'Chưa có học kỳ hoạt động'}
       >
         <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center text-[#123891] border border-blue-100 shrink-0">
           <GraduationCap className="w-4 h-4" />
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none min-w-0 flex-1 sm:flex-initial">
           {displayTerm ? (
             <>
-              <span>{displayTerm.code} (hiện tại)</span>
+              <span className="truncate min-w-0">{displayTerm.code} (hiện tại)</span>
               <span
-                className="w-2 h-2 rounded-full bg-emerald-500 inline-block"
+                className="w-2 h-2 rounded-full bg-emerald-500 inline-block shrink-0"
                 title="Học kỳ đang hoạt động (ACTIVE)"
               />
             </>
           ) : (
             <>
-              <span className="text-amber-700">Chưa có học kỳ hoạt động</span>
+              <span className="text-amber-700 truncate min-w-0">Chưa có học kỳ hoạt động</span>
               <span
-                className="w-2 h-2 rounded-full bg-amber-500 inline-block"
+                className="w-2 h-2 rounded-full bg-amber-500 inline-block shrink-0"
                 title="Hệ thống chưa có học kỳ ACTIVE"
               />
             </>
@@ -58,19 +58,19 @@ const AcademicTermSelector = () => {
 
   return (
     <div
-      className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs"
+      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/90 shadow-2xs min-w-0 max-w-full w-full sm:w-auto ${className}`}
       title="Học kỳ đang làm việc"
     >
       <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center text-[#123891] border border-blue-100 shrink-0">
         <GraduationCap className="w-4 h-4" />
       </div>
 
-      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none">
+      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 leading-none min-w-0 flex-1 sm:flex-initial">
         {canPick ? (
           <select
             value={currentTerm?._id || ''}
             onChange={(e) => setCurrentTerm(e.target.value)}
-            className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer min-w-48 max-w-64 pr-1"
+            className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer w-full min-w-0 flex-1 sm:flex-none sm:w-auto sm:min-w-36 md:min-w-44 lg:min-w-48 max-w-full sm:max-w-52 lg:max-w-64 truncate pr-1"
             aria-label="Chọn học kỳ"
           >
             {terms.map((t) => (
@@ -81,19 +81,19 @@ const AcademicTermSelector = () => {
             ))}
           </select>
         ) : (
-          <span>{currentTerm?.code || 'Chưa có học kỳ'}</span>
+          <span className="truncate min-w-0">{currentTerm?.code || 'Chưa có học kỳ'}</span>
         )}
         {currentTerm && (
           <span
-            className={`w-2 h-2 rounded-full ${
+            className={`w-2 h-2 rounded-full shrink-0 ${
               currentTerm.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-amber-500'
             } inline-block`}
             title={currentTerm.status === 'ACTIVE' ? 'Đang diễn ra (ACTIVE)' : currentTerm.status}
           />
         )}
         {isReadOnly && (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
-            <Lock className="w-3 h-3" /> Chỉ xem
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold shrink-0 whitespace-nowrap">
+            <Lock className="w-3 h-3 shrink-0" /> Chỉ xem
           </span>
         )}
       </div>
@@ -102,10 +102,10 @@ const AcademicTermSelector = () => {
         <button
           type="button"
           onClick={() => setCurrentTerm(activeTerm)}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#123891] text-white text-[10px] font-bold hover:bg-[#0d2a6e] transition cursor-pointer"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#123891] text-white text-[10px] font-bold hover:bg-[#0d2a6e] transition cursor-pointer shrink-0 whitespace-nowrap"
           title={`Học kỳ hiện tại: ${activeTerm.code}`}
         >
-          <RotateCcw className="w-3 h-3" />
+          <RotateCcw className="w-3 h-3 shrink-0" />
           <span className="hidden sm:inline">Về học kỳ hiện tại</span>
         </button>
       )}

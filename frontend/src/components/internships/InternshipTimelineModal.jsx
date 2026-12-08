@@ -6,7 +6,7 @@ import {
   formatDateVN,
   formatFullDateVN,
   formatDateForInput,
-  parseLocalDate,
+  getInternshipRegistrationWindowStatus,
   getInternshipGradingWindowStatus,
   calculateInternshipGradingDates,
 } from '../../utils/dateUtils';
@@ -75,9 +75,14 @@ const InternshipTimelineModal = ({ isOpen, onClose, targetTerm }) => {
 
   if (!isOpen) return null;
 
-  // Tính toán trạng thái thời hạn đăng ký
+  // Tính toán trạng thái thời hạn đăng ký (đồng bộ theo múi giờ Asia/Ho_Chi_Minh)
   const getWindowStatus = () => {
-    if (!formData.registrationStart && !formData.registrationEnd) {
+    const windowState = getInternshipRegistrationWindowStatus({
+      registrationStart: formData.registrationStart,
+      registrationEnd: formData.registrationEnd,
+    });
+
+    if (windowState.status === 'UNRESTRICTED') {
       return {
         type: 'UNRESTRICTED',
         label: 'Chưa giới hạn thời gian đăng ký (Đang mở tự do)',
@@ -86,35 +91,31 @@ const InternshipTimelineModal = ({ isOpen, onClose, targetTerm }) => {
       };
     }
 
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-
-    const start = parseLocalDate(formData.registrationStart);
-    const end = parseLocalDate(formData.registrationEnd);
-    if (end) end.setHours(23, 59, 59, 999);
-
-    if (start && now < start) {
+    if (windowState.status === 'UPCOMING') {
+      const startRef = windowState.startDateStr || windowState.start;
       return {
         type: 'UPCOMING',
-        label: `Sắp mở đăng ký (từ ${formatFullDateVN(start)} • ${formatDateVN(start)})`,
+        label: `Sắp mở đăng ký (từ ${formatFullDateVN(startRef)} • ${formatDateVN(startRef)})`,
         badge: 'bg-amber-50 text-amber-700 border-amber-200',
         icon: Clock,
       };
     }
 
-    if (end && now > end) {
+    if (windowState.status === 'CLOSED') {
+      const endRef = windowState.endDateStr || windowState.end;
       return {
         type: 'CLOSED',
-        label: `Đã đóng cổng đăng ký (hết hạn ngày ${formatFullDateVN(end)} • ${formatDateVN(end)})`,
+        label: `Đã đóng cổng đăng ký (hết hạn ngày ${formatFullDateVN(endRef)} • ${formatDateVN(endRef)})`,
         badge: 'bg-rose-50 text-rose-700 border-rose-200',
         icon: Lock,
       };
     }
 
+    const endRef = windowState.endDateStr || windowState.end;
     return {
       type: 'OPEN',
-      label: end
-        ? `Đang mở cổng đăng ký trực tuyến (Hạn chót: ${formatFullDateVN(end)} • ${formatDateVN(end)})`
+      label: endRef
+        ? `Đang mở cổng đăng ký trực tuyến (Hạn chót: ${formatFullDateVN(endRef)} • ${formatDateVN(endRef)})`
         : 'Đang mở cổng đăng ký trực tuyến cho sinh viên',
       badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
       icon: CheckCircle2,

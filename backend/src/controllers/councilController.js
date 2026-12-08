@@ -6,10 +6,12 @@ import { logActivity } from "../services/logService.js";
 // ====================
 const getCouncils = async (req, res, next) => {
   try {
-    const { academicTermId, search } = req.query;
+    const { academicTermId, search, status, type } = req.query;
     const councils = await councilService.getCouncils({
       academicTermId,
       search,
+      status,
+      type,
       userRole: req.user?.role,
     });
 
@@ -208,12 +210,131 @@ const batchAssignTheses = async (req, res, next) => {
   }
 };
 
+// ====================
+// Lấy chi tiết đầy đủ hội đồng kèm đề tài, điểm thành viên và lịch sử
+// ====================
+const getCouncilDetail = async (req, res, next) => {
+  try {
+    const detail = await councilService.getCouncilDetailWithTheses(
+      req.params.id,
+      req.user
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Lấy thông tin chi tiết phòng hội đồng thành công",
+      data: detail,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// Kết thúc phòng hội đồng
+// ====================
+const completeCouncil = async (req, res, next) => {
+  try {
+    const { forceComplete = false, note = "" } = req.body || {};
+    const council = await councilService.completeCouncil(
+      req.params.id,
+      { forceComplete, note },
+      req.user?.userId
+    );
+
+    await logActivity(req, {
+      action: forceComplete
+        ? "Kết thúc ngoại lệ phòng hội đồng KLTN"
+        : "Kết thúc phòng hội đồng KLTN",
+      module: "THESIS",
+      description: `Kết thúc phòng hội đồng: ${council?.name || req.params.id}${note ? ` (${note})` : ""}`,
+      targetId: req.params.id,
+      targetModel: "Council",
+      status: "SUCCESS",
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Đã kết thúc phòng hội đồng và lưu bản chụp bảo toàn dữ liệu thành công",
+      data: council,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// Lưu trữ phòng hội đồng
+// ====================
+const archiveCouncil = async (req, res, next) => {
+  try {
+    const { note = "" } = req.body || {};
+    const council = await councilService.archiveCouncil(
+      req.params.id,
+      { note },
+      req.user?.userId
+    );
+
+    await logActivity(req, {
+      action: "Lưu trữ phòng hội đồng KLTN",
+      module: "THESIS",
+      description: `Lưu trữ phòng hội đồng: ${council?.name || req.params.id}`,
+      targetId: req.params.id,
+      targetModel: "Council",
+      status: "SUCCESS",
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Đã chuyển phòng hội đồng sang kho lưu trữ (toàn bộ dữ liệu đánh giá được bảo toàn)",
+      data: council,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// Khôi phục phòng hội đồng đã lưu trữ
+// ====================
+const restoreCouncil = async (req, res, next) => {
+  try {
+    const { note = "" } = req.body || {};
+    const council = await councilService.restoreCouncil(
+      req.params.id,
+      { note },
+      req.user?.userId
+    );
+
+    await logActivity(req, {
+      action: "Khôi phục phòng hội đồng KLTN",
+      module: "THESIS",
+      description: `Khôi phục phòng hội đồng từ lưu trữ: ${council?.name || req.params.id}`,
+      targetId: req.params.id,
+      targetModel: "Council",
+      status: "SUCCESS",
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Đã khôi phục phòng hội đồng thành công",
+      data: council,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   getCouncils,
   getCouncilById,
+  getCouncilDetail,
   createCouncil,
   updateCouncil,
   deleteCouncil,
+  completeCouncil,
+  archiveCouncil,
+  restoreCouncil,
   assignCouncilToThesis,
   clearAllCouncils,
   bulkUpdateReportDate,
