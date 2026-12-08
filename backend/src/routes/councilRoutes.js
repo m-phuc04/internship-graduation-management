@@ -10,6 +10,7 @@ router.use(authMiddleware);
 
 // Xem danh sách và chi tiết hội đồng
 router.get("/", councilController.getCouncils);
+router.get("/:id/detail", councilController.getCouncilDetail);
 router.get("/:id", councilController.getCouncilById);
 
 // Quản lý hội đồng khóa luận (chỉ TBM / ADMIN)
@@ -29,6 +30,24 @@ router.post(
   "/batch/assign-theses",
   authorizeRoles("TBM", "ADMIN"),
   councilController.batchAssignTheses
+);
+
+router.patch(
+  "/:id/complete",
+  authorizeRoles("TBM", "ADMIN"),
+  councilController.completeCouncil
+);
+
+router.patch(
+  "/:id/archive",
+  authorizeRoles("TBM", "ADMIN"),
+  councilController.archiveCouncil
+);
+
+router.patch(
+  "/:id/restore",
+  authorizeRoles("TBM", "ADMIN"),
+  councilController.restoreCouncil
 );
 
 router.put(

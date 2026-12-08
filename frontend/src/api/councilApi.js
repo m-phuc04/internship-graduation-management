@@ -7,13 +7,25 @@ export const councilApi = {
   // Get council by ID
   getById: (id) => axiosClient.get(`/councils/${id}`),
 
+  // Get full council detail with assigned theses, member scores, snapshot and status history
+  getDetail: (id) => axiosClient.get(`/councils/${id}/detail`),
+
   // Create new council
   create: (data) => axiosClient.post('/councils', data),
 
   // Update council / assign lecturers
   update: (id, data) => axiosClient.put(`/councils/${id}`, data),
 
-  // Delete council
+  // Complete council room (creates immutable snapshot)
+  complete: (id, data = {}) => axiosClient.patch(`/councils/${id}/complete`, data),
+
+  // Archive completed council room (preserves all evaluation data)
+  archive: (id, data = {}) => axiosClient.patch(`/councils/${id}/archive`, data),
+
+  // Restore archived council room
+  restore: (id, data = {}) => axiosClient.patch(`/councils/${id}/restore`, data),
+
+  // Delete council (only allowed for empty rooms without theses/scores/history)
   delete: (id) => axiosClient.delete(`/councils/${id}`),
 
   // Assign or unassign council to a thesis

@@ -694,16 +694,26 @@ const TbmThesisManagement = () => {
   const handleAssignCouncilToThesis = (thesisId, councilId) => {
     const councilsList = getCouncilsList();
     const targetCouncil = councilsList.find((c) => (c.id && String(c.id) === String(councilId)) || (c._id && String(c._id) === String(councilId)));
-    if (targetCouncil && isCouncilReportTimeExpired(targetCouncil)) {
-      showToast('Phòng hội đồng đã kết thúc thời gian báo cáo, không thể phân công đề tài!', 'error');
+    if (
+      targetCouncil &&
+      (targetCouncil.status === 'COMPLETED' ||
+        targetCouncil.status === 'ARCHIVED' ||
+        isCouncilReportTimeExpired(targetCouncil))
+    ) {
+      showToast('Phòng hội đồng đã kết thúc hoặc lưu trữ, không thể phân công đề tài!', 'error');
       return;
     }
 
     const currentAssignedId = thesisCouncilMap[thesisId];
     if (currentAssignedId) {
       const currentCouncil = councilsList.find((c) => (c.id && String(c.id) === String(currentAssignedId)) || (c._id && String(c._id) === String(currentAssignedId)));
-      if (currentCouncil && isCouncilReportTimeExpired(currentCouncil)) {
-        showToast('Phòng hội đồng hiện tại đã kết thúc thời gian báo cáo, không thể thay đổi phân công!', 'error');
+      if (
+        currentCouncil &&
+        (currentCouncil.status === 'COMPLETED' ||
+          currentCouncil.status === 'ARCHIVED' ||
+          isCouncilReportTimeExpired(currentCouncil))
+      ) {
+        showToast('Phòng hội đồng hiện tại đã kết thúc hoặc lưu trữ, không thể thay đổi phân công!', 'error');
         return;
       }
     }
@@ -2796,7 +2806,11 @@ const TbmThesisManagement = () => {
 
                         const scoreHDPB = calculateScoreHDPB(item);
                         const councilFinalScore = calculateCouncilScore(item, assignedCouncil);
-                        const isAssignedCouncilExpired = assignedCouncil ? isCouncilReportTimeExpired(assignedCouncil) : false;
+                        const isAssignedCouncilExpired = assignedCouncil
+                          ? assignedCouncil.status === 'COMPLETED' ||
+                            assignedCouncil.status === 'ARCHIVED' ||
+                            isCouncilReportTimeExpired(assignedCouncil)
+                          : false;
 
                         return (
                           <tr
@@ -3547,7 +3561,7 @@ const TbmThesisManagement = () => {
           setSelectedThesisForCouncil(null);
         }}
         thesis={selectedThesisForCouncil}
-        councils={getCouncilsList()}
+        councils={getCouncilsList().filter((c) => c.status !== 'COMPLETED' && c.status !== 'ARCHIVED')}
         currentCouncilId={
           selectedThesisForCouncil
             ? typeof (thesisCouncilMap[selectedThesisForCouncil._id] || (selectedThesisForCouncil.councilId?._id ? selectedThesisForCouncil.councilId._id : selectedThesisForCouncil.councilId)) === 'object'
