@@ -3,7 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import internshipApi from '../../api/internshipApi';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import { useToast } from '../../context/ToastContext';
-import { formatDateVN, formatFullDateVN } from '../../utils/dateUtils';
+import { formatDateVN, formatFullDateVN, getInternshipRegistrationWindowStatus } from '../../utils/dateUtils';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import {
   Briefcase,
@@ -22,19 +22,13 @@ const RegisterInternshipPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const fetchSeqRef = useRef(0);
 
-  // Tính toán thời hạn và trạng thái khóa cổng đăng ký
+  // Tính toán thời hạn và trạng thái khóa cổng đăng ký (đồng bộ theo múi giờ Asia/Ho_Chi_Minh)
   const isRegistrationLocked = Boolean(currentTerm?.internship?.isRegistrationLocked);
-  const regStart = currentTerm?.internship?.registrationStart ? new Date(currentTerm.internship.registrationStart) : null;
-  const regEnd = currentTerm?.internship?.registrationEnd ? new Date(currentTerm.internship.registrationEnd) : null;
-  if (regEnd) {
-    if (regEnd.getHours() === 0 && regEnd.getMinutes() === 0 && regEnd.getSeconds() === 0 && regEnd.getMilliseconds() === 0) {
-      regEnd.setHours(23, 59, 59, 999);
-    }
-  }
-
-  const now = new Date();
-  const isBeforeStart = regStart && now < regStart;
-  const isPastEnd = regEnd && now > regEnd;
+  const regWindow = getInternshipRegistrationWindowStatus(currentTerm);
+  const regStart = regWindow.startDateStr || regWindow.start;
+  const regEnd = regWindow.endDateStr || regWindow.end;
+  const isBeforeStart = regWindow.isBeforeStart;
+  const isPastEnd = regWindow.isPastEnd;
   const isClosedOrLocked = isRegistrationLocked || isBeforeStart || isPastEnd;
 
   const getLockReason = () => {

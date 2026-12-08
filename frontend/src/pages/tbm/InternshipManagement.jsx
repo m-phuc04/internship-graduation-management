@@ -16,6 +16,7 @@ import AssignLecturerModal from '../../components/internships/AssignLecturerModa
 import ExportModal from '../../components/common/ExportModal';
 import InternshipTimelineModal from '../../components/internships/InternshipTimelineModal';
 import UserNameClickable from '../../components/common/UserNameClickable';
+import { getInternshipRegistrationWindowStatus } from '../../utils/dateUtils';
 
 import {
   Briefcase,
@@ -101,21 +102,16 @@ const InternshipManagement = () => {
     });
   };
 
-  // Lấy huy hiệu thời hạn đăng ký TTDN trong học kỳ
+  // Lấy huy hiệu thời hạn đăng ký TTDN trong học kỳ (đồng bộ theo múi giờ Asia/Ho_Chi_Minh)
   const getInternshipWindowBadge = () => {
-    if (!currentTerm?.internship?.registrationStart && !currentTerm?.internship?.registrationEnd) {
+    const windowState = getInternshipRegistrationWindowStatus(currentTerm);
+    if (windowState.status === 'UNRESTRICTED') {
       return { text: 'Mở tự do', color: 'bg-slate-100 text-slate-700' };
     }
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    const start = currentTerm?.internship?.registrationStart ? new Date(currentTerm.internship.registrationStart) : null;
-    const end = currentTerm?.internship?.registrationEnd ? new Date(currentTerm.internship.registrationEnd) : null;
-    if (end) end.setHours(23, 59, 59, 999);
-
-    if (start && now < start) {
+    if (windowState.status === 'UPCOMING') {
       return { text: 'Sắp mở', color: 'bg-amber-100 text-amber-800' };
     }
-    if (end && now > end) {
+    if (windowState.status === 'CLOSED') {
       return { text: 'Đã đóng', color: 'bg-rose-100 text-rose-800' };
     }
     return { text: 'Đang mở', color: 'bg-emerald-100 text-emerald-800' };

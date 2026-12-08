@@ -294,3 +294,104 @@ export const getInternshipGradingWindowStatus = (term, checkDate = new Date()) =
   };
 };
 
+/**
+ * Xác định trạng thái cổng đăng ký Thực tập Doanh nghiệp (TTDN) theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, +07:00).
+ * - Trước ngày bắt đầu (00:00:00+07:00): status = 'UPCOMING' ("Sắp mở")
+ * - Trong khoảng [ngày bắt đầu 00:00:00+07:00, ngày kết thúc 23:59:59.999+07:00]: status = 'OPEN' ("Đang mở")
+ * - Sau ngày kết thúc (23:59:59.999+07:00): status = 'CLOSED' ("Đã đóng")
+ * - Chưa cấu hình cả ngày bắt đầu và ngày kết thúc: status = 'UNRESTRICTED' ("Mở tự do")
+ *
+ * @param {Object} termOrCfg - AcademicTerm object hoặc object chứa { registrationStart, registrationEnd }
+ * @param {Date} [checkDate=new Date()]
+ * @returns {{ status: 'UNRESTRICTED'|'UPCOMING'|'OPEN'|'CLOSED', isBeforeStart: boolean, isPastEnd: boolean, isOpen: boolean, start: Date|null, end: Date|null, startDateStr: string|null, endDateStr: string|null }}
+ */
+export const getInternshipRegistrationWindowStatus = (termOrCfg, checkDate = new Date()) => {
+  const internshipCfg =
+    termOrCfg?.internship ||
+    (termOrCfg?.registrationStart !== undefined || termOrCfg?.registrationEnd !== undefined ? termOrCfg : {});
+
+  const startRaw = internshipCfg?.registrationStart;
+  const endRaw = internshipCfg?.registrationEnd;
+
+  if (!startRaw && !endRaw) {
+    return {
+      status: 'UNRESTRICTED',
+      isBeforeStart: false,
+      isPastEnd: false,
+      isOpen: true,
+      start: null,
+      end: null,
+      startDateStr: null,
+      endDateStr: null,
+    };
+  }
+
+  const extractDateStr = (raw) => {
+    if (!raw) return null;
+    if (typeof raw === 'string') {
+      const match = raw.match(/^\d{4}-\d{2}-\d{2}/);
+      if (match) return match[0];
+    }
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return null;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  };
+
+  const startDateStr = extractDateStr(startRaw);
+  const endDateStr = extractDateStr(endRaw);
+
+  const start = startDateStr ? new Date(`${startDateStr}T00:00:00+07:00`) : null;
+  const end = endDateStr ? new Date(`${endDateStr}T23:59:59.999+07:00`) : null;
+
+  const validStart = start && !isNaN(start.getTime()) ? start : null;
+  const validEnd = end && !isNaN(end.getTime()) ? end : null;
+
+  const now = checkDate instanceof Date ? checkDate : new Date(checkDate);
+  const nowMs = now.getTime();
+
+  const isBeforeStart = Boolean(validStart && nowMs < validStart.getTime());
+  const isPastEnd = Boolean(validEnd && nowMs > validEnd.getTime());
+
+  if (isBeforeStart) {
+    return {
+      status: 'UPCOMING',
+      isBeforeStart: true,
+      isPastEnd: false,
+      isOpen: false,
+      start: validStart,
+      end: validEnd,
+      startDateStr,
+      endDateStr,
+    };
+  }
+
+  if (isPastEnd) {
+    return {
+      status: 'CLOSED',
+      isBeforeStart: false,
+      isPastEnd: true,
+      isOpen: false,
+      start: validStart,
+      end: validEnd,
+      startDateStr,
+      endDateStr,
+    };
+  }
+
+  return {
+    status: 'OPEN',
+    isBeforeStart: false,
+    isPastEnd: false,
+    isOpen: true,
+    start: validStart,
+    end: validEnd,
+    startDateStr,
+    endDateStr,
+  };
+};
+
