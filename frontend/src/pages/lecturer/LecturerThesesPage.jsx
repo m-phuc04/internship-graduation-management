@@ -364,8 +364,9 @@ const LecturerThesesPage = () => {
   // Council Detail Modal State (For clicking on Council in any thesis row)
   const [councilDetailModalOpen, setCouncilDetailModalOpen] = useState(false);
   const [selectedCouncilDetail, setSelectedCouncilDetail] = useState(null);
+  const [selectedCouncilThesis, setSelectedCouncilThesis] = useState(null);
 
-  const handleOpenCouncilDetail = (council) => {
+  const handleOpenCouncilDetail = (council, thesis = null) => {
     if (!council) return;
     const cId = council.id || council._id;
     const fullCouncil =
@@ -377,7 +378,14 @@ const LecturerThesesPage = () => {
         )) ||
       council;
     setSelectedCouncilDetail(fullCouncil);
+    setSelectedCouncilThesis(thesis || null);
     setCouncilDetailModalOpen(true);
+  };
+
+  const handleCloseCouncilDetail = () => {
+    setCouncilDetailModalOpen(false);
+    setSelectedCouncilDetail(null);
+    setSelectedCouncilThesis(null);
   };
 
   const loadCouncilData = useCallback(async () => {
@@ -1920,36 +1928,54 @@ const LecturerThesesPage = () => {
     return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
   };
 
-  // Helper lấy thông tin điểm của Giảng viên Hội đồng theo vị trí (lecIndex: 0 hoặc 1)
-  const getCouncilLecturerScoreInfo = (item, lecIndex) => {
-    const council = activeCouncil || effectiveActiveCouncil || getAssignedCouncil(item);
-    const targetLec = Array.isArray(council?.lecturers) ? council.lecturers[lecIndex] : null;
+  // Helper lấy thông tin điểm của một thành viên Hội đồng bất kỳ cho đề tài (không giới hạn số thành viên)
+  const getCouncilMemberScoreInfo = (item, targetLec) => {
+    if (!item || !targetLec) {
+      return { entry: null, s1: null, s2: null, hasScore: false, hasAnyScore: false };
+    }
 
     const councilScores = Array.isArray(item.scores?.councilLecturerScores)
-      ? item.scores.councilLecturerScores.filter((e) => e && (e.score !== null || e.student1Score !== null || e.student2Score !== null))
+      ? item.scores.councilLecturerScores.filter(
+          (e) =>
+            e &&
+            ((e.score !== null && e.score !== undefined && e.score !== '') ||
+              (e.student1Score !== null && e.student1Score !== undefined && e.student1Score !== '') ||
+              (e.student2Score !== null && e.student2Score !== undefined && e.student2Score !== ''))
+        )
       : [];
 
-    let entry = null;
-
-    if (targetLec) {
-      // Tìm bài chấm khớp chính xác targetLec
-      entry = councilScores.find((e) => matchTwoLecturers(targetLec, e));
-    }
+    const entry = councilScores.find((e) => matchTwoLecturers(targetLec, e)) || null;
 
     let s1 = null;
     let s2 = null;
 
     if (entry) {
-      s1 = entry.student1Score !== null && entry.student1Score !== undefined && entry.student1Score !== ''
-        ? Number(entry.student1Score)
-        : (entry.score !== null && entry.score !== undefined && entry.score !== '' ? Number(entry.score) : null);
-      s2 = entry.student2Score !== null && entry.student2Score !== undefined && entry.student2Score !== ''
-        ? Number(entry.student2Score)
-        : null;
+      s1 =
+        entry.student1Score !== null && entry.student1Score !== undefined && entry.student1Score !== ''
+          ? Number(entry.student1Score)
+          : entry.score !== null && entry.score !== undefined && entry.score !== ''
+          ? Number(entry.score)
+          : null;
+      s2 =
+        entry.student2Score !== null && entry.student2Score !== undefined && entry.student2Score !== ''
+          ? Number(entry.student2Score)
+          : null;
     }
 
-    const hasScore = s1 !== null && !isNaN(s1);
-    return { entry, s1, s2, hasScore };
+    const isTwo = item.studentCount === 2 && item.secondStudentId;
+    const validS1 = s1 !== null && !isNaN(s1);
+    const validS2 = s2 !== null && !isNaN(s2);
+    const hasScore = validS1 && (!isTwo || validS2);
+    const hasAnyScore = validS1 || validS2;
+
+    return { entry, s1: validS1 ? s1 : null, s2: validS2 ? s2 : null, hasScore, hasAnyScore };
+  };
+
+  // Helper lấy thông tin điểm của Giảng viên Hội đồng theo vị trí (lecIndex: 0 hoặc 1)
+  const getCouncilLecturerScoreInfo = (item, lecIndex) => {
+    const council = activeCouncil || effectiveActiveCouncil || getAssignedCouncil(item);
+    const targetLec = Array.isArray(council?.lecturers) ? council.lecturers[lecIndex] : null;
+    return getCouncilMemberScoreInfo(item, targetLec);
   };
 
   // 3a. Điểm của từng Giảng viên Hội đồng (GVHĐ 1 - index 0, GVHĐ 2 - index 1)
@@ -3571,7 +3597,7 @@ const LecturerThesesPage = () => {
 
               {loading ? (
                 <div className="p-6">
-                  <LoadingSkeleton rows={4} cols={10} />
+                  <LoadingSkeleton rows={4} cols={7} />
                 </div>
               ) : councilTheses.length === 0 ? (
                 <div className="p-8">
@@ -3581,245 +3607,53 @@ const LecturerThesesPage = () => {
                   />
                 </div>
               ) : (
-                (() => {
-                  const lec1 = Array.isArray(effectiveActiveCouncil?.lecturers) ? effectiveActiveCouncil.lecturers[0] : null;
-                  const lec2 = Array.isArray(effectiveActiveCouncil?.lecturers) ? effectiveActiveCouncil.lecturers[1] : null;
-
-                  const isLec1Me = isSameLecturer(lec1, user, data?.lecturer);
-                  const isLec2Me = isSameLecturer(lec2, user, data?.lecturer);
-
-                  return (
-                    <>
-                      {/* Desktop Table */}
-                      <div className="hidden md:block overflow-x-auto">
-                        <table className="w-full min-w-[1050px] text-left border-collapse text-xs">
-                        <thead>
-                          <tr className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
-                            <th className="py-3.5 px-4 w-12 text-center">STT</th>
-                            <th className="py-3.5 px-4 min-w-[220px]">Tên đề tài KLTN</th>
-                            <th className="py-3.5 px-4 min-w-[180px]">Sinh viên</th>
-                            <th className="py-3.5 px-4 min-w-[150px]">GV Hướng Dẫn</th>
-                            <th className="py-3.5 px-4 min-w-[130px]">GVPB 1</th>
-                            <th className="py-3.5 px-4 min-w-[130px]">GVPB 2</th>
-                            <th className="py-3.5 px-4 min-w-[140px]">Hội đồng</th>
-                            <th className={`py-3.5 px-4 text-center whitespace-nowrap min-w-[120px] ${isLec1Me ? 'bg-blue-50/70 text-[#102d7d]' : ''}`}>
-                              <div>Điểm GVHĐ 1</div>
-                              {(lec1?.name || lec1?.fullName) && (
-                                <div className="text-[9px] font-normal normal-case opacity-80 truncate max-w-[110px] mx-auto">
-                                  {lec1.name || lec1.fullName} {isLec1Me && <span className="font-bold text-[#123891]">(Bạn)</span>}
-                                </div>
-                              )}
-                            </th>
-                            <th className={`py-3.5 px-4 text-center whitespace-nowrap min-w-[120px] ${isLec2Me ? 'bg-blue-50/70 text-[#102d7d]' : ''}`}>
-                              <div>Điểm GVHĐ 2</div>
-                              {(lec2?.name || lec2?.fullName) && (
-                                <div className="text-[9px] font-normal normal-case opacity-80 truncate max-w-[110px] mx-auto">
-                                  {lec2.name || lec2.fullName} {isLec2Me && <span className="font-bold text-[#123891]">(Bạn)</span>}
-                                </div>
-                              )}
-                            </th>
-                            <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px] bg-blue-50/70 text-[#102d7d]">
-                              <div>Điểm Hội Đồng</div>
-                            </th>
-                            <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px]">Thao tác</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {councilTheses.map((item, index) => {
-                            return (
-                              <tr key={item._id} className="hover:bg-slate-50/80 transition">
-                                <td className="py-3.5 px-4 text-center text-slate-400 font-mono font-semibold">
-                                  {index + 1}
-                                </td>
-                                <td className="py-3.5 px-4 max-w-sm">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenDetail(item)}
-                                    className="text-left block group cursor-pointer"
-                                    title="Bấm để xem toàn bộ thông tin đề tài"
-                                  >
-                                    <strong className="text-slate-900 group-hover:text-[#123891] line-clamp-2 leading-snug transition">
-                                      {item.thesisTitle}
-                                    </strong>
-                                  </button>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
-                                    {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
-                                  </span>
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap">
-                                  {item.studentCount === 2 && item.secondStudentId ? (
-                                    <div className="flex flex-col gap-1.5 min-w-[170px]">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="text-[9px] font-bold text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
-                                          SV1
-                                        </span>
-                                        <UserNameClickable
-                                          user={item.studentId}
-                                          name={item.studentId?.userId?.fullName}
-                                          subtitle={item.studentId?.studentCode ? `MSSV: ${item.studentId.studentCode}` : ''}
-                                          showAvatar={false}
-                                        />
-                                      </div>
-                                      <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
-                                        <span className="text-[9px] font-bold text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
-                                          SV2
-                                        </span>
-                                        <UserNameClickable
-                                          user={item.secondStudentId}
-                                          name={item.secondStudentId?.userId?.fullName}
-                                          subtitle={item.secondStudentId?.studentCode ? `MSSV: ${item.secondStudentId.studentCode}` : ''}
-                                          showAvatar={false}
-                                        />
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <UserNameClickable
-                                      user={item.studentId}
-                                      name={item.studentId?.userId?.fullName}
-                                      subtitle={item.studentId?.studentCode ? `MSSV: ${item.studentId.studentCode}` : ''}
-                                      showAvatar={false}
-                                    />
-                                  )}
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap">
-                                  <div className="font-semibold text-slate-800">
-                                    {formatLecturerDisplay(item.supervisorId)}
-                                  </div>
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap">
-                                  {getReviewer1Display(item) !== 'Chưa phân công' ? (
-                                    <span className="font-semibold text-slate-800">
-                                      {getReviewer1Display(item)}
-                                    </span>
-                                  ) : (
-                                    <span className="text-amber-600 italic text-[11px]">Chưa phân công</span>
-                                  )}
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap">
-                                  {getReviewer2Display(item) !== 'Chưa phân công' ? (
-                                    <span className="font-semibold text-slate-800">
-                                      {getReviewer2Display(item)}
-                                    </span>
-                                  ) : (
-                                    <span className="text-amber-600 italic text-[11px]">Chưa phân công</span>
-                                  )}
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap">
-                                  {(() => {
-                                    const councilObj = effectiveActiveCouncil || getAssignedCouncil(item) || item?.councilId;
-                                    const timeStr = formatCouncilTime(councilObj);
-                                    const dateStr = formatCouncilDate(councilObj);
-                                    return (
-                                      <div className="space-y-0.5">
-                                        <div className="font-semibold text-slate-800">
-                                          {councilObj?.name || 'Hội đồng KLTN'}
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                          {councilObj?.room && (
-                                            <span className="text-[10px] font-mono text-[#123891] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100 font-semibold inline-flex items-center gap-0.5">
-                                              Phòng: {councilObj.room}
-                                            </span>
-                                          )}
-                                          {timeStr && (
-                                            <span className="text-[10px] font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-medium inline-flex items-center gap-1">
-                                              <Clock className="w-2.5 h-2.5 text-[#123891]" />
-                                              {timeStr}
-                                            </span>
-                                          )}
-                                          {!timeStr && dateStr && (
-                                            <span className="text-[10px] font-mono text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 inline-flex items-center gap-0.5">
-                                              <Calendar className="w-2.5 h-2.5 text-slate-400" />
-                                              {dateStr}
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    );
-                                  })()}
-                                </td>
-                                <td className={`py-3.5 px-4 whitespace-nowrap text-center ${isLec1Me ? 'bg-blue-50/30 font-bold' : ''}`}>
-                                  {renderCouncilLecturerScore(item, 0)}
-                                </td>
-                                <td className={`py-3.5 px-4 whitespace-nowrap text-center ${isLec2Me ? 'bg-blue-50/30 font-bold' : ''}`}>
-                                  {renderCouncilLecturerScore(item, 1)}
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap text-center bg-blue-50/40 font-bold">
-                                  {renderCouncilAverageScore(item)}
-                                </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap text-right">
-                                  <div className="flex items-center justify-end gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenDetail(item)}
-                                      className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
-                                      title="Xem chi tiết đề tài"
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                    </button>
-                                    {item.status !== 'REJECTED' && (() => {
-                                      const gradeStatus = getGradingStatusForThesis(item, 'COUNCIL');
-                                      return (
-                                        <button
-                                          type="button"
-                                          disabled={!gradeStatus.canGrade}
-                                          onClick={() => {
-                                            if (!gradeStatus.canGrade) return;
-                                            handleOpenGradeBox(item, 'COUNCIL');
-                                          }}
-                                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
-                                            gradeStatus.canGrade
-                                              ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                                              : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                          }`}
-                                          title={gradeStatus.reason}
-                                        >
-                                          <Award className="w-3.5 h-3.5" />
-                                          <span>Chấm điểm</span>
-                                        </button>
-                                      );
-                                    })()}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                      </div>
-
-                      {/* Mobile Cards */}
-                      <div className="md:hidden divide-y divide-slate-100">
+                <>
+                  {/* Desktop Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full min-w-[820px] text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
+                          <th className="py-3.5 px-4 w-12 text-center">STT</th>
+                          <th className="py-3.5 px-4 min-w-[230px]">Tên đề tài KLTN</th>
+                          <th className="py-3.5 px-4 min-w-[180px]">Sinh viên</th>
+                          <th className="py-3.5 px-4 min-w-[150px]">GV hướng dẫn</th>
+                          <th className="py-3.5 px-4 min-w-[175px]">Hội đồng</th>
+                          <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[125px] bg-blue-50/70 text-[#102d7d]">
+                            Điểm hội đồng
+                          </th>
+                          <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[140px]">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
                         {councilTheses.map((item, index) => {
-                          const gradeStatus = getGradingStatusForThesis(item, 'COUNCIL');
                           const councilObj = effectiveActiveCouncil || getAssignedCouncil(item) || item?.councilId;
                           const timeStr = formatCouncilTime(councilObj);
                           const dateStr = formatCouncilDate(councilObj);
+                          const memberCount = Array.isArray(councilObj?.lecturers) ? councilObj.lecturers.length : 0;
 
                           return (
-                            <div key={item._id} className="p-4 space-y-3 bg-white hover:bg-slate-50/50 transition">
-                              {/* 1. Header: STT & Thesis Title */}
-                              <div className="flex items-start gap-2.5">
-                                <span className="w-6 h-6 rounded-lg bg-blue-50 text-[#123891] font-mono font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
-                                  {index + 1}
-                                </span>
-                                <div className="flex-1 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenDetail(item)}
-                                    className="text-left font-bold text-sm text-slate-900 hover:text-[#123891] leading-snug line-clamp-2 transition cursor-pointer"
-                                  >
+                            <tr key={item._id} className="hover:bg-slate-50/80 transition">
+                              <td className="py-3.5 px-4 text-center text-slate-400 font-mono font-semibold">
+                                {index + 1}
+                              </td>
+                              <td className="py-3.5 px-4 max-w-sm">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDetail(item)}
+                                  className="text-left block group cursor-pointer"
+                                  title="Bấm để xem toàn bộ thông tin đề tài"
+                                >
+                                  <strong className="text-slate-900 group-hover:text-[#123891] line-clamp-2 leading-snug transition">
                                     {item.thesisTitle}
-                                  </button>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
-                                    {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* 2. Students */}
-                              <div className="space-y-1.5 pl-8.5 text-xs">
+                                  </strong>
+                                </button>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
+                                  {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap">
                                 {item.studentCount === 2 && item.secondStudentId ? (
-                                  <>
+                                  <div className="flex flex-col gap-1.5 min-w-[170px]">
                                     <div className="flex items-center gap-1.5">
                                       <span className="text-[9px] font-bold text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
                                         SV1
@@ -3831,7 +3665,7 @@ const LecturerThesesPage = () => {
                                         showAvatar={false}
                                       />
                                     </div>
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
                                       <span className="text-[9px] font-bold text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
                                         SV2
                                       </span>
@@ -3842,7 +3676,7 @@ const LecturerThesesPage = () => {
                                         showAvatar={false}
                                       />
                                     </div>
-                                  </>
+                                  </div>
                                 ) : (
                                   <UserNameClickable
                                     user={item.studentId}
@@ -3851,27 +3685,193 @@ const LecturerThesesPage = () => {
                                     showAvatar={false}
                                   />
                                 )}
-                              </div>
-
-                              {/* 3. Lecturers & Council Room Info */}
-                              <div className="grid grid-cols-2 gap-2 text-xs pl-8.5 pt-2 border-t border-slate-50">
-                                <div>
-                                  <span className="text-[10px] text-slate-400 block font-medium">GV Hướng Dẫn:</span>
-                                  <span className="font-semibold text-slate-800">{formatLecturerDisplay(item.supervisorId)}</span>
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                <div className="font-semibold text-slate-800">
+                                  {formatLecturerDisplay(item.supervisorId)}
                                 </div>
-                                <div>
-                                  <span className="text-[10px] text-slate-400 block font-medium">GVPB 1 / 2:</span>
-                                  <span className="text-slate-700 text-[11px] block truncate">
-                                    {getReviewer1Display(item)} • {getReviewer2Display(item)}
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                {councilObj ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCouncilDetail(councilObj, item)}
+                                    className="text-left group cursor-pointer p-2 -m-2 rounded-xl hover:bg-blue-50/80 transition block w-full max-w-[240px]"
+                                    title="Nhấn để xem danh sách thành viên và điểm đánh giá hội đồng"
+                                  >
+                                    <div className="space-y-1">
+                                      <div className="font-bold text-[#123891] group-hover:text-[#0d2a75] group-hover:underline flex items-center gap-1.5">
+                                        <span className="truncate">{councilObj.name || 'Hội đồng KLTN'}</span>
+                                        <ExternalLink className="w-3 h-3 text-[#123891] opacity-75 group-hover:opacity-100 shrink-0" />
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {councilObj.room && (
+                                          <span className="text-[10px] font-mono text-[#123891] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100 font-semibold inline-flex items-center gap-0.5">
+                                            Phòng: {councilObj.room}
+                                          </span>
+                                        )}
+                                        {timeStr && (
+                                          <span className="text-[10px] font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-medium inline-flex items-center gap-1">
+                                            <Clock className="w-2.5 h-2.5 text-[#123891]" />
+                                            {timeStr}
+                                          </span>
+                                        )}
+                                        {!timeStr && dateStr && (
+                                          <span className="text-[10px] font-mono text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 inline-flex items-center gap-0.5">
+                                            <Calendar className="w-2.5 h-2.5 text-slate-400" />
+                                            {dateStr}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {memberCount > 0 && (
+                                        <div className="text-[10px] text-slate-500 group-hover:text-[#123891] flex items-center gap-1 font-medium transition">
+                                          <Users className="w-3 h-3 shrink-0" />
+                                          <span>{memberCount} thành viên • Xem chi tiết</span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400 italic text-[11px]">Chưa phân hội đồng</span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap text-center bg-blue-50/40 font-bold">
+                                {renderCouncilAverageScore(item)}
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenDetail(item)}
+                                    className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
+                                    title="Xem chi tiết đề tài"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                  {item.status !== 'REJECTED' && (() => {
+                                    const gradeStatus = getGradingStatusForThesis(item, 'COUNCIL');
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled={!gradeStatus.canGrade}
+                                        onClick={() => {
+                                          if (!gradeStatus.canGrade) return;
+                                          handleOpenGradeBox(item, 'COUNCIL');
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
+                                          gradeStatus.canGrade
+                                            ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                        }`}
+                                        title={gradeStatus.reason}
+                                      >
+                                        <Award className="w-3.5 h-3.5" />
+                                        <span>Chấm điểm</span>
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Cards */}
+                  <div className="md:hidden divide-y divide-slate-100">
+                    {councilTheses.map((item, index) => {
+                      const gradeStatus = getGradingStatusForThesis(item, 'COUNCIL');
+                      const councilObj = effectiveActiveCouncil || getAssignedCouncil(item) || item?.councilId;
+                      const timeStr = formatCouncilTime(councilObj);
+                      const dateStr = formatCouncilDate(councilObj);
+                      const memberCount = Array.isArray(councilObj?.lecturers) ? councilObj.lecturers.length : 0;
+
+                      return (
+                        <div key={item._id} className="p-4 space-y-3 bg-white hover:bg-slate-50/50 transition">
+                          {/* 1. Header: STT & Thesis Title */}
+                          <div className="flex items-start gap-2.5">
+                            <span className="w-6 h-6 rounded-lg bg-blue-50 text-[#123891] font-mono font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                              {index + 1}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDetail(item)}
+                                className="text-left font-bold text-sm text-slate-900 hover:text-[#123891] leading-snug line-clamp-2 transition cursor-pointer"
+                              >
+                                {item.thesisTitle}
+                              </button>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
+                                {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 2. Students */}
+                          <div className="space-y-1.5 pl-8.5 text-xs">
+                            {item.studentCount === 2 && item.secondStudentId ? (
+                              <>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[9px] font-bold text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
+                                    SV1
+                                  </span>
+                                  <UserNameClickable
+                                    user={item.studentId}
+                                    name={item.studentId?.userId?.fullName}
+                                    subtitle={item.studentId?.studentCode ? `MSSV: ${item.studentId.studentCode}` : ''}
+                                    showAvatar={false}
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[9px] font-bold text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">
+                                    SV2
+                                  </span>
+                                  <UserNameClickable
+                                    user={item.secondStudentId}
+                                    name={item.secondStudentId?.userId?.fullName}
+                                    subtitle={item.secondStudentId?.studentCode ? `MSSV: ${item.secondStudentId.studentCode}` : ''}
+                                    showAvatar={false}
+                                  />
+                                </div>
+                              </>
+                            ) : (
+                              <UserNameClickable
+                                user={item.studentId}
+                                name={item.studentId?.userId?.fullName}
+                                subtitle={item.studentId?.studentCode ? `MSSV: ${item.studentId.studentCode}` : ''}
+                                showAvatar={false}
+                              />
+                            )}
+                          </div>
+
+                          {/* 3. Supervisor */}
+                          <div className="text-xs pl-8.5 pt-2 border-t border-slate-50">
+                            <span className="text-[10px] text-slate-400 block font-medium">GV hướng dẫn:</span>
+                            <span className="font-semibold text-slate-800">{formatLecturerDisplay(item.supervisorId)}</span>
+                          </div>
+
+                          {/* 4. Clickable Council Info */}
+                          <div className="pl-8.5 text-xs">
+                            {councilObj ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCouncilDetail(councilObj, item)}
+                                className="w-full text-left p-2.5 bg-blue-50/50 hover:bg-blue-50 rounded-xl border border-blue-100/80 transition cursor-pointer group"
+                                title="Nhấn để xem danh sách thành viên và điểm đánh giá hội đồng"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-[#123891] group-hover:underline text-xs truncate">
+                                    {councilObj.name || 'Hội đồng KLTN'}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#123891] shrink-0">
+                                    <span>Chi tiết</span>
+                                    <ExternalLink className="w-3 h-3" />
                                   </span>
                                 </div>
-                              </div>
-
-                              {/* Council Room / Schedule */}
-                              <div className="pl-8.5 text-xs">
-                                <div className="p-2 bg-blue-50/50 rounded-xl border border-blue-100/60 flex flex-wrap items-center gap-1.5 text-[11px]">
-                                  <span className="font-bold text-[#123891]">{councilObj?.name || 'Hội đồng KLTN'}</span>
-                                  {councilObj?.room && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
+                                  {councilObj.room && (
                                     <span className="text-[10px] font-mono text-[#123891] bg-white px-1.5 py-0.5 rounded border border-blue-200 font-semibold">
                                       Phòng: {councilObj.room}
                                     </span>
@@ -3888,77 +3888,67 @@ const LecturerThesesPage = () => {
                                       {dateStr}
                                     </span>
                                   )}
+                                  {memberCount > 0 && (
+                                    <span className="text-[10px] text-slate-500 inline-flex items-center gap-1">
+                                      <Users className="w-3 h-3 text-[#123891]" />
+                                      {memberCount} thành viên
+                                    </span>
+                                  )}
                                 </div>
-                              </div>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400 italic text-[11px]">Chưa phân hội đồng</span>
+                            )}
+                          </div>
 
-                              {/* 4. Scores Grid: GVHĐ 1, GVHĐ 2, Điểm Hội Đồng */}
-                              <div className="grid grid-cols-3 gap-1.5 pl-8.5 p-2 bg-slate-50/70 rounded-xl text-center text-xs">
-                                <div>
-                                  <span className="text-[9px] text-slate-400 block font-semibold uppercase truncate">
-                                    GVHĐ 1 {isLec1Me && '(Bạn)'}
-                                  </span>
-                                  <div className="font-bold text-slate-800 mt-0.5">
-                                    {renderCouncilLecturerScore(item, 0)}
-                                  </div>
-                                </div>
-                                <div>
-                                  <span className="text-[9px] text-slate-400 block font-semibold uppercase truncate">
-                                    GVHĐ 2 {isLec2Me && '(Bạn)'}
-                                  </span>
-                                  <div className="font-bold text-slate-800 mt-0.5">
-                                    {renderCouncilLecturerScore(item, 1)}
-                                  </div>
-                                </div>
-                                <div className="bg-blue-50/80 rounded-lg py-0.5 border border-blue-100">
-                                  <span className="text-[9px] text-[#123891] block font-extrabold uppercase truncate">
-                                    Điểm HĐ
-                                  </span>
-                                  <div className="font-bold text-[#102d7d] mt-0.5">
-                                    {renderCouncilAverageScore(item)}
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* 5. Actions */}
-                              <div className="flex items-center justify-end gap-2 pl-8.5 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenDetail(item)}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
-                                  title="Xem chi tiết đề tài"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Chi tiết</span>
-                                </button>
-                                {item.status !== 'REJECTED' && (() => {
-                                  return (
-                                    <button
-                                      type="button"
-                                      disabled={!gradeStatus.canGrade}
-                                      onClick={() => {
-                                        if (!gradeStatus.canGrade) return;
-                                        handleOpenGradeBox(item, 'COUNCIL');
-                                      }}
-                                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
-                                        gradeStatus.canGrade
-                                          ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                                          : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                      }`}
-                                      title={gradeStatus.reason}
-                                    >
-                                      <Award className="w-3.5 h-3.5" />
-                                      <span>Chấm điểm</span>
-                                    </button>
-                                  );
-                                })()}
+                          {/* 5. Council Average Score */}
+                          <div className="pl-8.5">
+                            <div className="flex items-center justify-between px-3 py-2 bg-blue-50/70 rounded-xl border border-blue-100 text-xs">
+                              <span className="text-[10px] text-[#123891] font-extrabold uppercase tracking-wide">
+                                Điểm hội đồng
+                              </span>
+                              <div className="font-bold text-[#102d7d]">
+                                {renderCouncilAverageScore(item)}
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
-                    </>
-                  );
-                })()
+                          </div>
+
+                          {/* 6. Actions */}
+                          <div className="flex items-center justify-end gap-2 pl-8.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDetail(item)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
+                              title="Xem chi tiết đề tài"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Chi tiết</span>
+                            </button>
+                            {item.status !== 'REJECTED' && (
+                              <button
+                                type="button"
+                                disabled={!gradeStatus.canGrade}
+                                onClick={() => {
+                                  if (!gradeStatus.canGrade) return;
+                                  handleOpenGradeBox(item, 'COUNCIL');
+                                }}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
+                                  gradeStatus.canGrade
+                                    ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                                    : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                }`}
+                                title={gradeStatus.reason}
+                              >
+                                <Award className="w-3.5 h-3.5" />
+                                <span>Chấm điểm</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -6341,155 +6331,289 @@ const LecturerThesesPage = () => {
         </div>
       )}
 
-      {/* Modal: Xem chi tiết Phòng Hội đồng */}
-      {councilDetailModalOpen && selectedCouncilDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-2xl bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl border border-slate-100 space-y-4 sm:space-y-5 max-h-[92vh] sm:max-h-[90vh] overflow-y-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-[#123891] text-white flex items-center justify-center font-bold shadow-sm shrink-0">
-                  <Award className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {(selectedCouncilDetail.name || 'Hội đồng').replace(/\s*\([^)]*\)/g, '').trim()}
-                  </h3>
-                  <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-blue-50 text-[#102d7d] border border-blue-200">
-                      {selectedCouncilDetail.type === 'POSTER' ? 'Báo cáo Poster' : 'Báo cáo Hội đồng (Oral)'}
-                    </span>
-                    {selectedCouncilDetail.room && (
-                      <span className="font-semibold text-slate-700">
-                        • Phòng: {selectedCouncilDetail.room}
+      {/* Modal: Xem chi tiết Phòng Hội đồng & Điểm thành viên */}
+      {councilDetailModalOpen && selectedCouncilDetail && (() => {
+        const modalDateStr = formatCouncilDate(selectedCouncilDetail);
+        const modalTimeStr = formatCouncilTime(selectedCouncilDetail);
+        const modalLecturers = Array.isArray(selectedCouncilDetail.lecturers) ? selectedCouncilDetail.lecturers : [];
+        const isTwoStudentThesis = Boolean(
+          selectedCouncilThesis && selectedCouncilThesis.studentCount === 2 && selectedCouncilThesis.secondStudentId
+        );
+        const formatIndividualScore = (val) => {
+          if (val === null || val === undefined || isNaN(Number(val))) return '-';
+          const num = Number(val);
+          return Number.isInteger(num) ? num.toFixed(1) : Number(num.toFixed(2));
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in"
+            onClick={handleCloseCouncilDetail}
+          >
+            <div
+              className="w-full max-w-2xl bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl border border-slate-100 space-y-4 sm:space-y-5 max-h-[92vh] sm:max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-[#123891] text-white flex items-center justify-center font-bold shadow-sm shrink-0">
+                    <Award className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-slate-900 truncate">
+                      {(selectedCouncilDetail.name || 'Hội đồng').replace(/\s*\([^)]*\)/g, '').trim()}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-slate-500">
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-blue-50 text-[#102d7d] border border-blue-200">
+                        {selectedCouncilDetail.type === 'POSTER' ? 'Báo cáo Poster' : 'Báo cáo Hội đồng (Oral)'}
                       </span>
-                    )}
+                      {selectedCouncilDetail.room && (
+                        <span className="font-semibold text-slate-700">
+                          • Phòng: {selectedCouncilDetail.room}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseCouncilDetail}
+                  className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer shrink-0"
+                  aria-label="Đóng"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* General Info Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                  <div className="text-[10.5px] font-bold text-slate-400 uppercase">Phòng bảo vệ</div>
+                  <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-[#123891] shrink-0" />
+                    <span>{selectedCouncilDetail.room || 'Chưa thiết lập phòng'}</span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+                  <div className="text-[10.5px] font-bold text-slate-400 uppercase">Ngày & Thời gian bảo vệ</div>
+                  <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5 flex-wrap">
+                    <Clock className="w-4 h-4 text-[#123891] shrink-0" />
+                    <span>
+                      {modalDateStr && modalTimeStr
+                        ? `${modalDateStr} • ${modalTimeStr}`
+                        : modalTimeStr || modalDateStr || 'Theo lịch thông báo của khoa'}
+                    </span>
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setCouncilDetailModalOpen(false);
-                  setSelectedCouncilDetail(null);
-                }}
-                className="p-2 text-slate-400 hover:text-slate-700 rounded-xl transition cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
 
-            {/* General Info Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                <div className="text-[10.5px] font-bold text-slate-400 uppercase">Phòng bảo vệ</div>
-                <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-[#123891]" />
-                  <span>{selectedCouncilDetail.room || 'Chưa thiết lập phòng'}</span>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
-                <div className="text-[10.5px] font-bold text-slate-400 uppercase">Thời gian bảo vệ</div>
-                <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-                  <Clock className="w-4 h-4 text-[#123891]" />
-                  <span>
-                    {selectedCouncilDetail.reportTime ||
-                      (selectedCouncilDetail.reportDate
-                        ? new Date(selectedCouncilDetail.reportDate).toLocaleDateString('vi-VN')
-                        : 'Theo lịch thông báo của khoa')}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {selectedCouncilDetail.description && (
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs">
-                <div className="text-[10.5px] font-bold text-slate-400 uppercase mb-1">Ghi chú & Hướng dẫn</div>
-                <p className="text-slate-700 leading-relaxed whitespace-pre-line">{selectedCouncilDetail.description}</p>
-              </div>
-            )}
-
-            {/* Council Lecturers List */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-[#123891]" />
-                  <span>Danh sách Thành viên Hội đồng</span>
-                </label>
-                <span className="text-[11px] font-mono text-slate-500">
-                  {Array.isArray(selectedCouncilDetail.lecturers) ? selectedCouncilDetail.lecturers.length : 0} thành viên
-                </span>
-              </div>
-
-              {Array.isArray(selectedCouncilDetail.lecturers) && selectedCouncilDetail.lecturers.length > 0 ? (
-                <div className="space-y-2">
-                  {selectedCouncilDetail.lecturers.map((lec, idx) => {
-                    const isMe = isSameLecturer(lec, user, data?.lecturer);
-
-                    return (
-                      <div
-                        key={idx}
-                        className={`p-3.5 rounded-2xl border flex items-center justify-between flex-wrap gap-2 text-xs transition ${
-                          isMe
-                            ? 'bg-blue-50/80 border-blue-200 text-[#102d7d]'
-                            : 'bg-white border-slate-200/80 text-slate-800 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs ${
-                              isMe ? 'bg-[#123891] text-white' : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {idx + 1}
-                          </div>
-                          <div>
-                            <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                              <span>
-                                {lec.academicTitle ? `${lec.academicTitle} ` : ''}
-                                {lec.fullName || lec.name || 'Giảng viên'}
-                              </span>
-                              {isMe && (
-                                <span className="px-2 py-0.2 rounded bg-[#123891] text-white text-[10px] font-bold">
-                                  Bạn
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-0.5">
-                              {lec.lecturerCode && <span>Mã GV: {lec.lecturerCode}</span>}
-                              {lec.email && <span>Email: {lec.email}</span>}
-                              {lec.phone && <span>SĐT: {lec.phone}</span>}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-400 italic">
-                  Chưa có danh sách giảng viên trong hội đồng này
+              {/* Thesis Context & Council Average Score (when opened from a thesis row) */}
+              {selectedCouncilThesis && (
+                <div className="p-3.5 rounded-2xl bg-blue-50/60 border border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold text-[#123891] uppercase tracking-wider">Đề tài đang xem</div>
+                    <div className="font-bold text-slate-900 mt-0.5 line-clamp-2 leading-snug">
+                      {selectedCouncilThesis.thesisTitle}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 sm:flex-col sm:items-end shrink-0">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">Điểm hội đồng</span>
+                    <div>{renderCouncilAverageScore(selectedCouncilThesis)}</div>
+                  </div>
                 </div>
               )}
-            </div>
 
-            {/* Footer */}
-            <div className="flex items-center justify-end pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => {
-                  setCouncilDetailModalOpen(false);
-                  setSelectedCouncilDetail(null);
-                }}
-                className="w-full sm:w-auto px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer text-center"
-              >
-                Đóng
-              </button>
+              {selectedCouncilDetail.description && (
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs">
+                  <div className="text-[10.5px] font-bold text-slate-400 uppercase mb-1">Ghi chú & Hướng dẫn</div>
+                  <p className="text-slate-700 leading-relaxed whitespace-pre-line">{selectedCouncilDetail.description}</p>
+                </div>
+              )}
+
+              {/* Council Lecturers List / Member Scores Table */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-[#123891]" />
+                    <span>Danh sách Thành viên Hội đồng</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-slate-500 font-semibold">
+                    {modalLecturers.length} thành viên
+                  </span>
+                </div>
+
+                {modalLecturers.length > 0 ? (
+                  selectedCouncilThesis ? (
+                    <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-slate-50/90 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
+                              <th className="py-3 px-3.5">Thành viên hội đồng</th>
+                              <th className="py-3 px-3.5 text-right whitespace-nowrap">Điểm đánh giá</th>
+                              <th className="py-3 px-3.5 text-center whitespace-nowrap">Trạng thái</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {modalLecturers.map((lec, idx) => {
+                              const isMe = isSameLecturer(lec, user, data?.lecturer);
+                              const memberScore = getCouncilMemberScoreInfo(selectedCouncilThesis, lec);
+                              const roleLabel = lec.role || lec.position || lec.councilRole || '';
+
+                              return (
+                                <tr
+                                  key={lec.lecturerId || lec._id || lec.id || idx}
+                                  className={isMe ? 'bg-blue-50/50' : 'bg-white hover:bg-slate-50/60'}
+                                >
+                                  <td className="py-3 px-3.5">
+                                    <div className="flex items-center gap-2.5">
+                                      <div
+                                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-[11px] shrink-0 ${
+                                          isMe ? 'bg-[#123891] text-white' : 'bg-slate-100 text-slate-700'
+                                        }`}
+                                      >
+                                        {idx + 1}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                                          <span>
+                                            {lec.academicTitle ? `${lec.academicTitle} ` : ''}
+                                            {lec.fullName || lec.name || `Giảng viên ${idx + 1}`}
+                                          </span>
+                                          {roleLabel && (
+                                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                                              {roleLabel}
+                                            </span>
+                                          )}
+                                          {isMe && (
+                                            <span className="px-1.5 py-0.5 rounded bg-[#123891] text-white text-[10px] font-bold">
+                                              Bạn
+                                            </span>
+                                          )}
+                                        </div>
+                                        {lec.lecturerCode && (
+                                          <div className="text-[10.5px] text-slate-400 font-mono mt-0.5">
+                                            Mã GV: {lec.lecturerCode}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-3.5 text-right whitespace-nowrap font-mono">
+                                    {memberScore.hasAnyScore ? (
+                                      isTwoStudentThesis ? (
+                                        <div className="inline-flex flex-col items-end gap-0.5 text-[11px]">
+                                          <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold">
+                                            SV1: {formatIndividualScore(memberScore.s1)}
+                                          </span>
+                                          <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold">
+                                            SV2: {formatIndividualScore(memberScore.s2)}
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        <span className="font-extrabold text-[#123891] text-xs bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
+                                          {formatIndividualScore(memberScore.s1)}
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className="text-slate-400 font-semibold">-</span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-3.5 text-center whitespace-nowrap">
+                                    {memberScore.hasScore ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold">
+                                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                        <span>Đã chấm</span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10.5px] font-semibold">
+                                        <Clock className="w-3 h-3 shrink-0" />
+                                        <span>Chưa chấm</span>
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {modalLecturers.map((lec, idx) => {
+                        const isMe = isSameLecturer(lec, user, data?.lecturer);
+                        const roleLabel = lec.role || lec.position || lec.councilRole || '';
+
+                        return (
+                          <div
+                            key={lec.lecturerId || lec._id || lec.id || idx}
+                            className={`p-3.5 rounded-2xl border flex items-center justify-between flex-wrap gap-2 text-xs transition ${
+                              isMe
+                                ? 'bg-blue-50/80 border-blue-200 text-[#102d7d]'
+                                : 'bg-white border-slate-200/80 text-slate-800 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <div
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
+                                  isMe ? 'bg-[#123891] text-white' : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {idx + 1}
+                              </div>
+                              <div>
+                                <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                                  <span>
+                                    {lec.academicTitle ? `${lec.academicTitle} ` : ''}
+                                    {lec.fullName || lec.name || 'Giảng viên'}
+                                  </span>
+                                  {roleLabel && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold">
+                                      {roleLabel}
+                                    </span>
+                                  )}
+                                  {isMe && (
+                                    <span className="px-2 py-0.2 rounded bg-[#123891] text-white text-[10px] font-bold">
+                                      Bạn
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-3 mt-0.5">
+                                  {lec.lecturerCode && <span>Mã GV: {lec.lecturerCode}</span>}
+                                  {lec.email && <span>Email: {lec.email}</span>}
+                                  {lec.phone && <span>SĐT: {lec.phone}</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-400 italic">
+                    Chưa có danh sách giảng viên trong hội đồng này
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="flex items-center justify-end pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleCloseCouncilDetail}
+                  className="w-full sm:w-auto px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer text-center"
+                >
+                  Đóng
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal Chỉnh sửa Đề tài (GVHD) */}
       {editTopicModalOpen && selectedTopicForEdit && (
