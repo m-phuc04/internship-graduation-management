@@ -353,27 +353,50 @@ const LecturerThesisEvaluationDetailPage = () => {
 
   const isBothReviewers = isReviewer1 && isReviewer2;
 
+  const getStudentFailedStages = (t, studentIndex) => {
+    const sc = t?.scores || {};
+    const isSv2 = studentIndex === 2;
+    const isFailed = Boolean(isSv2 ? sc.isStudent2Failed : sc.isStudent1Failed);
+    if (!isFailed) return [];
+    const rawStages = isSv2 ? sc.student2FailedStages : sc.student1FailedStages;
+    const singleStage = isSv2 ? sc.student2FailedStage : sc.student1FailedStage;
+    const list =
+      Array.isArray(rawStages) && rawStages.length > 0
+        ? rawStages
+        : singleStage
+          ? [singleStage]
+          : [];
+    return list.map((st) => String(st || '').toUpperCase().trim());
+  };
+
   const loadRoleData = (t, role) => {
     const isTwo = t?.studentCount === 2 && t?.secondStudentId;
-    const isSv1Failed = Boolean(t?.scores?.isStudent1Failed);
-    const isSv2Failed = Boolean(t?.scores?.isStudent2Failed);
+    const sv1Stages = getStudentFailedStages(t, 1);
+    const sv2Stages = getStudentFailedStages(t, 2);
+    const isSv1FailedAtSup = sv1Stages.includes('SUPERVISOR');
+    const isSv2FailedAtSup = sv2Stages.includes('SUPERVISOR');
+    const isSv1FailedAtRev1 = sv1Stages.includes('REVIEWER_1') || sv1Stages.includes('REVIEWER1');
+    const isSv2FailedAtRev1 = sv2Stages.includes('REVIEWER_1') || sv2Stages.includes('REVIEWER1');
+    const isSv1FailedAtRev2 = sv1Stages.includes('REVIEWER_2') || sv1Stages.includes('REVIEWER2');
+    const isSv2FailedAtRev2 = sv2Stages.includes('REVIEWER_2') || sv2Stages.includes('REVIEWER2');
+
     if (role === 'SUPERVISOR') {
       const s1 = t?.scores?.student1SupervisorScore ?? (!isTwo ? t?.scores?.supervisorScore : null);
       const s2 = t?.scores?.student2SupervisorScore;
-      setStudent1Score(isSv1Failed ? '0' : (s1 != null ? String(s1) : ''));
-      setStudent2Score(isSv2Failed ? '0' : (s2 != null ? String(s2) : ''));
+      setStudent1Score(isSv1FailedAtSup ? '0' : (s1 != null ? String(s1) : ''));
+      setStudent2Score(isSv2FailedAtSup ? '0' : (s2 != null ? String(s2) : ''));
       setComment(t?.supervisorComment || '');
     } else if (role === 'REVIEWER1') {
       const s1 = t?.scores?.student1Reviewer1Score ?? (!isTwo ? t?.scores?.reviewer1Score : null);
       const s2 = t?.scores?.student2Reviewer1Score;
-      setStudent1Score(isSv1Failed ? '0' : (s1 != null ? String(s1) : ''));
-      setStudent2Score(isSv2Failed ? '0' : (s2 != null ? String(s2) : ''));
+      setStudent1Score(isSv1FailedAtRev1 ? '0' : isSv1FailedAtSup ? '' : (s1 != null ? String(s1) : ''));
+      setStudent2Score(isSv2FailedAtRev1 ? '0' : isSv2FailedAtSup ? '' : (s2 != null ? String(s2) : ''));
       setComment(t?.reviewer1Comment || '');
     } else if (role === 'REVIEWER2') {
       const s1 = t?.scores?.student1Reviewer2Score ?? (!isTwo ? t?.scores?.reviewer2Score : null);
       const s2 = t?.scores?.student2Reviewer2Score;
-      setStudent1Score(isSv1Failed ? '0' : (s1 != null ? String(s1) : ''));
-      setStudent2Score(isSv2Failed ? '0' : (s2 != null ? String(s2) : ''));
+      setStudent1Score(isSv1FailedAtRev2 ? '0' : isSv1FailedAtSup ? '' : (s1 != null ? String(s1) : ''));
+      setStudent2Score(isSv2FailedAtRev2 ? '0' : isSv2FailedAtSup ? '' : (s2 != null ? String(s2) : ''));
       setComment(t?.reviewer2Comment || '');
     }
   };
@@ -471,9 +494,11 @@ const LecturerThesisEvaluationDetailPage = () => {
     );
   };
 
+  const isAllowedSupervisorRole = ['LECTURER', 'TBM'].includes(user?.role);
+
   const canManageSupervisorFailBase =
     activeRoleTab === 'SUPERVISOR' &&
-    user?.role === 'TBM' &&
+    isAllowedSupervisorRole &&
     isSupervisor &&
     !isPastTerm &&
     !isCompleted &&
@@ -1370,8 +1395,13 @@ const LecturerThesisEvaluationDetailPage = () => {
               <div className={`grid ${isTwoStudents ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-4`}>
                 {/* Student 1 Box */}
                 {(() => {
-                  const isSv1Failed = Boolean(thesis?.scores?.isStudent1Failed);
-                  const isLocked1 = isFormLocked || isSv1Failed;
+                  const sv1Stages = getStudentFailedStages(thesis, 1);
+                  const isSv1FailedAtCurrent =
+                    activeRoleTab === 'SUPERVISOR'
+                      ? sv1Stages.includes('SUPERVISOR')
+                      : Boolean(thesis?.scores?.isStudent1Failed);
+                  const isSv1Failed = isSv1FailedAtCurrent;
+                  const isLocked1 = isFormLocked || Boolean(thesis?.scores?.isStudent1Failed);
                   const canMarkFail1 = canMarkStudentFail(1);
                   const canReopen1 = canReopenStudentEvaluation(1);
                   return (
@@ -1484,8 +1514,13 @@ const LecturerThesisEvaluationDetailPage = () => {
 
                 {/* Student 2 Box (if applicable) */}
                 {isTwoStudents && (() => {
-                  const isSv2Failed = Boolean(thesis?.scores?.isStudent2Failed);
-                  const isLocked2 = isFormLocked || isSv2Failed;
+                  const sv2Stages = getStudentFailedStages(thesis, 2);
+                  const isSv2FailedAtCurrent =
+                    activeRoleTab === 'SUPERVISOR'
+                      ? sv2Stages.includes('SUPERVISOR')
+                      : Boolean(thesis?.scores?.isStudent2Failed);
+                  const isSv2Failed = isSv2FailedAtCurrent;
+                  const isLocked2 = isFormLocked || Boolean(thesis?.scores?.isStudent2Failed);
                   const canMarkFail2 = canMarkStudentFail(2);
                   const canReopen2 = canReopenStudentEvaluation(2);
                   return (

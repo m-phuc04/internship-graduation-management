@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import thesisApi from '../../api/thesisApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
+import councilApi from '../../api/councilApi';
 import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
@@ -40,6 +41,9 @@ import {
   FileArchive,
   FileCode,
   BookOpen,
+  Users,
+  MapPin,
+  Calendar,
 } from 'lucide-react';
 
 const STATUS_OPTIONS = [
@@ -102,6 +106,42 @@ const TbmThesisEvaluationManagement = () => {
   const [selectedThesis, setSelectedThesis] = useState(null);
   const [thesisDetailModalOpen, setThesisDetailModalOpen] = useState(false);
   const [selectedThesisForDetail, setSelectedThesisForDetail] = useState(null);
+
+  // Council Info Modal State
+  const [councilInfoModalOpen, setCouncilInfoModalOpen] = useState(false);
+  const [councilInfoData, setCouncilInfoData] = useState(null);
+  const [councilInfoLoading, setCouncilInfoLoading] = useState(false);
+  const [councilInfoThesisTitle, setCouncilInfoThesisTitle] = useState('');
+
+  const handleOpenCouncilInfoModal = async (councilObj, thesisItem) => {
+    const fallbackCouncil =
+      councilObj ||
+      (thesisItem?.councilId && typeof thesisItem.councilId === 'object' ? thesisItem.councilId : null);
+    const cid =
+      fallbackCouncil?._id ||
+      fallbackCouncil?.id ||
+      (typeof thesisItem?.councilId === 'string' ? thesisItem.councilId : null) ||
+      thesisCouncilMap?.[thesisItem?._id];
+    if (!fallbackCouncil && !cid) return;
+
+    setCouncilInfoData(fallbackCouncil || { name: 'Hội đồng bảo vệ' });
+    setCouncilInfoThesisTitle(thesisItem?.thesisTitle || '');
+    setCouncilInfoModalOpen(true);
+
+    if (cid && /^[a-f\d]{24}$/i.test(String(cid))) {
+      setCouncilInfoLoading(true);
+      try {
+        const res = await councilApi.getById(cid);
+        if (res?.success && res?.data) {
+          setCouncilInfoData(res.data);
+        }
+      } catch (err) {
+        console.warn('Cannot fetch council details:', err?.message);
+      } finally {
+        setCouncilInfoLoading(false);
+      }
+    }
+  };
 
   // Student Submissions State & Cache
   const [submissionCounts, setSubmissionCounts] = useState({});
@@ -261,6 +301,7 @@ const TbmThesisEvaluationManagement = () => {
         (Array.isArray(item.reviewers) && item.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
       );
 
+      const isTwoStudentThesis = Boolean(item.studentCount === 2 && item.secondStudentId);
       let sPB1 = null;
       let sPB2 = null;
 
@@ -268,28 +309,24 @@ const TbmThesisEvaluationManagement = () => {
         sPB1 =
           s.student2Reviewer1Score !== null && s.student2Reviewer1Score !== undefined
             ? s.student2Reviewer1Score
-            : s.reviewer1Score !== null && s.reviewer1Score !== undefined
-            ? s.reviewer1Score
             : null;
 
         sPB2 =
           s.student2Reviewer2Score !== null && s.student2Reviewer2Score !== undefined
             ? s.student2Reviewer2Score
-            : s.reviewer2Score !== null && s.reviewer2Score !== undefined
-            ? s.reviewer2Score
             : null;
       } else {
         sPB1 =
           s.student1Reviewer1Score !== null && s.student1Reviewer1Score !== undefined
             ? s.student1Reviewer1Score
-            : s.reviewer1Score !== null && s.reviewer1Score !== undefined
+            : !isTwoStudentThesis && s.reviewer1Score !== null && s.reviewer1Score !== undefined
             ? s.reviewer1Score
             : null;
 
         sPB2 =
           s.student1Reviewer2Score !== null && s.student1Reviewer2Score !== undefined
             ? s.student1Reviewer2Score
-            : s.reviewer2Score !== null && s.reviewer2Score !== undefined
+            : !isTwoStudentThesis && s.reviewer2Score !== null && s.reviewer2Score !== undefined
             ? s.reviewer2Score
             : null;
       }
@@ -2016,9 +2053,19 @@ const TbmThesisEvaluationManagement = () => {
                               </div>
                               <div>
                                 <span className="text-slate-400">Hội đồng:</span>{' '}
-                                <span className="font-semibold text-[#123891]">
-                                  {scoreInfo.assignedCouncil?.name || '—'}
-                                </span>
+                                {scoreInfo.assignedCouncil?.name || item.councilId?.name ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCouncilInfoModal(scoreInfo.assignedCouncil, item)}
+                                    className="inline-flex items-center gap-1 font-semibold text-[#123891] hover:text-[#0d2a75] hover:underline cursor-pointer"
+                                    title="Xem thông tin chi tiết hội đồng"
+                                  >
+                                    <span>{scoreInfo.assignedCouncil?.name || item.councilId?.name}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </button>
+                                ) : (
+                                  <span className="font-semibold text-slate-400">—</span>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -2460,9 +2507,21 @@ const TbmThesisEvaluationManagement = () => {
                           </div>
                           <div>
                             <span className="text-[10px] text-slate-400 block font-medium">Hội đồng:</span>
-                            <span className="font-semibold text-[#123891] text-[11px] truncate block">
-                              {scoreInfo.assignedCouncil?.name || '—'}
-                            </span>
+                            {scoreInfo.assignedCouncil?.name || item.councilId?.name ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCouncilInfoModal(scoreInfo.assignedCouncil, item)}
+                                className="inline-flex items-center gap-1 font-semibold text-[#123891] hover:underline text-[11px] max-w-full cursor-pointer"
+                                title="Xem thông tin chi tiết hội đồng"
+                              >
+                                <span className="truncate">
+                                  {scoreInfo.assignedCouncil?.name || item.councilId?.name}
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-400 text-[11px] block">—</span>
+                            )}
                           </div>
                         </div>
 
@@ -3195,7 +3254,13 @@ const TbmThesisEvaluationManagement = () => {
       {/* MODAL: DETAIL SCORE & EVALUATION VIEW */}
       {/* ========================================== */}
       {selectedThesis && (() => {
-        const modalScoreInfo = getThesisScoreInfo(selectedThesis);
+        const isTwoStudentsModal = Boolean(
+          selectedThesis.studentCount === 2 && selectedThesis.secondStudentId
+        );
+        const modalScoreInfo = getThesisScoreInfo(selectedThesis, 1);
+        const modalScoreInfo2 = isTwoStudentsModal
+          ? getThesisScoreInfo(selectedThesis, 2)
+          : null;
 
         return (
           <Modal
@@ -3205,7 +3270,7 @@ const TbmThesisEvaluationManagement = () => {
               setSelectedThesis(null);
             }}
             title="Bảng Điểm Chi Tiết & Nhận Xét Đề Tài KLTN"
-            maxWidth="max-w-xl"
+            maxWidth="max-w-2xl"
           >
             <div className="space-y-4 text-xs">
               <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 space-y-2 shadow-2xs">
@@ -3254,97 +3319,207 @@ const TbmThesisEvaluationManagement = () => {
                   </div>
                 )}
 
-              {/* Detailed Scores Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
-                  <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHD (50%)</div>
-                  <div className="text-lg font-black font-mono text-[#123891] mt-1">
-                    {modalScoreInfo.hasHD ? modalScoreInfo.scoreHD : '—'}
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    {selectedThesis.supervisorId?.userId?.fullName || 'Chưa có'}
-                  </div>
-                </div>
+              {isTwoStudentsModal ? (
+                <div className="space-y-3">
+                  {[
+                    {
+                      idx: 1,
+                      student: selectedThesis.studentId,
+                      info: modalScoreInfo,
+                      isReopened: Boolean(selectedThesis.scores?.isStudent1Reopened),
+                    },
+                    {
+                      idx: 2,
+                      student: selectedThesis.secondStudentId,
+                      info: modalScoreInfo2,
+                      isReopened: Boolean(selectedThesis.scores?.isStudent2Reopened),
+                    },
+                  ].map(({ idx, student, info, isReopened }) => {
+                    const isFailed = Boolean(info?.isFailed);
+                    const finalVal = isFailed ? 0 : info?.finalScore;
+                    return (
+                      <div
+                        key={idx}
+                        className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                          isFailed
+                            ? 'bg-rose-50/50 border-rose-200'
+                            : 'bg-blue-50/30 border-blue-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                            <span className="px-2 py-0.5 rounded-md bg-blue-100 text-[#123891] font-mono text-[10.5px]">
+                              SV {idx}
+                            </span>
+                            <span>{student?.userId?.fullName || `Sinh viên ${idx}`}</span>
+                            {student?.studentCode && (
+                              <span className="font-mono font-normal text-[11px] text-slate-400">
+                                ({student.studentCode})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {isFailed && (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-bold">
+                                RỚT (0 điểm)
+                              </span>
+                            )}
+                            {!isFailed && isReopened && (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold">
+                                Đang mở đánh giá
+                              </span>
+                            )}
+                          </div>
+                        </div>
 
-                <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
-                  <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm PB Kín (30%)</div>
-                  <div className="text-lg font-black font-mono text-[#123891] mt-1">
-                    {modalScoreInfo.hasPB1 ? modalScoreInfo.scorePB1 : '—'}
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    {selectedThesis.reviewer1Id?.userId?.fullName || 'GVPB Kín'}
-                  </div>
-                </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center shadow-2xs">
+                            <div className="text-[10px] text-slate-400 font-bold uppercase">GVHD (50%)</div>
+                            <div
+                              className={`text-base font-mono font-bold mt-1 ${
+                                isFailed && Number(info?.scoreHD) === 0 ? 'text-rose-600' : 'text-[#123891]'
+                              }`}
+                            >
+                              {info?.hasHD ? info.scoreHD : (isFailed ? 0 : '—')}
+                            </div>
+                          </div>
 
-                <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
-                  <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHĐ 1 & 2</div>
-                  <div className="text-sm font-bold font-mono text-slate-800 mt-1.5 flex items-center justify-center gap-1.5">
-                    <span>{modalScoreInfo.scoreGVHD1 !== null ? modalScoreInfo.scoreGVHD1 : '—'}</span>
-                    <span className="text-slate-300">/</span>
-                    <span>{modalScoreInfo.scoreGVHD2 !== null ? modalScoreInfo.scoreGVHD2 : '—'}</span>
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    2 thành viên HĐ
-                  </div>
-                </div>
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center shadow-2xs">
+                            <div className="text-[10px] text-slate-400 font-bold uppercase">PB Kín (30%)</div>
+                            <div className="text-base font-mono font-bold text-[#102d7d] mt-1">
+                              {info?.hasPB ? info.scorePB : '—'}
+                            </div>
+                          </div>
 
-                <div className="p-3 rounded-2xl bg-amber-50/50 border border-amber-200 text-center">
-                  <div className="text-[10.5px] text-amber-700 font-bold">Điểm Hội đồng (20%)</div>
-                  <div className="text-lg font-black font-mono text-amber-900 mt-1">
-                    {modalScoreInfo.hasCouncil ? (
-                      modalScoreInfo.scoreCouncil
-                    ) : modalScoreInfo.hasTwoCouncilLecturers && (modalScoreInfo.scoreGVHD1 !== null || modalScoreInfo.scoreGVHD2 !== null) ? (
-                      <span className="text-xs text-amber-600 font-sans block">Chờ GV còn lại</span>
-                    ) : (
-                      '—'
-                    )}
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    {modalScoreInfo.assignedCouncil?.name || 'TB Hội đồng'}
-                  </div>
-                </div>
-              </div>
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center shadow-2xs">
+                            <div className="text-[10px] text-slate-400 font-bold uppercase">Hội đồng (20%)</div>
+                            <div className="text-base font-mono font-bold text-amber-700 mt-1">
+                              {info?.hasCouncil ? info.scoreCouncil : '—'}
+                            </div>
+                          </div>
 
-              {/* Final Score & Result */}
-              <div
-                className={`p-4 rounded-2xl border flex items-center justify-between ${
-                  modalScoreInfo.finalScore !== null
-                    ? modalScoreInfo.finalScore >= 5.0
-                      ? 'bg-emerald-50 border-emerald-200'
-                      : 'bg-rose-50 border-rose-200'
-                    : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div>
-                  <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <span>Điểm Tổng Kết Khóa Luận</span>
-                    {modalScoreInfo.finalScore !== null &&
-                      (modalScoreInfo.finalScore >= 5.0 ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          Đạt
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                          Không đạt
-                        </span>
-                      ))}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Công thức: (GVHD × 0.5) + (PB Kín × 0.3) + (Hội đồng × 0.2)
-                  </div>
+                          <div
+                            className={`p-2.5 rounded-xl border text-center shadow-2xs ${
+                              isFailed
+                                ? 'bg-rose-50 border-rose-200'
+                                : 'bg-emerald-50 border-emerald-200'
+                            }`}
+                          >
+                            <div
+                              className={`text-[10px] font-bold uppercase ${
+                                isFailed ? 'text-rose-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              Tổng kết
+                            </div>
+                            <div
+                              className={`text-base font-mono font-extrabold mt-1 ${
+                                isFailed ? 'text-rose-700' : 'text-emerald-800'
+                              }`}
+                            >
+                              {finalVal !== null && finalVal !== undefined ? `${finalVal} / 10` : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div
-                  className={`text-2xl font-black font-mono ${
-                    modalScoreInfo.finalScore !== null
-                      ? modalScoreInfo.finalScore >= 5.0
-                        ? 'text-emerald-700'
-                        : 'text-rose-700'
-                      : 'text-slate-400'
-                  }`}
-                >
-                  {modalScoreInfo.finalScore ?? '—'}
-                </div>
-              </div>
+              ) : (
+                <>
+                  {/* Detailed Scores Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
+                      <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHD (50%)</div>
+                      <div className="text-lg font-black font-mono text-[#123891] mt-1">
+                        {modalScoreInfo.hasHD ? modalScoreInfo.scoreHD : '—'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        {selectedThesis.supervisorId?.userId?.fullName || 'Chưa có'}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
+                      <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm PB Kín (30%)</div>
+                      <div className="text-lg font-black font-mono text-[#123891] mt-1">
+                        {modalScoreInfo.hasPB1 ? modalScoreInfo.scorePB1 : '—'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        {selectedThesis.reviewer1Id?.userId?.fullName || 'GVPB Kín'}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
+                      <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHĐ 1 & 2</div>
+                      <div className="text-sm font-bold font-mono text-slate-800 mt-1.5 flex items-center justify-center gap-1.5">
+                        <span>{modalScoreInfo.scoreGVHD1 !== null ? modalScoreInfo.scoreGVHD1 : '—'}</span>
+                        <span className="text-slate-300">/</span>
+                        <span>{modalScoreInfo.scoreGVHD2 !== null ? modalScoreInfo.scoreGVHD2 : '—'}</span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        2 thành viên HĐ
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-amber-50/50 border border-amber-200 text-center">
+                      <div className="text-[10.5px] text-amber-700 font-bold">Điểm Hội đồng (20%)</div>
+                      <div className="text-lg font-black font-mono text-amber-900 mt-1">
+                        {modalScoreInfo.hasCouncil ? (
+                          modalScoreInfo.scoreCouncil
+                        ) : modalScoreInfo.hasTwoCouncilLecturers && (modalScoreInfo.scoreGVHD1 !== null || modalScoreInfo.scoreGVHD2 !== null) ? (
+                          <span className="text-xs text-amber-600 font-sans block">Chờ GV còn lại</span>
+                        ) : (
+                          '—'
+                        )}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        {modalScoreInfo.assignedCouncil?.name || 'TB Hội đồng'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Final Score & Result */}
+                  <div
+                    className={`p-4 rounded-2xl border flex items-center justify-between ${
+                      modalScoreInfo.finalScore !== null
+                        ? modalScoreInfo.finalScore >= 5.0
+                          ? 'bg-emerald-50 border-emerald-200'
+                          : 'bg-rose-50 border-rose-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                        <span>Điểm Tổng Kết Khóa Luận</span>
+                        {modalScoreInfo.finalScore !== null &&
+                          (modalScoreInfo.finalScore >= 5.0 ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              Đạt
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                              Không đạt
+                            </span>
+                          ))}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Công thức: (GVHD × 0.5) + (PB Kín × 0.3) + (Hội đồng × 0.2)
+                      </div>
+                    </div>
+                    <div
+                      className={`text-2xl font-black font-mono ${
+                        modalScoreInfo.finalScore !== null
+                          ? modalScoreInfo.finalScore >= 5.0
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {modalScoreInfo.finalScore ?? '—'}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Comments */}
               <div className="space-y-2">
@@ -3614,6 +3789,156 @@ const TbmThesisEvaluationManagement = () => {
           await fetchEvaluations();
         }}
       />
+
+      {/* Council Info Modal */}
+      <Modal
+        isOpen={councilInfoModalOpen}
+        onClose={() => {
+          setCouncilInfoModalOpen(false);
+          setCouncilInfoData(null);
+          setCouncilInfoThesisTitle('');
+        }}
+        title="THÔNG TIN HỘI ĐỒNG BẢO VỆ"
+        maxWidth="max-w-lg"
+      >
+        {councilInfoData && (() => {
+          const c = councilInfoData;
+          const timeText =
+            c.reportStartTime && c.reportEndTime
+              ? `${c.reportStartTime} - ${c.reportEndTime}`
+              : c.reportTime ||
+                (c.defenseStartTime && c.defenseEndTime
+                  ? `${c.defenseStartTime} - ${c.defenseEndTime}`
+                  : c.defenseTime || c.timeSlot || c.time || 'Chưa cập nhật');
+          const rawDate = c.reportDate || c.defenseDate || c.date;
+          const dateText = rawDate
+            ? new Date(rawDate).toLocaleDateString('vi-VN')
+            : 'Theo thông báo khoa';
+          const formatLabel =
+            c.reportFormat === 'POSTER'
+              ? 'Báo cáo Poster'
+              : c.reportFormat === 'ORAL'
+                ? 'Báo cáo Oral (Trực tiếp)'
+                : c.reportFormat || '—';
+          const members = Array.isArray(c.lecturers) ? c.lecturers : [];
+
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="font-extrabold text-[#123891] text-sm">
+                    {c.name || 'Hội đồng bảo vệ'}
+                  </div>
+                  {c.reportFormat && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-white text-[#102d7d] border border-blue-200 font-bold text-[10.5px]">
+                      {formatLabel}
+                    </span>
+                  )}
+                </div>
+                {councilInfoThesisTitle && (
+                  <div className="text-[11px] text-slate-600 pt-1 border-t border-blue-100">
+                    <span className="text-slate-400">Đề tài:</span>{' '}
+                    <strong className="text-slate-800">{councilInfoThesisTitle}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-[#123891]" />
+                    <span>Phòng</span>
+                  </div>
+                  <div className="font-bold text-slate-900 text-xs">
+                    {c.room || 'Chưa cập nhật'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-[#123891]" />
+                    <span>Ngày báo cáo</span>
+                  </div>
+                  <div className="font-bold text-slate-900 text-xs font-mono">
+                    {dateText}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[#123891]" />
+                    <span>Thời gian</span>
+                  </div>
+                  <div className="font-bold text-slate-900 text-xs font-mono">
+                    {timeText}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-2">
+                <div className="font-bold text-slate-800 text-[11px] uppercase tracking-wider flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-[#123891]" />
+                    <span>Thành viên hội đồng ({members.length})</span>
+                  </span>
+                  {councilInfoLoading && (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#123891]" />
+                  )}
+                </div>
+
+                {members.length === 0 ? (
+                  <div className="text-slate-400 italic py-2 text-center">
+                    Chưa có danh sách thành viên hội đồng.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {members.map((m, idx) => {
+                      const lecObj = m?.lecturerId && typeof m.lecturerId === 'object' ? m.lecturerId : null;
+                      const fullName =
+                        m?.name ||
+                        lecObj?.userId?.fullName ||
+                        lecObj?.fullName ||
+                        `Thành viên ${idx + 1}`;
+                      const email = m?.email || lecObj?.userId?.email || '';
+                      const roleText = m?.role || (idx === 0 ? 'Thành viên HĐ 1' : `Thành viên HĐ ${idx + 1}`);
+                      return (
+                        <div
+                          key={m?._id || idx}
+                          className="p-2.5 bg-white rounded-xl border border-slate-200/80 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900 text-xs">{fullName}</div>
+                            {email && (
+                              <div className="text-[10.5px] text-slate-500 font-mono">{email}</div>
+                            )}
+                          </div>
+                          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#102d7d] border border-blue-100 text-[10.5px] font-bold shrink-0">
+                            {roleText}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCouncilInfoModalOpen(false);
+                    setCouncilInfoData(null);
+                    setCouncilInfoThesisTitle('');
+                  }}
+                  className="px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 };
