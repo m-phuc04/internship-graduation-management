@@ -2,6 +2,7 @@ import ThesisProgress from "../models/ThesisProgress.js";
 import Thesis from "../models/Thesis.js";
 import Student from "../models/Student.js";
 import Lecturer from "../models/Lecturer.js";
+import Council from "../models/Council.js";
 import AcademicTerm from "../models/AcademicTerm.js";
 import notificationService from "./notificationService.js";
 import AppError from "../utils/AppError.js";
@@ -1029,7 +1030,16 @@ const getProgressByThesis = async (thesisId, requestingUser, academicTermId) => 
       lecIdStr &&
       Array.isArray(thesis.reviewers) &&
       thesis.reviewers.some((r) => (r.lecturerId?.toString() || r.lecturerId?._id?.toString()) === lecIdStr);
-    if (!isSup && !isRev1 && !isRev2 && !inReviewers) {
+    let inCouncil = false;
+    if (lecIdStr && !isSup && !isRev1 && !isRev2 && !inReviewers && thesis.councilId) {
+      const councilDoc = await Council.findById(thesis.councilId).select("lecturers").lean();
+      if (councilDoc && Array.isArray(councilDoc.lecturers)) {
+        inCouncil = councilDoc.lecturers.some(
+          (m) => (m.lecturerId?.toString() || m.lecturerId?._id?.toString()) === lecIdStr
+        );
+      }
+    }
+    if (!isSup && !isRev1 && !isRev2 && !inReviewers && !inCouncil) {
       throw new AppError("Bạn không được phân công vào đề tài khóa luận này.", 403);
     }
     if (academicTermId) {
