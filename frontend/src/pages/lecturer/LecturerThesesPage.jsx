@@ -6174,8 +6174,7 @@ const LecturerThesesPage = () => {
             {/* Actions inside Detail Modal */}
             <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
               <div className="flex items-center gap-2">
-                {!isCouncilTab &&
-                  targetThesis.status !== 'REJECTED' &&
+                {targetThesis.status !== 'REJECTED' &&
                   targetThesis.status !== 'PENDING_SUPERVISOR_APPROVAL' &&
                   targetThesis.status !== 'PENDING_TBM_APPROVAL' && (
                     <button

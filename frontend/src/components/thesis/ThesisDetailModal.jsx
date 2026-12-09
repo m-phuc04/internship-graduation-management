@@ -88,11 +88,19 @@ const ThesisDetailModal = ({
   const [detailSubmissions, setDetailSubmissions] = useState([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
 
+  // Built-in Read-only Progress Modal State (used when parent doesn't supply onOpenProgress)
+  const [progressModalOpen, setProgressModalOpen] = useState(false);
+  const [progressData, setProgressData] = useState(null);
+  const [loadingProgress, setLoadingProgress] = useState(false);
+
   // Fetched council fallback state
   const [fetchedCouncil, setFetchedCouncil] = useState(null);
 
   // Sync timeline input when modal opens or thesis changes
   useEffect(() => {
+    if (!isOpen) {
+      setProgressModalOpen(false);
+    }
     if (isOpen && thesis) {
       setEditingTimeline(false);
       const startVal = thesis.startDate || thesis.academicTermId?.startDate || '';
@@ -257,6 +265,23 @@ const ThesisDetailModal = ({
     }
   };
 
+  const handleOpenBuiltInProgressModal = async () => {
+    if (!thesis?._id) return;
+    setProgressModalOpen(true);
+    setLoadingProgress(true);
+    setProgressData(null);
+    try {
+      const res = await thesisProgressApi.getByThesisId(thesis._id);
+      if (res?.success) {
+        setProgressData(res.data);
+      }
+    } catch (err) {
+      showToast(err.message || 'Không thể tải nhật ký tiến độ khóa luận', 'error');
+    } finally {
+      setLoadingProgress(false);
+    }
+  };
+
   const handleSaveTimeline = async () => {
     if (!thesis?._id || !editStartDate || !editEndDate) {
       showToast('Vui lòng chọn đầy đủ ngày bắt đầu và ngày kết thúc', 'warning');
@@ -403,6 +428,7 @@ const ThesisDetailModal = ({
   );
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -1103,8 +1129,7 @@ const ThesisDetailModal = ({
                     if (onOpenProgress) {
                       onOpenProgress(thesis);
                     } else {
-                      onClose();
-                      navigate(`/lecturer/theses/progress?thesisId=${thesis._id}`);
+                      handleOpenBuiltInProgressModal();
                     }
                   }}
                   className="px-3.5 py-2 text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-[#102d7d] border border-blue-200 cursor-pointer"
@@ -1227,6 +1252,173 @@ const ThesisDetailModal = ({
         </div>
       </div>
     </Modal>
+
+    {/* Built-in Read-only Modal: Nhật Ký & Tiến Độ Khóa Luận */}
+    <Modal
+      isOpen={progressModalOpen}
+      onClose={() => setProgressModalOpen(false)}
+      title="NHẬT KÝ & TIẾN ĐỘ KHÓA LUẬN"
+      maxWidth="max-w-3xl"
+    >
+      <div className="space-y-4">
+        <div className="text-xs text-slate-500 font-medium line-clamp-2 pb-2 border-b border-slate-100">
+          {formatTopicTitle(thesis.thesisTitle)}
+        </div>
+
+        {loadingProgress ? (
+          <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500 font-medium">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#123891]" />
+            <span>Đang tải nhật ký tiến độ khóa luận...</span>
+          </div>
+        ) : (() => {
+          const progressList =
+            progressData?.progressList ||
+            progressData?.data ||
+            (Array.isArray(progressData)
+              ? progressData
+              : progressData?.weeks?.map((w) => w.progress).filter(Boolean) || []);
+          const stats = progressData?.stats || {
+            total: progressList.length,
+            approved: progressList.filter((p) => p.status === 'APPROVED').length,
+            avgPercentage: progressList[progressList.length - 1]?.completionPercentage || 0,
+          };
+
+          return (
+            <>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="p-3 bg-blue-50/60 rounded-2xl border border-blue-100 text-center">
+                  <div className="text-[10.5px] font-bold text-[#102d7d] uppercase">Tổng nhật ký nộp</div>
+                  <div className="text-base font-extrabold text-[#123891] font-mono mt-0.5">
+                    {progressList.length}
+                  </div>
+                </div>
+                <div className="p-3 bg-emerald-50/60 rounded-2xl border border-emerald-100 text-center">
+                  <div className="text-[10.5px] font-bold text-emerald-700 uppercase">GVHD Đã duyệt</div>
+                  <div className="text-base font-extrabold text-emerald-950 font-mono mt-0.5">
+                    {stats.approved || 0}
+                  </div>
+                </div>
+                <div className="p-3 bg-blue-50/60 rounded-2xl border border-blue-100 text-center">
+                  <div className="text-[10.5px] font-bold text-[#102d7d] uppercase">Tiến độ ước tính</div>
+                  <div className="text-base font-extrabold text-[#123891] font-mono mt-0.5">
+                    {stats.avgPercentage || 0}%
+                  </div>
+                </div>
+              </div>
+
+              {progressList.length === 0 ? (
+                <div className="p-8 bg-slate-50 border border-dashed border-slate-200 rounded-2xl text-center text-slate-500 space-y-2">
+                  <FileText className="w-10 h-10 text-slate-300 mx-auto" />
+                  <div className="font-bold text-slate-700 text-sm">Chưa có nhật ký nào</div>
+                  <p className="text-xs text-slate-400">
+                    Sinh viên chưa gửi nhật ký hoặc báo cáo tiến độ tuần nào trên hệ thống.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
+                  {progressList.map((rep, idx) => (
+                    <div
+                      key={rep._id || idx}
+                      className="p-4 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-100 pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-blue-50 text-[#102d7d] font-bold text-xs font-mono">
+                            Tuần {rep.weekNumber || idx + 1}
+                          </span>
+                          <strong className="text-slate-900 text-xs sm:text-sm">{rep.title}</strong>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${
+                              rep.status === 'APPROVED'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : rep.status === 'NEEDS_REVISION'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-blue-50 text-[#102d7d] border-blue-200'
+                            }`}
+                          >
+                            {rep.status === 'APPROVED'
+                              ? 'GVHD đã duyệt'
+                              : rep.status === 'NEEDS_REVISION'
+                              ? 'Cần chỉnh sửa'
+                              : 'Đã nộp'}
+                          </span>
+                          <span className="text-[11px] font-mono font-bold text-[#123891] bg-blue-50 px-2 py-0.5 rounded-lg">
+                            {rep.completionPercentage || 0}%
+                          </span>
+                        </div>
+                      </div>
+
+                      {rep.description && (
+                        <div className="text-xs text-slate-600 leading-relaxed whitespace-pre-line bg-slate-50 p-3 rounded-xl border border-slate-100">
+                          {rep.description}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                        {rep.file && rep.file.fileUrl ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadSecuredFile(
+                                rep.file.fileUrl,
+                                rep.file.originalName || rep.file.fileName || 'bao-cao-tien-do'
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#102d7d] font-bold rounded-xl border border-blue-200 transition cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span className="truncate max-w-[220px]">
+                              {rep.file.originalName || rep.file.fileName || 'File báo cáo / tài liệu'}
+                            </span>
+                            {rep.file.size ? (
+                              <span className="text-[11px] text-blue-400 font-normal">
+                                ({formatFileSize(rep.file.size)})
+                              </span>
+                            ) : null}
+                          </button>
+                        ) : (
+                          <span className="text-slate-400 italic text-xs">Không có file đính kèm</span>
+                        )}
+
+                        <div className="text-xs text-slate-400 flex items-center gap-3 font-mono">
+                          {rep.submittedAt && (
+                            <span>Nộp: {new Date(rep.submittedAt).toLocaleDateString('vi-VN')}</span>
+                          )}
+                          {rep.lecturerScore !== null && rep.lecturerScore !== undefined && (
+                            <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                              Điểm GVHD: {rep.lecturerScore}/10
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {rep.lecturerComment && (
+                        <div className="text-xs bg-amber-50/70 p-2.5 rounded-xl border border-amber-200/70 text-amber-900">
+                          <span className="font-bold text-amber-950">Nhận xét của GVHD:</span> {rep.lecturerComment}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          );
+        })()}
+
+        <div className="flex items-center justify-end pt-3 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => setProgressModalOpen(false)}
+            className="px-5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      </div>
+    </Modal>
+    </>
   );
 };
 
