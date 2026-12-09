@@ -335,6 +335,53 @@ const ThesisDetailModal = ({
 
   const sc = thesis.scores;
   const hasVal = (v) => v !== null && v !== undefined && v !== '';
+
+  const buildStudentScoreBreakdown = (studentIndex) => {
+    const isSv2 = studentIndex === 2;
+    const studentObj = isSv2 ? thesis.secondStudentId : thesis.studentId;
+    const isFailed = Boolean(isSv2 ? sc?.isStudent2Failed : sc?.isStudent1Failed);
+    const isReopened = Boolean(isSv2 ? sc?.isStudent2Reopened : sc?.isStudent1Reopened);
+    const supRaw = isSv2 ? sc?.student2SupervisorScore : sc?.student1SupervisorScore;
+    const rev1Raw = isSv2 ? sc?.student2Reviewer1Score : sc?.student1Reviewer1Score;
+    const rev2Raw = isSv2 ? sc?.student2Reviewer2Score : sc?.student1Reviewer2Score;
+    const revCombinedRaw = isSv2 ? sc?.student2ReviewerScore : sc?.student1ReviewerScore;
+    const councilRaw = isSv2 ? sc?.student2CouncilScore : sc?.student1CouncilScore;
+    const finalRaw = isSv2 ? sc?.student2FinalScore : sc?.student1FinalScore;
+
+    const pbKinDisplay = (() => {
+      if (hasVal(revCombinedRaw)) return `${Number(revCombinedRaw)}`;
+      const has1 = hasVal(rev1Raw);
+      const has2 = hasVal(rev2Raw);
+      if (isAssignedPB1 && isAssignedPB2) {
+        if (has1 && has2) {
+          return `${((Number(rev1Raw) + Number(rev2Raw)) / 2).toFixed(1)}`;
+        }
+        return '—';
+      }
+      if (isAssignedPB1 && has1) return `${Number(rev1Raw)}`;
+      if (isAssignedPB2 && has2) return `${Number(rev2Raw)}`;
+      return '—';
+    })();
+
+    return {
+      studentIndex,
+      label: `SV ${studentIndex}`,
+      fullName: studentObj?.userId?.fullName || `Sinh viên ${studentIndex}`,
+      studentCode: studentObj?.studentCode || '',
+      isFailed,
+      isReopened,
+      supDisplay: hasVal(supRaw) ? supRaw : (isFailed ? 0 : '—'),
+      rev1Raw: hasVal(rev1Raw) ? rev1Raw : null,
+      rev2Raw: hasVal(rev2Raw) ? rev2Raw : null,
+      pbKinDisplay,
+      councilDisplay: hasVal(councilRaw) ? councilRaw : '—',
+      finalDisplay: isFailed ? '0 / 10' : (hasVal(finalRaw) ? `${finalRaw} / 10` : '—'),
+    };
+  };
+
+  const twoStudentBreakdowns = isTwoStudents
+    ? [buildStudentScoreBreakdown(1), buildStudentScoreBreakdown(2)]
+    : [];
   const isGraded = Boolean(
     sc &&
       (hasVal(sc.student1SupervisorScore) ||
@@ -879,40 +926,136 @@ const ThesisDetailModal = ({
           </div>
 
           {/* 4-column Score Breakdown Summary Box */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="p-3 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
-              <div className="text-[10px] text-slate-400 font-bold uppercase">GVHD (50%)</div>
-              <div className="text-base font-mono font-bold text-slate-900 mt-1">
-                {supervisorScoreVal !== null && supervisorScoreVal !== undefined ? supervisorScoreVal : '—'}
-              </div>
-            </div>
+          {isTwoStudents ? (
+            <div className="space-y-3">
+              {twoStudentBreakdowns.map((item) => (
+                <div
+                  key={item.studentIndex}
+                  className={`p-3 rounded-xl border space-y-2.5 ${
+                    item.isFailed
+                      ? 'bg-rose-50/50 border-rose-200'
+                      : 'bg-white/80 border-blue-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                      <span className="px-2 py-0.5 rounded-md bg-blue-100 text-[#123891] font-mono text-[10.5px]">
+                        {item.label}
+                      </span>
+                      <span>{item.fullName}</span>
+                      {item.studentCode && (
+                        <span className="font-mono font-normal text-[11px] text-slate-400">
+                          ({item.studentCode})
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {item.isFailed && (
+                        <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-bold">
+                          RỚT (0 điểm)
+                        </span>
+                      )}
+                      {!item.isFailed && item.isReopened && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold">
+                          Đang mở đánh giá
+                        </span>
+                      )}
+                    </div>
+                  </div>
 
-            <div className="p-3 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
-              <div className="text-[10px] text-slate-400 font-bold uppercase">PB Kín (30%)</div>
-              <div className="text-base font-mono font-bold text-[#102d7d] mt-1">
-                {pbKinCombinedScore}
-              </div>
-              {(reviewer1ScoreVal !== null || reviewer2ScoreVal !== null) && (
-                <div className="text-[9.5px] text-slate-400 font-mono mt-0.5">
-                  GVPB1: {reviewer1ScoreVal ?? '—'} | GVPB2: {reviewer2ScoreVal ?? '—'}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
+                      <div className="text-[10px] text-slate-400 font-bold uppercase">GVHD (50%)</div>
+                      <div
+                        className={`text-base font-mono font-bold mt-1 ${
+                          item.isFailed && Number(item.supDisplay) === 0 ? 'text-rose-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {item.supDisplay}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
+                      <div className="text-[10px] text-slate-400 font-bold uppercase">PB Kín (30%)</div>
+                      <div className="text-base font-mono font-bold text-[#102d7d] mt-1">
+                        {item.pbKinDisplay}
+                      </div>
+                      {(item.rev1Raw !== null || item.rev2Raw !== null) && (
+                        <div className="text-[9.5px] text-slate-400 font-mono mt-0.5">
+                          GVPB1: {item.rev1Raw ?? '—'} | GVPB2: {item.rev2Raw ?? '—'}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-2.5 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
+                      <div className="text-[10px] text-slate-400 font-bold uppercase">Hội đồng (20%)</div>
+                      <div className="text-base font-mono font-bold text-amber-700 mt-1">
+                        {item.councilDisplay}
+                      </div>
+                    </div>
+
+                    <div
+                      className={`p-2.5 rounded-xl border text-center shadow-2xs ${
+                        item.isFailed
+                          ? 'bg-rose-50 border-rose-200'
+                          : 'bg-emerald-50 border-emerald-200'
+                      }`}
+                    >
+                      <div
+                        className={`text-[10px] font-bold uppercase ${
+                          item.isFailed ? 'text-rose-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        Tổng kết
+                      </div>
+                      <div
+                        className={`text-base font-mono font-extrabold mt-1 ${
+                          item.isFailed ? 'text-rose-700' : 'text-emerald-800'
+                        }`}
+                      >
+                        {item.finalDisplay}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              )}
+              ))}
             </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-3 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
+                <div className="text-[10px] text-slate-400 font-bold uppercase">GVHD (50%)</div>
+                <div className="text-base font-mono font-bold text-slate-900 mt-1">
+                  {supervisorScoreVal !== null && supervisorScoreVal !== undefined ? supervisorScoreVal : '—'}
+                </div>
+              </div>
 
-            <div className="p-3 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
-              <div className="text-[10px] text-slate-400 font-bold uppercase">Hội đồng (20%)</div>
-              <div className="text-base font-mono font-bold text-amber-700 mt-1">
-                {councilScoreVal !== null && councilScoreVal !== undefined ? councilScoreVal : '—'}
+              <div className="p-3 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
+                <div className="text-[10px] text-slate-400 font-bold uppercase">PB Kín (30%)</div>
+                <div className="text-base font-mono font-bold text-[#102d7d] mt-1">
+                  {pbKinCombinedScore}
+                </div>
+                {(reviewer1ScoreVal !== null || reviewer2ScoreVal !== null) && (
+                  <div className="text-[9.5px] text-slate-400 font-mono mt-0.5">
+                    GVPB1: {reviewer1ScoreVal ?? '—'} | GVPB2: {reviewer2ScoreVal ?? '—'}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3 bg-white rounded-xl border border-slate-200 text-center shadow-2xs">
+                <div className="text-[10px] text-slate-400 font-bold uppercase">Hội đồng (20%)</div>
+                <div className="text-base font-mono font-bold text-amber-700 mt-1">
+                  {councilScoreVal !== null && councilScoreVal !== undefined ? councilScoreVal : '—'}
+                </div>
+              </div>
+
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-center shadow-2xs">
+                <div className="text-[10px] text-emerald-700 font-bold uppercase">Tổng kết</div>
+                <div className="text-base font-mono font-extrabold text-emerald-800 mt-1">
+                  {finalScoreVal !== null && finalScoreVal !== undefined ? `${finalScoreVal} / 10` : '—'}
+                </div>
               </div>
             </div>
-
-            <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-center shadow-2xs">
-              <div className="text-[10px] text-emerald-700 font-bold uppercase">Tổng kết</div>
-              <div className="text-base font-mono font-extrabold text-emerald-800 mt-1">
-                {finalScoreVal !== null && finalScoreVal !== undefined ? `${finalScoreVal} / 10` : '—'}
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* Detailed Comments Breakdown */}
           {(thesis.supervisorComment || thesis.reviewer1Comment || thesis.reviewer2Comment || thesis.councilComment) && (
