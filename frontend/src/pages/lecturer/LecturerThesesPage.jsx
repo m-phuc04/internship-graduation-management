@@ -2284,40 +2284,108 @@ const LecturerThesesPage = () => {
     );
   };
 
-  // 3b. Điểm Hội đồng tổng hợp (Tính trung bình cộng của 2 GV Hội Đồng khi cả 2 GV đã chấm)
+  // 3b. Điểm Hội đồng tổng hợp (Tính trung bình cộng khi có >= 2 GV Hội đồng đã chấm; tách riêng SV1/SV2 và không chặn SV còn lại khi 1 SV rớt vòng trước)
   const renderCouncilAverageScore = (item) => {
     const isTwo = item.studentCount === 2 && item.secondStudentId;
-    const gv1 = getCouncilLecturerScoreInfo(item, 0);
-    const gv2 = getCouncilLecturerScoreInfo(item, 1);
+    const sc = item.scores || {};
+    const hasVal = (v) => v !== null && v !== undefined && v !== '' && !isNaN(Number(v));
+    const sv1Fail = getStudentFailInfo(item, 1);
+    const sv2Fail = getStudentFailInfo(item, 2);
+    const entries = Array.isArray(sc.councilLecturerScores) ? sc.councilLecturerScores : [];
 
-    const hasGV1 = gv1.hasScore && (!isTwo || (gv1.s2 !== null && !isNaN(gv1.s2)));
-    const hasGV2 = gv2.hasScore && (!isTwo || (gv2.s2 !== null && !isNaN(gv2.s2)));
+    const avgForStudent = (studentIndex) => {
+      const vals = entries
+        .map((e) => {
+          if (!e) return null;
+          if (studentIndex === 2) return hasVal(e.student2Score) ? Number(e.student2Score) : null;
+          return hasVal(e.student1Score)
+            ? Number(e.student1Score)
+            : !isTwo && hasVal(e.score)
+              ? Number(e.score)
+              : null;
+        })
+        .filter((v) => v !== null);
+      if (vals.length >= 2) {
+        return Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2));
+      }
+      return null;
+    };
 
-    // Khi CẢ 2 GV HỘI ĐỒNG đã chấm điểm -> Điểm hội đồng = TRUNG BÌNH CỘNG của 2 GV
-    if (hasGV1 && hasGV2) {
-      const avgSv1 = Number(((gv1.s1 + gv2.s1) / 2).toFixed(2));
-      if (isTwo) {
-        const avgSv2 = Number(((gv1.s2 + gv2.s2) / 2).toFixed(2));
+    const sv1Blocked = sv1Fail.failedAtSupervisor || sv1Fail.failedAtReviewer;
+    const sv2Blocked = sv2Fail.failedAtSupervisor || sv2Fail.failedAtReviewer;
+
+    const c1 = sv1Blocked
+      ? null
+      : sv1Fail.failedAtCouncil
+        ? 0
+        : hasVal(sc.student1CouncilScore)
+          ? Number(sc.student1CouncilScore)
+          : !isTwo && hasVal(sc.councilScore)
+            ? Number(sc.councilScore)
+            : avgForStudent(1);
+
+    const c2 = !isTwo
+      ? null
+      : sv2Blocked
+        ? null
+        : sv2Fail.failedAtCouncil
+          ? 0
+          : hasVal(sc.student2CouncilScore)
+            ? Number(sc.student2CouncilScore)
+            : avgForStudent(2);
+
+    const gradedEntryCount = entries.filter(
+      (e) => e && (hasVal(e.score) || hasVal(e.student1Score) || hasVal(e.student2Score))
+    ).length;
+
+    if (isTwo) {
+      if (c1 !== null || c2 !== null) {
         return (
           <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
-            <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm HĐ SV1">
-              SV1: {avgSv1}
+            <span
+              className={`px-1.5 py-0.5 rounded font-bold border ${
+                sv1Blocked
+                  ? 'text-rose-600 bg-rose-50 border-rose-200'
+                  : 'text-[#102d7d] bg-blue-50 border-blue-200'
+              }`}
+              title="Điểm HĐ SV1"
+            >
+              SV1: {sv1Fail.failedAtSupervisor ? 'Rớt GVHD' : sv1Fail.failedAtReviewer ? 'Rớt GVPB' : (c1 !== null ? c1 : '—')}
             </span>
-            <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm HĐ SV2">
-              SV2: {avgSv2}
+            <span
+              className={`px-1.5 py-0.5 rounded font-bold border ${
+                sv2Blocked
+                  ? 'text-rose-600 bg-rose-50 border-rose-200'
+                  : 'text-[#102d7d] bg-blue-50 border-blue-200'
+              }`}
+              title="Điểm HĐ SV2"
+            >
+              SV2: {sv2Fail.failedAtSupervisor ? 'Rớt GVHD' : sv2Fail.failedAtReviewer ? 'Rớt GVPB' : (c2 !== null ? c2 : '—')}
             </span>
           </div>
         );
       }
+
+      if (gradedEntryCount === 1) {
+        return (
+          <span className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded text-[10px] font-medium border border-amber-200" title="Chờ giảng viên còn lại trong hội đồng chấm điểm để tính điểm hội đồng">
+            Chờ GV còn lại
+          </span>
+        );
+      }
+
+      return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
+    }
+
+    if (c1 !== null) {
       return (
         <span className="font-extrabold text-[#123891] font-mono text-xs bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 shadow-2xs">
-          {avgSv1}
+          {c1}
         </span>
       );
     }
 
-    // Nếu chỉ mới 1 GV chấm điểm
-    if (hasGV1 || hasGV2) {
+    if (gradedEntryCount === 1) {
       return (
         <span className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded text-[10px] font-medium border border-amber-200" title="Chờ giảng viên còn lại trong hội đồng chấm điểm để tính điểm hội đồng">
           Chờ GV còn lại
@@ -2325,7 +2393,6 @@ const LecturerThesesPage = () => {
       );
     }
 
-    // Chưa GV nào chấm điểm
     return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
   };
 
