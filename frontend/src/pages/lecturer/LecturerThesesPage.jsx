@@ -1233,11 +1233,16 @@ const LecturerThesesPage = () => {
     if (!confirmFailDialog.thesis || !confirmFailDialog.studentIndex) return;
     setConfirmFailDialog((prev) => ({ ...prev, loading: true }));
     try {
+      const stageValue =
+        gradeBoxRole ||
+        (activeTab === 'COUNCIL' ? 'COUNCIL' : activeTab === 'REVIEW_BLIND' ? 'REVIEWER1' : 'SUPERVISOR');
+      const normalizedStage = normalizeGradeBoxStage(stageValue);
       const res = await thesisApi.markStudentFail(confirmFailDialog.thesis._id, {
         studentIndex: confirmFailDialog.studentIndex,
         reason: 'Giảng viên đánh dấu không đạt (Rớt)',
-        stage: gradeBoxRole || (activeTab === 'COUNCIL' ? 'COUNCIL' : activeTab === 'REVIEW_BLIND' ? 'REVIEWER1' : 'SUPERVISOR'),
-        role: gradeBoxRole || (activeTab === 'COUNCIL' ? 'COUNCIL' : activeTab === 'REVIEW_BLIND' ? 'REVIEWER1' : 'SUPERVISOR'),
+        stage: stageValue,
+        role: stageValue,
+        ...(normalizedStage === 'SUPERVISOR' ? { source: 'SUPERVISOR_EVALUATION' } : {}),
       });
       if (res.success) {
         showToast(`Đã đánh dấu rớt cho sinh viên ${confirmFailDialog.studentName}!`, 'success');
@@ -1268,6 +1273,75 @@ const LecturerThesesPage = () => {
     return 'SUPERVISOR';
   };
 
+  const isAssignedSupervisorForThesis = (thesis) => {
+    if (!thesis) return false;
+    const currentIds = [
+      user?._id,
+      user?.id,
+      user?.userId,
+      user?.lecturerId,
+      user?.lecturer?._id,
+    ]
+      .filter(Boolean)
+      .map((v) => v.toString());
+    if (currentIds.length === 0) return false;
+    const lecRef = thesis.supervisorId;
+    if (!lecRef) return Boolean(thesis.isSupervisor);
+    const candidateIds = [
+      lecRef?._id,
+      lecRef?.id,
+      lecRef?.userId?._id,
+      lecRef?.userId?.id,
+      typeof lecRef?.userId === 'string' ? lecRef.userId : null,
+      typeof lecRef === 'string' ? lecRef : null,
+    ]
+      .filter(Boolean)
+      .map((v) => v.toString());
+    return candidateIds.some((cid) => currentIds.includes(cid));
+  };
+
+  const canMarkStudentFailInGradeBox = (thesis, studentIndex, role) => {
+    if (!thesis) return false;
+    const isFailed = studentIndex === 2
+      ? Boolean(thesis.scores?.isStudent2Failed)
+      : Boolean(thesis.scores?.isStudent1Failed);
+    if (isFailed) return false;
+
+    const stage = normalizeGradeBoxStage(role);
+    if (stage !== 'SUPERVISOR') {
+      return thesis.status !== 'COMPLETED' && thesis.status !== 'REJECTED';
+    }
+
+    if (!['LECTURER', 'TBM'].includes(user?.role)) return false;
+    if (!isAssignedSupervisorForThesis(thesis)) return false;
+    if (thesis.academicTermId?.status === 'CLOSED') return false;
+    if (thesis.status === 'COMPLETED' || thesis.status === 'REJECTED') return false;
+    if (!gradingPeriodStatus.canGrade) return false;
+
+    const studentKey = studentIndex === 2 ? 'student2' : 'student1';
+    if (
+      thesis.publishedScores?.finalScore ||
+      thesis.publishedScores?.supervisorScore ||
+      thesis.studentScoreStatus?.[studentKey]?.status === 'PUBLISHED'
+    ) {
+      return false;
+    }
+
+    const isPBKAssigned = Boolean(
+      thesis.reviewer1Id ||
+      thesis.reviewer2Id ||
+      (Array.isArray(thesis.reviewers) && thesis.reviewers.length > 0) ||
+      thesis.status === 'ASSIGNED_REVIEWERS' ||
+      thesis.status === 'DEFENSE' ||
+      thesis.status === 'COMPLETED'
+    );
+    if (isPBKAssigned || thesis.scores?.isSupervisorScoreLocked) {
+      return false;
+    }
+
+    return true;
+  };
+
   const canReopenStudentInGradeBox = (thesis, studentIndex, role) => {
     if (!thesis) return false;
     const isFailed = studentIndex === 2
@@ -1276,7 +1350,6 @@ const LecturerThesesPage = () => {
     if (!isFailed) return false;
 
     if (thesis.status === 'COMPLETED' || thesis.status === 'REJECTED') return false;
-    if (user?.role !== 'TBM' && !gradingPeriodStatus.canGrade) return false;
 
     const studentKey = studentIndex === 2 ? 'student2' : 'student1';
     if (thesis.publishedScores?.finalScore || thesis.studentScoreStatus?.[studentKey]?.status === 'PUBLISHED') {
@@ -1284,19 +1357,34 @@ const LecturerThesesPage = () => {
     }
 
     const stage = normalizeGradeBoxStage(role);
+    if (stage === 'SUPERVISOR') {
+      if (!['LECTURER', 'TBM'].includes(user?.role)) return false;
+      if (!isAssignedSupervisorForThesis(thesis)) return false;
+      if (thesis.academicTermId?.status === 'CLOSED') return false;
+      if (!gradingPeriodStatus.canGrade) return false;
+      const isPBKAssigned = Boolean(
+        thesis.reviewer1Id ||
+        thesis.reviewer2Id ||
+        (Array.isArray(thesis.reviewers) && thesis.reviewers.length > 0) ||
+        thesis.status === 'ASSIGNED_REVIEWERS' ||
+        thesis.status === 'DEFENSE' ||
+        thesis.status === 'COMPLETED'
+      );
+      if (isPBKAssigned || thesis.scores?.isSupervisorScoreLocked || thesis.publishedScores?.supervisorScore) {
+        return false;
+      }
+      const failedStage = studentIndex === 2 ? thesis.scores?.student2FailedStage : thesis.scores?.student1FailedStage;
+      const failedStages = studentIndex === 2 ? thesis.scores?.student2FailedStages : thesis.scores?.student1FailedStages;
+      const stageList = Array.isArray(failedStages) && failedStages.length > 0
+        ? failedStages
+        : [failedStage || 'SUPERVISOR'];
+      return stageList.includes('SUPERVISOR');
+    }
+
+    if (user?.role !== 'TBM' && !gradingPeriodStatus.canGrade) return false;
+
     if (user?.role !== 'TBM') {
-      if (stage === 'SUPERVISOR') {
-        const isPBKAssigned = Boolean(
-          thesis.reviewer1Id ||
-          thesis.reviewer2Id ||
-          (Array.isArray(thesis.reviewers) && thesis.reviewers.length > 0) ||
-          thesis.status === 'ASSIGNED_REVIEWERS' ||
-          thesis.status === 'DEFENSE'
-        );
-        if (isPBKAssigned || thesis.scores?.isSupervisorScoreLocked || thesis.publishedScores?.supervisorScore) {
-          return false;
-        }
-      } else if (stage === 'REVIEWER_1') {
+      if (stage === 'REVIEWER_1') {
         if (thesis.scores?.isReviewer1ScoreLocked || thesis.publishedScores?.reviewer1Score || thesis.publishedScores?.reviewerScore) {
           return false;
         }
@@ -1340,10 +1428,12 @@ const LecturerThesesPage = () => {
       const stageValue =
         gradeBoxRole ||
         (activeTab === 'COUNCIL' ? 'COUNCIL' : activeTab === 'REVIEW_BLIND' ? 'REVIEWER1' : 'SUPERVISOR');
+      const normalizedStage = normalizeGradeBoxStage(stageValue);
       const res = await thesisApi.unmarkStudentFail(confirmReopenDialog.thesis._id, {
         studentIndex: confirmReopenDialog.studentIndex,
         stage: stageValue,
         role: stageValue,
+        ...(normalizedStage === 'SUPERVISOR' ? { source: 'SUPERVISOR_EVALUATION' } : {}),
       });
       if (res.success) {
         showToast(
@@ -5182,15 +5272,17 @@ const LecturerThesesPage = () => {
                               Đang mở đánh giá
                             </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleRequestFailStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
-                            className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
-                            title="Đánh dấu rớt cho sinh viên này"
-                          >
-                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                            <span>Rớt</span>
-                          </button>
+                          {canMarkStudentFailInGradeBox(gradeBoxThesis, 1, gradeBoxRole) && (
+                            <button
+                              type="button"
+                              onClick={() => handleRequestFailStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
+                              className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
+                              title="Đánh dấu rớt cho sinh viên này"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                              <span>Rớt</span>
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -5251,15 +5343,17 @@ const LecturerThesesPage = () => {
                                 Đang mở đánh giá
                               </span>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleRequestFailStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
-                              className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
-                              title="Đánh dấu rớt cho sinh viên này"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Rớt</span>
-                            </button>
+                            {canMarkStudentFailInGradeBox(gradeBoxThesis, 2, gradeBoxRole) && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestFailStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
+                                title="Đánh dấu rớt cho sinh viên này"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Rớt</span>
+                              </button>
+                            )}
                           </>
                         )}
                       </div>

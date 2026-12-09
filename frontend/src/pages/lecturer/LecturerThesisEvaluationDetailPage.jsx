@@ -471,9 +471,11 @@ const LecturerThesisEvaluationDetailPage = () => {
     );
   };
 
+  const isAllowedSupervisorRole = ['LECTURER', 'TBM'].includes(user?.role);
+
   const canManageSupervisorFailBase =
     activeRoleTab === 'SUPERVISOR' &&
-    user?.role === 'TBM' &&
+    isAllowedSupervisorRole &&
     isSupervisor &&
     !isPastTerm &&
     !isCompleted &&

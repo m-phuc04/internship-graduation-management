@@ -2490,6 +2490,14 @@ const markStudentFail = async (
   thesisId,
   { studentIndex, failReason, requestingUserId, userRole, stage, role, source = null }
 ) => {
+  if (!["LECTURER", "TBM"].includes(userRole)) {
+    throw new AppError(
+      "Bạn không có quyền thực hiện thao tác đánh dấu rớt sinh viên.",
+      403,
+      "FORBIDDEN_ROLE"
+    );
+  }
+
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
@@ -2516,15 +2524,12 @@ const markStudentFail = async (
 
   const isSupervisorEvaluationSource = source === "SUPERVISOR_EVALUATION";
 
-  let lecturer = null;
-  if (userRole !== "ADMIN" || isSupervisorEvaluationSource) {
-    lecturer = await Lecturer.findOne({ userId: requestingUserId }).populate("userId");
-    if (!lecturer) {
-      lecturer = await Lecturer.findById(requestingUserId).populate("userId");
-    }
+  let lecturer = await Lecturer.findOne({ userId: requestingUserId }).populate("userId");
+  if (!lecturer) {
+    lecturer = await Lecturer.findById(requestingUserId).populate("userId");
   }
 
-  const isAdminOrTbm = userRole === "ADMIN" || userRole === "TBM";
+  const isAdminOrTbm = userRole === "TBM";
   let isAssignedSupervisor = false;
   let isAssignedRev1 = false;
   let isAssignedRev2 = false;
@@ -2559,7 +2564,26 @@ const markStudentFail = async (
     }
   }
 
-  if (isSupervisorEvaluationSource) {
+  // Determine target stage before enforcing stage-specific permissions (never trust frontend source/role to bypass GVHD checks)
+  let targetStage = normalizeEvaluationStage(stage || role);
+  if (!targetStage && lecturer) {
+    if (isAssignedSupervisor) {
+      targetStage = "SUPERVISOR";
+    } else if (isAssignedRev1) {
+      targetStage = "REVIEWER_1";
+    } else if (isAssignedRev2) {
+      targetStage = "REVIEWER_2";
+    } else if (isAssignedCouncil) {
+      targetStage = "COUNCIL";
+    }
+  }
+  if (!targetStage) targetStage = "SUPERVISOR";
+
+  const isSupervisorStageAction =
+    targetStage === "SUPERVISOR" || isSupervisorEvaluationSource;
+
+  if (isSupervisorStageAction) {
+    targetStage = "SUPERVISOR";
     if (!lecturer || !isAssignedSupervisor) {
       throw new AppError(
         "Chỉ giảng viên hướng dẫn được phân công cho đề tài này mới được thực hiện thao tác đánh dấu rớt.",
@@ -2583,7 +2607,7 @@ const markStudentFail = async (
       );
     }
   } else if (!isAdminOrTbm) {
-    if (!lecturer || (!isAssignedSupervisor && !isAssignedRev1 && !isAssignedRev2 && !isAssignedCouncil)) {
+    if (!lecturer || (!isAssignedRev1 && !isAssignedRev2 && !isAssignedCouncil)) {
       throw new AppError(
         "Bạn không được phân công hướng dẫn, phản biện hoặc chấm hội đồng cho đề tài này.",
         403
@@ -2607,25 +2631,8 @@ const markStudentFail = async (
     );
   }
 
-  // Determine target stage
-  let targetStage = normalizeEvaluationStage(stage || role);
-
-  if (!targetStage && lecturer) {
-    if (isAssignedSupervisor) {
-      targetStage = "SUPERVISOR";
-    } else if (isAssignedRev1) {
-      targetStage = "REVIEWER_1";
-    } else if (isAssignedRev2) {
-      targetStage = "REVIEWER_2";
-    } else if (isAssignedCouncil) {
-      targetStage = "COUNCIL";
-    }
-  }
-  if (!targetStage) targetStage = "SUPERVISOR";
-
-  if (!isAdminOrTbm) {
+  if (!isSupervisorStageAction && !isAdminOrTbm) {
     const allowedByStage =
-      (targetStage === "SUPERVISOR" && isAssignedSupervisor) ||
       (targetStage === "REVIEWER_1" && isAssignedRev1) ||
       (targetStage === "REVIEWER_2" && isAssignedRev2) ||
       (targetStage === "COUNCIL" && isAssignedCouncil);
@@ -2636,22 +2643,7 @@ const markStudentFail = async (
       );
     }
 
-    if (targetStage === "SUPERVISOR") {
-      if (isThesisSupervisorStageLockedByPBK(thesis)) {
-        throw new AppError(
-          "Đề tài đã được phân công phản biện khóa luận (PBK). GVHD không thể thay đổi kết quả đánh giá.",
-          400,
-          "SUPERVISOR_STAGE_LOCKED"
-        );
-      }
-      if (thesis.scores?.isSupervisorScoreLocked) {
-        throw new AppError(
-          "Điểm hướng dẫn của đề tài này đang bị khóa. Không thể đánh dấu rớt.",
-          400,
-          "SUPERVISOR_SCORE_LOCKED"
-        );
-      }
-    } else if (targetStage === "REVIEWER_1" && thesis.scores?.isReviewer1ScoreLocked) {
+    if (targetStage === "REVIEWER_1" && thesis.scores?.isReviewer1ScoreLocked) {
       throw new AppError(
         "Điểm phản biện kín của đề tài này đang bị khóa. Không thể đánh dấu rớt.",
         400,
@@ -2823,11 +2815,17 @@ const markStudentFail = async (
       }
       thesis.scores.finalScore = thesis.scores.student1FinalScore ?? null;
     } else if (s1Failed && s2Failed) {
+      if (targetStage === "SUPERVISOR") {
+        thesis.scores.supervisorScore = 0;
+      }
       thesis.scores.finalScore = 0;
       thesis.status = "GRADED";
     }
   } else {
     if (s1Failed) {
+      if (targetStage === "SUPERVISOR") {
+        thesis.scores.supervisorScore = 0;
+      }
       thesis.scores.finalScore = 0;
       thesis.status = "GRADED";
     }
@@ -2911,6 +2909,14 @@ const unmarkStudentFail = async (
   thesisId,
   { studentIndex, requestingUserId, userRole, stage = null, role = null, source = null }
 ) => {
+  if (!["LECTURER", "TBM"].includes(userRole)) {
+    throw new AppError(
+      "Bạn không có quyền thực hiện thao tác mở lại đánh giá.",
+      403,
+      "FORBIDDEN_ROLE"
+    );
+  }
+
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
     throw new AppError("Không tìm thấy đề tài khóa luận", 404);
@@ -2926,7 +2932,7 @@ const unmarkStudentFail = async (
   }
 
   const isSupervisorReopen = source === "SUPERVISOR_EVALUATION";
-  const isAdminOrTbm = userRole === "ADMIN" || userRole === "TBM";
+  const isAdminOrTbm = userRole === "TBM";
   const requestedStage = normalizeEvaluationStage(stage || role);
 
   let lecturer = await Lecturer.findOne({ userId: requestingUserId }).select("_id").lean();
@@ -2965,44 +2971,6 @@ const unmarkStudentFail = async (
         );
       }
     }
-  }
-
-  if (isSupervisorReopen) {
-    if (!isSup) {
-      throw new AppError(
-        "Chỉ giảng viên hướng dẫn được phân công cho đề tài mới được mở lại đánh giá.",
-        403,
-        "FORBIDDEN_NOT_ASSIGNED_SUPERVISOR"
-      );
-    }
-
-    await assertSupervisorEvaluationWindowOpen(thesis, "mở lại đánh giá");
-
-    if (isThesisSupervisorStageLockedByPBK(thesis)) {
-      throw new AppError(
-        "Đề tài đã được phân công phản biện khóa luận (PBK). GVHD không thể mở lại đánh giá.",
-        400,
-        "SUPERVISOR_STAGE_LOCKED"
-      );
-    }
-
-    if (thesis.scores?.isSupervisorScoreLocked) {
-      throw new AppError(
-        "Điểm hướng dẫn của đề tài đang bị khóa. Không thể mở lại đánh giá.",
-        400,
-        "SUPERVISOR_SCORE_LOCKED"
-      );
-    }
-  } else if (!isAdminOrTbm) {
-    if (!lecturer || (!isSup && !isRev1 && !isRev2 && !isCouncil)) {
-      throw new AppError(
-        "Bạn không được phân công vào đề tài này nên không thể mở lại đánh giá.",
-        403,
-        "FORBIDDEN_REOPEN_PERMISSION"
-      );
-    }
-    await assertDocTermWritable(thesis, "mở lại đánh giá khóa luận");
-    await assertSupervisorEvaluationWindowOpen(thesis, "mở lại đánh giá");
   }
 
   if (!thesis.scores) {
@@ -3044,18 +3012,56 @@ const unmarkStudentFail = async (
     ? "SUPERVISOR"
     : requestedStage || prevStage || "SUPERVISOR";
 
-  if (isSupervisorReopen && !prevStages.includes("SUPERVISOR")) {
-    throw new AppError(
-      "Sinh viên không bị đánh dấu rớt ở giai đoạn GVHD. Không thể mở lại đánh giá từ màn hình này.",
-      400,
-      "INVALID_FAIL_STAGE"
-    );
-  }
+  const isSupervisorStageReopen =
+    targetStage === "SUPERVISOR" || isSupervisorReopen;
 
-  if (!isSupervisorReopen && !isAdminOrTbm) {
+  if (isSupervisorStageReopen) {
+    if (!lecturer || !isSup) {
+      throw new AppError(
+        "Chỉ giảng viên hướng dẫn được phân công cho đề tài mới được mở lại đánh giá.",
+        403,
+        "FORBIDDEN_NOT_ASSIGNED_SUPERVISOR"
+      );
+    }
+
+    await assertSupervisorEvaluationWindowOpen(thesis, "mở lại đánh giá");
+
+    if (isThesisSupervisorStageLockedByPBK(thesis)) {
+      throw new AppError(
+        "Đề tài đã được phân công phản biện khóa luận (PBK). GVHD không thể mở lại đánh giá.",
+        400,
+        "SUPERVISOR_STAGE_LOCKED"
+      );
+    }
+
+    if (thesis.scores?.isSupervisorScoreLocked) {
+      throw new AppError(
+        "Điểm hướng dẫn của đề tài đang bị khóa. Không thể mở lại đánh giá.",
+        400,
+        "SUPERVISOR_SCORE_LOCKED"
+      );
+    }
+
+    if (!prevStages.includes("SUPERVISOR")) {
+      throw new AppError(
+        "Sinh viên không bị đánh dấu rớt ở giai đoạn GVHD. Không thể mở lại đánh giá từ màn hình này.",
+        400,
+        "INVALID_FAIL_STAGE"
+      );
+    }
+  } else if (!isAdminOrTbm) {
+    if (!lecturer || (!isRev1 && !isRev2 && !isCouncil)) {
+      throw new AppError(
+        "Bạn không được phân công vào đề tài này nên không thể mở lại đánh giá.",
+        403,
+        "FORBIDDEN_REOPEN_PERMISSION"
+      );
+    }
+    await assertDocTermWritable(thesis, "mở lại đánh giá khóa luận");
+    await assertSupervisorEvaluationWindowOpen(thesis, "mở lại đánh giá");
+
     if (requestedStage) {
       const allowedForRequestedStage =
-        (requestedStage === "SUPERVISOR" && isSup) ||
         (requestedStage === "REVIEWER_1" && isRev1) ||
         (requestedStage === "REVIEWER_2" && isRev2) ||
         (requestedStage === "COUNCIL" && isCouncil);
@@ -3076,7 +3082,6 @@ const unmarkStudentFail = async (
     } else {
       const allowedForPrevStage = prevStages.some(
         (st) =>
-          (st === "SUPERVISOR" && isSup) ||
           (st === "REVIEWER_1" && isRev1) ||
           (st === "REVIEWER_2" && isRev2) ||
           (st === "COUNCIL" && isCouncil)
@@ -3090,22 +3095,7 @@ const unmarkStudentFail = async (
       }
     }
 
-    if (targetStage === "SUPERVISOR") {
-      if (isThesisSupervisorStageLockedByPBK(thesis)) {
-        throw new AppError(
-          "Đề tài đã được phân công phản biện khóa luận (PBK). GVHD không thể mở lại đánh giá.",
-          400,
-          "SUPERVISOR_STAGE_LOCKED"
-        );
-      }
-      if (thesis.scores?.isSupervisorScoreLocked) {
-        throw new AppError(
-          "Điểm hướng dẫn của đề tài đang bị khóa. Không thể mở lại đánh giá.",
-          400,
-          "SUPERVISOR_SCORE_LOCKED"
-        );
-      }
-    } else if (targetStage === "REVIEWER_1" && thesis.scores?.isReviewer1ScoreLocked) {
+    if (targetStage === "REVIEWER_1" && thesis.scores?.isReviewer1ScoreLocked) {
       throw new AppError(
         "Điểm phản biện kín của đề tài đang bị khóa. Vui lòng tuân thủ quy trình mở khóa hiện có.",
         400,
@@ -3130,7 +3120,7 @@ const unmarkStudentFail = async (
     Boolean(thesis.publishedScores?.finalScore) ||
     thesis.studentScoreStatus?.[studentKey]?.status === "PUBLISHED" ||
     (!isAdminOrTbm && isStagePublished) ||
-    (isSupervisorReopen && Boolean(thesis.publishedScores?.supervisorScore));
+    (isSupervisorStageReopen && Boolean(thesis.publishedScores?.supervisorScore));
 
   if (isStudentPublished) {
     throw new AppError(
@@ -3740,12 +3730,24 @@ const gradeThesisByLecturer = async (
       thesis.scores.student2SupervisorScore = s2;
     }
 
-    const finalS1 = thesis.scores.student1SupervisorScore ?? null;
-    const finalS2 = thesis.scores.student2SupervisorScore ?? null;
+    const finalS1 = !thesis.scores.isStudent1Failed
+      ? (thesis.scores.student1SupervisorScore ?? null)
+      : null;
+    const finalS2 =
+      isTwoStudentThesis && !thesis.scores.isStudent2Failed
+        ? (thesis.scores.student2SupervisorScore ?? null)
+        : null;
     if (finalS1 !== null && finalS2 !== null) {
       thesis.scores.supervisorScore = Number(((finalS1 + finalS2) / 2).toFixed(2));
+    } else if (finalS1 !== null || finalS2 !== null) {
+      thesis.scores.supervisorScore = finalS1 ?? finalS2;
+    } else if (
+      thesis.scores.isStudent1Failed &&
+      (!isTwoStudentThesis || thesis.scores.isStudent2Failed)
+    ) {
+      thesis.scores.supervisorScore = 0;
     } else {
-      thesis.scores.supervisorScore = finalS1 ?? finalS2 ?? effectiveScore;
+      thesis.scores.supervisorScore = effectiveScore;
     }
     if (comment !== undefined) thesis.supervisorComment = comment ? comment.trim() : null;
   } else if (
