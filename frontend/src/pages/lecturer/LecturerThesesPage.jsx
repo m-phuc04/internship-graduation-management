@@ -1147,14 +1147,20 @@ const LecturerThesesPage = () => {
     );
 
     const hasSupervisorGraded = Boolean(
-      item.scores?.supervisorScore != null || item.scores?.student1SupervisorScore != null
+      item.scores?.supervisorScore != null ||
+      item.scores?.student1SupervisorScore != null ||
+      item.scores?.student2SupervisorScore != null
     );
 
     const hasReviewer1Graded = Boolean(
-      item.scores?.reviewer1Score != null || item.scores?.student1Reviewer1Score != null
+      item.scores?.reviewer1Score != null ||
+      item.scores?.student1Reviewer1Score != null ||
+      item.scores?.student2Reviewer1Score != null
     );
     const hasReviewer2Graded = Boolean(
-      item.scores?.reviewer2Score != null || item.scores?.student1Reviewer2Score != null
+      item.scores?.reviewer2Score != null ||
+      item.scores?.student1Reviewer2Score != null ||
+      item.scores?.student2Reviewer2Score != null
     );
     const hasReviewersGraded =
       (isAssignedRev1 ? hasReviewer1Graded : true) &&
@@ -1271,6 +1277,60 @@ const LecturerThesesPage = () => {
     if (val === 'REVIEWER2' || val === 'REVIEWER_2' || val === 'GVPB_2' || val === 'GVPB2' || val === 'GVPB_HOIDONG') return 'REVIEWER_2';
     if (val === 'COUNCIL' || val === 'COUNCIL_MEMBER' || val === 'GV_HOIDONG' || val === 'HOIDONG') return 'COUNCIL';
     return 'SUPERVISOR';
+  };
+
+  const getStudentFailInfo = (thesis, studentIndex) => {
+    const sc = thesis?.scores || {};
+    const isSv2 = studentIndex === 2;
+    const isFailed = Boolean(isSv2 ? sc.isStudent2Failed : sc.isStudent1Failed);
+    if (!isFailed) {
+      return {
+        isFailed: false,
+        stages: [],
+        failedAtSupervisor: false,
+        failedAtReviewer1: false,
+        failedAtReviewer2: false,
+        failedAtReviewer: false,
+        failedAtCouncil: false,
+        badgeLabel: '',
+      };
+    }
+    const rawStages = isSv2 ? sc.student2FailedStages : sc.student1FailedStages;
+    const singleStage = isSv2 ? sc.student2FailedStage : sc.student1FailedStage;
+    const stages = (
+      Array.isArray(rawStages) && rawStages.length > 0
+        ? rawStages
+        : singleStage
+          ? [singleStage]
+          : []
+    ).map((st) => normalizeGradeBoxStage(st));
+
+    const failedAtSupervisor = stages.includes('SUPERVISOR');
+    const failedAtReviewer1 = stages.includes('REVIEWER_1');
+    const failedAtReviewer2 = stages.includes('REVIEWER_2');
+    const failedAtReviewer = failedAtReviewer1 || failedAtReviewer2;
+    const failedAtCouncil = stages.includes('COUNCIL');
+
+    const badgeLabel = failedAtSupervisor
+      ? 'RỚT tại GVHD (0 điểm)'
+      : failedAtReviewer1
+        ? 'RỚT tại GVPB 1 (0 điểm)'
+        : failedAtReviewer2
+          ? 'RỚT tại GVPB 2 (0 điểm)'
+          : failedAtCouncil
+            ? 'RỚT tại Hội đồng (0 điểm)'
+            : 'Đã đánh dấu rớt (0 điểm)';
+
+    return {
+      isFailed: true,
+      stages,
+      failedAtSupervisor,
+      failedAtReviewer1,
+      failedAtReviewer2,
+      failedAtReviewer,
+      failedAtCouncil,
+      badgeLabel,
+    };
   };
 
   const isAssignedSupervisorForThesis = (thesis) => {
@@ -1460,15 +1520,19 @@ const LecturerThesesPage = () => {
 
   // Open Grade Box Modal
   const handleOpenGradeBox = (thesis, targetRole = null) => {
+    const resolvedReviewBlindRole =
+      thesis?.isReviewer2 && !thesis?.isReviewer1 ? 'REVIEWER2' : 'REVIEWER1';
     const role =
       targetRole ||
-      (activeTab === 'REVIEWER_1' || activeTab === 'REVIEW_BLIND'
+      (activeTab === 'REVIEWER_1'
         ? 'REVIEWER1'
-        : activeTab === 'COUNCIL'
-          ? 'COUNCIL'
-          : activeTab === 'REVIEWER_2'
-            ? 'REVIEWER2'
-            : 'SUPERVISOR');
+        : activeTab === 'REVIEW_BLIND'
+          ? resolvedReviewBlindRole
+          : activeTab === 'COUNCIL'
+            ? 'COUNCIL'
+            : activeTab === 'REVIEWER_2'
+              ? 'REVIEWER2'
+              : 'SUPERVISOR');
 
     const gradeStatus = getGradingStatusForThesis(thesis, role);
     if (!gradeStatus.canGrade) {
@@ -1533,10 +1597,26 @@ const LecturerThesesPage = () => {
       c = myEntry?.comment || '';
     }
 
-    const isSv1Failed = Boolean(thesis.scores?.isStudent1Failed);
-    const isSv2Failed = Boolean(thesis.scores?.isStudent2Failed);
-    setGradeSv1(isSv1Failed ? '0' : (s1 !== '' && s1 !== null && s1 !== undefined ? String(s1) : ''));
-    setGradeSv2(isSv2Failed ? '0' : (s2 !== '' && s2 !== null && s2 !== undefined ? String(s2) : ''));
+    const sv1Fail = getStudentFailInfo(thesis, 1);
+    const sv2Fail = getStudentFailInfo(thesis, 2);
+    const currentStage = normalizeGradeBoxStage(role);
+    const sv1FailedAtCurrent = sv1Fail.isFailed && sv1Fail.stages.includes(currentStage);
+    const sv2FailedAtCurrent = sv2Fail.isFailed && sv2Fail.stages.includes(currentStage);
+
+    setGradeSv1(
+      sv1FailedAtCurrent
+        ? '0'
+        : sv1Fail.isFailed
+          ? ''
+          : (s1 !== '' && s1 !== null && s1 !== undefined ? String(s1) : '')
+    );
+    setGradeSv2(
+      sv2FailedAtCurrent
+        ? '0'
+        : sv2Fail.isFailed
+          ? ''
+          : (s2 !== '' && s2 !== null && s2 !== undefined ? String(s2) : '')
+    );
     setGradeComment(c || '');
     setGradeBoxOpen(true);
   };
@@ -1550,12 +1630,14 @@ const LecturerThesesPage = () => {
     }
 
     const isTwo = gradeBoxThesis.studentCount === 2 && gradeBoxThesis.secondStudentId;
-    const isSv1Failed = Boolean(gradeBoxThesis.scores?.isStudent1Failed);
-    const isSv2Failed = Boolean(gradeBoxThesis.scores?.isStudent2Failed);
+    const sv1Fail = getStudentFailInfo(gradeBoxThesis, 1);
+    const sv2Fail = getStudentFailInfo(gradeBoxThesis, 2);
+    const isSv1Failed = sv1Fail.isFailed;
+    const isSv2Failed = sv2Fail.isFailed;
 
     let val1 = null;
     if (isSv1Failed) {
-      val1 = 0;
+      val1 = null;
     } else {
       if (gradeSv1 === '' || gradeSv1 === null || gradeSv1 === undefined) {
         showToast('Vui lòng nhập điểm cho Sinh viên 1 (SV1)!', 'warning');
@@ -1571,7 +1653,7 @@ const LecturerThesesPage = () => {
     let val2 = null;
     if (isTwo) {
       if (isSv2Failed) {
-        val2 = 0;
+        val2 = null;
       } else {
         if (gradeSv2 === '' || gradeSv2 === null || gradeSv2 === undefined) {
           showToast('Vui lòng nhập điểm cho Sinh viên 2 (SV2)!', 'warning');
@@ -1611,10 +1693,43 @@ const LecturerThesesPage = () => {
       });
 
       if (res.success) {
+        const updatedThesis = res.data;
+        if (updatedThesis?._id) {
+          const mergeThesis = (t) =>
+            t && String(t._id) === String(updatedThesis._id)
+              ? {
+                  ...t,
+                  ...updatedThesis,
+                  scores: updatedThesis.scores || t.scores,
+                  isSupervisor: t.isSupervisor,
+                  isReviewer1: t.isReviewer1,
+                  isReviewer2: t.isReviewer2,
+                  roles: t.roles,
+                }
+              : t;
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  theses: Array.isArray(prev.theses) ? prev.theses.map(mergeThesis) : prev.theses,
+                  supervisedTheses: Array.isArray(prev.supervisedTheses)
+                    ? prev.supervisedTheses.map(mergeThesis)
+                    : prev.supervisedTheses,
+                  reviewer1Theses: Array.isArray(prev.reviewer1Theses)
+                    ? prev.reviewer1Theses.map(mergeThesis)
+                    : prev.reviewer1Theses,
+                  reviewer2Theses: Array.isArray(prev.reviewer2Theses)
+                    ? prev.reviewer2Theses.map(mergeThesis)
+                    : prev.reviewer2Theses,
+                }
+              : prev
+          );
+          setTargetThesis((prev) => mergeThesis(prev));
+        }
         showToast(`Đã lưu điểm thành công cho đề tài "${gradeBoxThesis.thesisTitle}"!`, 'success');
         setGradeBoxOpen(false);
         setGradeBoxThesis(null);
-        fetchAssignedTheses(true);
+        await fetchAssignedTheses(true);
       }
     } catch (err) {
       showToast(err.message || 'Lưu điểm thất bại', 'error');
@@ -1899,24 +2014,47 @@ const LecturerThesesPage = () => {
   // 2. Điểm Phản biện 1 (GVPB 1)
   const renderReviewer1Score = (item) => {
     const isTwo = item.studentCount === 2 && item.secondStudentId;
-    const s1 = item.scores?.student1Reviewer1Score ?? item.scores?.reviewer1Score;
+    const s1 = isTwo
+      ? item.scores?.student1Reviewer1Score
+      : (item.scores?.student1Reviewer1Score ?? item.scores?.reviewer1Score);
     const s2 = item.scores?.student2Reviewer1Score;
+    const hasS1 = s1 !== null && s1 !== undefined && s1 !== '';
+    const hasS2 = s2 !== null && s2 !== undefined && s2 !== '';
+    const sv1Fail = getStudentFailInfo(item, 1);
+    const sv2Fail = getStudentFailInfo(item, 2);
 
-    if (s1 === null || s1 === undefined || s1 === '') {
-      return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
-    }
-
-    if (isTwo && s2 !== null && s2 !== undefined && s2 !== '') {
+    if (isTwo) {
+      if (!hasS1 && !hasS2 && !sv1Fail.failedAtSupervisor && !sv2Fail.failedAtSupervisor) {
+        return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
+      }
       return (
         <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
-          <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm SV1">
-            SV1: {s1}
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv1Fail.failedAtSupervisor
+                ? 'text-rose-600 bg-rose-50 border-rose-200'
+                : 'text-[#102d7d] bg-blue-50 border-blue-200'
+            }`}
+            title="Điểm SV1"
+          >
+            SV1: {sv1Fail.failedAtSupervisor ? 'Rớt GVHD' : (hasS1 ? s1 : '—')}
           </span>
-          <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm SV2">
-            SV2: {s2}
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv2Fail.failedAtSupervisor
+                ? 'text-rose-600 bg-rose-50 border-rose-200'
+                : 'text-[#102d7d] bg-blue-50 border-blue-200'
+            }`}
+            title="Điểm SV2"
+          >
+            SV2: {sv2Fail.failedAtSupervisor ? 'Rớt GVHD' : (hasS2 ? s2 : '—')}
           </span>
         </div>
       );
+    }
+
+    if (!hasS1) {
+      return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
     }
 
     return (
@@ -1929,24 +2067,47 @@ const LecturerThesesPage = () => {
   // 2b. Điểm Phản biện 2 (GVPB 2)
   const renderReviewer2Score = (item) => {
     const isTwo = item.studentCount === 2 && item.secondStudentId;
-    const s1 = item.scores?.student1Reviewer2Score ?? item.scores?.reviewer2Score;
+    const s1 = isTwo
+      ? item.scores?.student1Reviewer2Score
+      : (item.scores?.student1Reviewer2Score ?? item.scores?.reviewer2Score);
     const s2 = item.scores?.student2Reviewer2Score;
+    const hasS1 = s1 !== null && s1 !== undefined && s1 !== '';
+    const hasS2 = s2 !== null && s2 !== undefined && s2 !== '';
+    const sv1Fail = getStudentFailInfo(item, 1);
+    const sv2Fail = getStudentFailInfo(item, 2);
 
-    if (s1 === null || s1 === undefined || s1 === '') {
-      return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
-    }
-
-    if (isTwo && s2 !== null && s2 !== undefined && s2 !== '') {
+    if (isTwo) {
+      if (!hasS1 && !hasS2 && !sv1Fail.failedAtSupervisor && !sv2Fail.failedAtSupervisor) {
+        return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
+      }
       return (
         <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
-          <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm SV1">
-            SV1: {s1}
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv1Fail.failedAtSupervisor
+                ? 'text-rose-600 bg-rose-50 border-rose-200'
+                : 'text-[#102d7d] bg-blue-50 border-blue-200'
+            }`}
+            title="Điểm SV1"
+          >
+            SV1: {sv1Fail.failedAtSupervisor ? 'Rớt GVHD' : (hasS1 ? s1 : '—')}
           </span>
-          <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm SV2">
-            SV2: {s2}
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv2Fail.failedAtSupervisor
+                ? 'text-rose-600 bg-rose-50 border-rose-200'
+                : 'text-[#102d7d] bg-blue-50 border-blue-200'
+            }`}
+            title="Điểm SV2"
+          >
+            SV2: {sv2Fail.failedAtSupervisor ? 'Rớt GVHD' : (hasS2 ? s2 : '—')}
           </span>
         </div>
       );
+    }
+
+    if (!hasS1) {
+      return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
     }
 
     return (
@@ -1959,10 +2120,16 @@ const LecturerThesesPage = () => {
   // 2c. Điểm phản biện kín tổng hợp (Nếu phân công 2 GVPB thì trung bình cộng khi cả 2 chấm xong; nếu phân công 1 GVPB thì lấy điểm của 1 GVPB đó)
   const renderCombinedReviewerScore = (item) => {
     const isTwo = item.studentCount === 2 && item.secondStudentId;
-    const s1_pb1 = item.scores?.student1Reviewer1Score ?? item.scores?.reviewer1Score;
-    const s1_pb2 = item.scores?.student1Reviewer2Score ?? item.scores?.reviewer2Score;
+    const s1_pb1 = isTwo
+      ? item.scores?.student1Reviewer1Score
+      : (item.scores?.student1Reviewer1Score ?? item.scores?.reviewer1Score);
+    const s1_pb2 = isTwo
+      ? item.scores?.student1Reviewer2Score
+      : (item.scores?.student1Reviewer2Score ?? item.scores?.reviewer2Score);
     const s2_pb1 = item.scores?.student2Reviewer1Score;
     const s2_pb2 = item.scores?.student2Reviewer2Score;
+    const sv1Fail = getStudentFailInfo(item, 1);
+    const sv2Fail = getStudentFailInfo(item, 2);
 
     const hasAssignedRev1 = Boolean(
       item.reviewer1Id ||
@@ -1973,7 +2140,9 @@ const LecturerThesesPage = () => {
       (Array.isArray(item.reviewers) && item.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
     );
 
-    const calcCombined = (pb1, pb2) => {
+    const calcCombined = (pb1, pb2, failInfo) => {
+      if (failInfo?.failedAtSupervisor) return null;
+      if (failInfo?.failedAtReviewer) return 0;
       const has1 = pb1 !== null && pb1 !== undefined && pb1 !== '' && !isNaN(Number(pb1));
       const has2 = pb2 !== null && pb2 !== undefined && pb2 !== '' && !isNaN(Number(pb2));
 
@@ -1992,22 +2161,40 @@ const LecturerThesesPage = () => {
       return null;
     };
 
-    const c1 = calcCombined(s1_pb1, s1_pb2);
-    const c2 = isTwo ? calcCombined(s2_pb1, s2_pb2) : null;
+    const c1 = calcCombined(s1_pb1, s1_pb2, sv1Fail);
+    const c2 = isTwo ? calcCombined(s2_pb1, s2_pb2, sv2Fail) : null;
+
+    if (isTwo) {
+      if (c1 === null && c2 === null) {
+        return <span className="text-slate-400 italic text-[11px]">Chưa chấm</span>;
+      }
+      return (
+        <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv1Fail.failedAtSupervisor
+                ? 'text-rose-600 bg-rose-50 border-rose-200'
+                : 'text-[#102d7d] bg-blue-50 border-blue-200'
+            }`}
+            title="Điểm PB kín SV1"
+          >
+            SV1: {sv1Fail.failedAtSupervisor ? 'Rớt GVHD' : (c1 !== null ? c1 : '—')}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv2Fail.failedAtSupervisor
+                ? 'text-rose-600 bg-rose-50 border-rose-200'
+                : 'text-[#102d7d] bg-blue-50 border-blue-200'
+            }`}
+            title="Điểm PB kín SV2"
+          >
+            SV2: {sv2Fail.failedAtSupervisor ? 'Rớt GVHD' : (c2 !== null ? c2 : '—')}
+          </span>
+        </div>
+      );
+    }
 
     if (c1 !== null) {
-      if (isTwo && c2 !== null) {
-        return (
-          <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
-            <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm PB kín SV1">
-              SV1: {c1}
-            </span>
-            <span className="text-[#102d7d] bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="Điểm PB kín SV2">
-              SV2: {c2}
-            </span>
-          </div>
-        );
-      }
       return (
         <span className="font-extrabold text-[#123891] font-mono text-xs bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200 shadow-2xs">
           {c1}
@@ -5247,25 +5434,28 @@ const LecturerThesesPage = () => {
                       <span className="font-mono text-slate-500 text-[11px]">
                         MSSV: {gradeBoxThesis.studentId?.studentCode || '—'}
                       </span>
-                      {gradeBoxThesis.scores?.isStudent1Failed ? (
-                        <>
-                          <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
-                            Đã đánh dấu rớt (0 điểm)
-                          </span>
-                          {canReopenStudentInGradeBox(gradeBoxThesis, 1, gradeBoxRole) && (
-                            <button
-                              type="button"
-                              onClick={() => handleRequestReopenStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
-                              disabled={confirmReopenDialog.loading}
-                              className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              title="Mở lại đánh giá cho sinh viên 1"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                              <span>Mở lại đánh giá</span>
-                            </button>
-                          )}
-                        </>
-                      ) : (
+                      {gradeBoxThesis.scores?.isStudent1Failed ? (() => {
+                        const fail1 = getStudentFailInfo(gradeBoxThesis, 1);
+                        return (
+                          <>
+                            <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
+                              {fail1.badgeLabel}
+                            </span>
+                            {canReopenStudentInGradeBox(gradeBoxThesis, 1, gradeBoxRole) && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestReopenStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
+                                disabled={confirmReopenDialog.loading}
+                                className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                title="Mở lại đánh giá cho sinh viên 1"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
+                                <span>Mở lại đánh giá</span>
+                              </button>
+                            )}
+                          </>
+                        );
+                      })() : (
                         <>
                           {gradeBoxThesis.scores?.isStudent1Reopened && (
                             <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
@@ -5318,25 +5508,28 @@ const LecturerThesesPage = () => {
                         <span className="font-mono text-slate-500 text-[11px]">
                           MSSV: {gradeBoxThesis.secondStudentId?.studentCode || '—'}
                         </span>
-                        {gradeBoxThesis.scores?.isStudent2Failed ? (
-                          <>
-                            <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
-                              Đã đánh dấu rớt (0 điểm)
-                            </span>
-                            {canReopenStudentInGradeBox(gradeBoxThesis, 2, gradeBoxRole) && (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestReopenStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
-                                disabled={confirmReopenDialog.loading}
-                                className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                title="Mở lại đánh giá cho sinh viên 2"
-                              >
-                                <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                                <span>Mở lại đánh giá</span>
-                              </button>
-                            )}
-                          </>
-                        ) : (
+                        {gradeBoxThesis.scores?.isStudent2Failed ? (() => {
+                          const fail2 = getStudentFailInfo(gradeBoxThesis, 2);
+                          return (
+                            <>
+                              <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
+                                {fail2.badgeLabel}
+                              </span>
+                              {canReopenStudentInGradeBox(gradeBoxThesis, 2, gradeBoxRole) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestReopenStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                  disabled={confirmReopenDialog.loading}
+                                  className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Mở lại đánh giá cho sinh viên 2"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>Mở lại đánh giá</span>
+                                </button>
+                              )}
+                            </>
+                          );
+                        })() : (
                           <>
                             {gradeBoxThesis.scores?.isStudent2Reopened && (
                               <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
@@ -5982,8 +6175,9 @@ const LecturerThesesPage = () => {
                     targetThesis.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
               );
 
-              const formatPbKin = (r1, r2, combined) => {
-                if (hasVal(combined)) return `${Number(combined)}`;
+              const formatPbKin = (r1, r2, combined, failInfo = null) => {
+                if (failInfo?.failedAtSupervisor) return '—';
+                if (failInfo?.failedAtReviewer) return '0';
                 const has1 = hasVal(r1);
                 const has2 = hasVal(r2);
                 if (isAssignedPB1 && isAssignedPB2) {
@@ -5992,13 +6186,15 @@ const LecturerThesesPage = () => {
                 }
                 if (isAssignedPB1 && has1) return `${Number(r1)}`;
                 if (isAssignedPB2 && has2) return `${Number(r2)}`;
+                if (!isAssignedPB1 && !isAssignedPB2 && hasVal(combined)) return `${Number(combined)}`;
                 return '—';
               };
 
               const buildSvBreakdown = (studentIndex) => {
                 const isSv2 = studentIndex === 2;
                 const studentObj = isSv2 ? targetThesis.secondStudentId : targetThesis.studentId;
-                const isFailed = Boolean(isSv2 ? sc.isStudent2Failed : sc.isStudent1Failed);
+                const failInfo = getStudentFailInfo(targetThesis, studentIndex);
+                const isFailed = failInfo.isFailed;
                 const isReopened = Boolean(isSv2 ? sc.isStudent2Reopened : sc.isStudent1Reopened);
                 const supRaw = isSv2 ? sc.student2SupervisorScore : sc.student1SupervisorScore;
                 const rev1Raw = isSv2 ? sc.student2Reviewer1Score : sc.student1Reviewer1Score;
@@ -6013,12 +6209,13 @@ const LecturerThesesPage = () => {
                   fullName: studentObj?.userId?.fullName || `Sinh viên ${studentIndex}`,
                   studentCode: studentObj?.studentCode || '',
                   isFailed,
+                  failBadgeLabel: failInfo.badgeLabel || 'RỚT (0 điểm)',
                   isReopened,
-                  supDisplay: hasVal(supRaw) ? supRaw : (isFailed ? 0 : '—'),
-                  rev1Raw: hasVal(rev1Raw) ? rev1Raw : null,
-                  rev2Raw: hasVal(rev2Raw) ? rev2Raw : null,
-                  pbKinDisplay: formatPbKin(rev1Raw, rev2Raw, revCombinedRaw),
-                  councilDisplay: hasVal(councilRaw) ? councilRaw : '—',
+                  supDisplay: hasVal(supRaw) ? supRaw : (failInfo.failedAtSupervisor ? 0 : '—'),
+                  rev1Raw: !failInfo.failedAtSupervisor && hasVal(rev1Raw) ? rev1Raw : null,
+                  rev2Raw: !failInfo.failedAtSupervisor && hasVal(rev2Raw) ? rev2Raw : null,
+                  pbKinDisplay: formatPbKin(rev1Raw, rev2Raw, revCombinedRaw, failInfo),
+                  councilDisplay: failInfo.failedAtSupervisor || failInfo.failedAtReviewer ? '—' : (hasVal(councilRaw) ? councilRaw : '—'),
                   finalDisplay: isFailed ? '0 / 10' : (hasVal(finalRaw) ? `${finalRaw} / 10` : '—'),
                 };
               };
@@ -6063,7 +6260,7 @@ const LecturerThesesPage = () => {
                             <div className="flex items-center gap-1.5">
                               {item.isFailed && (
                                 <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-bold">
-                                  RỚT (0 điểm)
+                                  {item.failBadgeLabel}
                                 </span>
                               )}
                               {!item.isFailed && item.isReopened && (
@@ -6218,13 +6415,15 @@ const LecturerThesesPage = () => {
                   targetThesis.status !== 'PENDING_SUPERVISOR_APPROVAL' &&
                   targetThesis.status !== 'PENDING_TBM_APPROVAL' && (() => {
                     const modalRole =
-                      activeTab === 'REVIEWER_1' || activeTab === 'REVIEW_BLIND'
+                      activeTab === 'REVIEWER_1'
                         ? 'REVIEWER1'
-                        : activeTab === 'COUNCIL'
-                          ? 'COUNCIL'
-                          : activeTab === 'REVIEWER_2'
-                            ? 'REVIEWER2'
-                            : 'SUPERVISOR';
+                        : activeTab === 'REVIEW_BLIND'
+                          ? (targetThesis.isReviewer2 && !targetThesis.isReviewer1 ? 'REVIEWER2' : 'REVIEWER1')
+                          : activeTab === 'COUNCIL'
+                            ? 'COUNCIL'
+                            : activeTab === 'REVIEWER_2'
+                              ? 'REVIEWER2'
+                              : 'SUPERVISOR';
                     const gradeStatus = getGradingStatusForThesis(targetThesis, modalRole);
                     return (
                       <button

@@ -366,6 +366,31 @@ const ThesisDetailModal = ({
     const studentObj = isSv2 ? thesis.secondStudentId : thesis.studentId;
     const isFailed = Boolean(isSv2 ? sc?.isStudent2Failed : sc?.isStudent1Failed);
     const isReopened = Boolean(isSv2 ? sc?.isStudent2Reopened : sc?.isStudent1Reopened);
+    const rawFailedStages = isSv2 ? sc?.student2FailedStages : sc?.student1FailedStages;
+    const singleFailedStage = isSv2 ? sc?.student2FailedStage : sc?.student1FailedStage;
+    const failedStages = isFailed
+      ? (Array.isArray(rawFailedStages) && rawFailedStages.length > 0
+          ? rawFailedStages
+          : singleFailedStage
+            ? [singleFailedStage]
+            : []
+        ).map((st) => String(st || '').toUpperCase().trim())
+      : [];
+    const failedAtSupervisor = failedStages.includes('SUPERVISOR');
+    const failedAtReviewer1 = failedStages.includes('REVIEWER_1') || failedStages.includes('REVIEWER1');
+    const failedAtReviewer2 = failedStages.includes('REVIEWER_2') || failedStages.includes('REVIEWER2');
+    const failedAtReviewer = failedAtReviewer1 || failedAtReviewer2;
+    const failedAtCouncil = failedStages.includes('COUNCIL');
+    const failBadgeLabel = failedAtSupervisor
+      ? 'RỚT tại GVHD (0 điểm)'
+      : failedAtReviewer1
+        ? 'RỚT tại GVPB 1 (0 điểm)'
+        : failedAtReviewer2
+          ? 'RỚT tại GVPB 2 (0 điểm)'
+          : failedAtCouncil
+            ? 'RỚT tại Hội đồng (0 điểm)'
+            : 'RỚT (0 điểm)';
+
     const supRaw = isSv2 ? sc?.student2SupervisorScore : sc?.student1SupervisorScore;
     const rev1Raw = isSv2 ? sc?.student2Reviewer1Score : sc?.student1Reviewer1Score;
     const rev2Raw = isSv2 ? sc?.student2Reviewer2Score : sc?.student1Reviewer2Score;
@@ -374,7 +399,8 @@ const ThesisDetailModal = ({
     const finalRaw = isSv2 ? sc?.student2FinalScore : sc?.student1FinalScore;
 
     const pbKinDisplay = (() => {
-      if (hasVal(revCombinedRaw)) return `${Number(revCombinedRaw)}`;
+      if (failedAtSupervisor) return '—';
+      if (failedAtReviewer) return '0';
       const has1 = hasVal(rev1Raw);
       const has2 = hasVal(rev2Raw);
       if (isAssignedPB1 && isAssignedPB2) {
@@ -385,6 +411,9 @@ const ThesisDetailModal = ({
       }
       if (isAssignedPB1 && has1) return `${Number(rev1Raw)}`;
       if (isAssignedPB2 && has2) return `${Number(rev2Raw)}`;
+      if (!isAssignedPB1 && !isAssignedPB2 && hasVal(revCombinedRaw)) {
+        return `${Number(revCombinedRaw)}`;
+      }
       return '—';
     })();
 
@@ -394,12 +423,13 @@ const ThesisDetailModal = ({
       fullName: studentObj?.userId?.fullName || `Sinh viên ${studentIndex}`,
       studentCode: studentObj?.studentCode || '',
       isFailed,
+      failBadgeLabel,
       isReopened,
-      supDisplay: hasVal(supRaw) ? supRaw : (isFailed ? 0 : '—'),
-      rev1Raw: hasVal(rev1Raw) ? rev1Raw : null,
-      rev2Raw: hasVal(rev2Raw) ? rev2Raw : null,
+      supDisplay: hasVal(supRaw) ? supRaw : (failedAtSupervisor ? 0 : '—'),
+      rev1Raw: !failedAtSupervisor && hasVal(rev1Raw) ? rev1Raw : null,
+      rev2Raw: !failedAtSupervisor && hasVal(rev2Raw) ? rev2Raw : null,
       pbKinDisplay,
-      councilDisplay: hasVal(councilRaw) ? councilRaw : '—',
+      councilDisplay: failedAtSupervisor || failedAtReviewer ? '—' : (hasVal(councilRaw) ? councilRaw : '—'),
       finalDisplay: isFailed ? '0 / 10' : (hasVal(finalRaw) ? `${finalRaw} / 10` : '—'),
     };
   };
@@ -978,7 +1008,7 @@ const ThesisDetailModal = ({
                     <div className="flex items-center gap-1.5">
                       {item.isFailed && (
                         <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-bold">
-                          RỚT (0 điểm)
+                          {item.failBadgeLabel}
                         </span>
                       )}
                       {!item.isFailed && item.isReopened && (

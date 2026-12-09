@@ -2486,6 +2486,21 @@ const getStageComment = (thesis, stage, lecturerId = null) => {
 
 // Mark Student Fail Independently (KLTN)
 // ====================
+const getOfficialFailedStagesForStudent = (scores, studentIndex) => {
+  const isSv2 = studentIndex === 2;
+  const isFailed = Boolean(isSv2 ? scores?.isStudent2Failed : scores?.isStudent1Failed);
+  if (!isFailed) return [];
+  const rawStages = isSv2 ? scores?.student2FailedStages : scores?.student1FailedStages;
+  const singleStage = isSv2 ? scores?.student2FailedStage : scores?.student1FailedStage;
+  const list =
+    Array.isArray(rawStages) && rawStages.length > 0
+      ? rawStages
+      : singleStage
+        ? [singleStage]
+        : [];
+  return list.map((st) => normalizeEvaluationStage(st)).filter(Boolean);
+};
+
 const markStudentFail = async (
   thesisId,
   { studentIndex, failReason, requestingUserId, userRole, stage, role, source = null }
@@ -3171,13 +3186,21 @@ const unmarkStudentFail = async (
     (Array.isArray(thesis.reviewers) && thesis.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
   );
 
+  const remainingFailedStages = prevStages.filter((st) => !stagesToReset.includes(st));
+
   if (targetIndex === 1) {
-    thesis.scores.isStudent1Failed = false;
-    thesis.scores.student1FailReason = null;
-    thesis.scores.student1FailedBy = null;
-    thesis.scores.student1FailedAt = null;
-    thesis.scores.student1FailedStage = null;
-    thesis.scores.student1FailedStages = [];
+    if (remainingFailedStages.length > 0) {
+      thesis.scores.isStudent1Failed = true;
+      thesis.scores.student1FailedStages = remainingFailedStages;
+      thesis.scores.student1FailedStage = remainingFailedStages[remainingFailedStages.length - 1];
+    } else {
+      thesis.scores.isStudent1Failed = false;
+      thesis.scores.student1FailReason = null;
+      thesis.scores.student1FailedBy = null;
+      thesis.scores.student1FailedAt = null;
+      thesis.scores.student1FailedStage = null;
+      thesis.scores.student1FailedStages = [];
+    }
     thesis.scores.isStudent1Reopened = true;
     thesis.scores.student1ReopenedAt = now;
     thesis.scores.student1ReopenedBy = requestingUserId || null;
@@ -3222,12 +3245,18 @@ const unmarkStudentFail = async (
     }
     thesis.scores.student1FinalScore = null;
   } else {
-    thesis.scores.isStudent2Failed = false;
-    thesis.scores.student2FailReason = null;
-    thesis.scores.student2FailedBy = null;
-    thesis.scores.student2FailedAt = null;
-    thesis.scores.student2FailedStage = null;
-    thesis.scores.student2FailedStages = [];
+    if (remainingFailedStages.length > 0) {
+      thesis.scores.isStudent2Failed = true;
+      thesis.scores.student2FailedStages = remainingFailedStages;
+      thesis.scores.student2FailedStage = remainingFailedStages[remainingFailedStages.length - 1];
+    } else {
+      thesis.scores.isStudent2Failed = false;
+      thesis.scores.student2FailReason = null;
+      thesis.scores.student2FailedBy = null;
+      thesis.scores.student2FailedAt = null;
+      thesis.scores.student2FailedStage = null;
+      thesis.scores.student2FailedStages = [];
+    }
     thesis.scores.isStudent2Reopened = true;
     thesis.scores.student2ReopenedAt = now;
     thesis.scores.student2ReopenedBy = requestingUserId || null;
@@ -3631,18 +3660,38 @@ const gradeThesisByLecturer = async (
   );
 
   const hasSupervisorGraded = Boolean(
-    thesis.scores?.supervisorScore != null || thesis.scores?.student1SupervisorScore != null
+    thesis.scores?.supervisorScore != null ||
+    thesis.scores?.student1SupervisorScore != null ||
+    thesis.scores?.student2SupervisorScore != null
   );
   const hasReviewer1Graded = Boolean(
-    thesis.scores?.reviewer1Score != null || thesis.scores?.student1Reviewer1Score != null
+    thesis.scores?.reviewer1Score != null ||
+    thesis.scores?.student1Reviewer1Score != null ||
+    thesis.scores?.student2Reviewer1Score != null
   );
   const hasReviewer2Graded = Boolean(
-    thesis.scores?.reviewer2Score != null || thesis.scores?.student1Reviewer2Score != null
+    thesis.scores?.reviewer2Score != null ||
+    thesis.scores?.student1Reviewer2Score != null ||
+    thesis.scores?.student2Reviewer2Score != null
   );
   const hasReviewersGraded =
     (isAssignedRev1 ? hasReviewer1Graded : true) &&
     (isAssignedRev2 ? hasReviewer2Graded : true) &&
     (hasReviewer1Graded || hasReviewer2Graded || thesis.scores?.reviewerScore != null);
+
+  // Official fail-stage classification (strictly from studentXFailedStage / studentXFailedStages, never inferred from score === 0)
+  const sv1FailedStages = getOfficialFailedStagesForStudent(thesis.scores, 1);
+  const sv2FailedStages = getOfficialFailedStagesForStudent(thesis.scores, 2);
+  const sv1FailedAtSupervisor = sv1FailedStages.includes("SUPERVISOR");
+  const sv2FailedAtSupervisor = sv2FailedStages.includes("SUPERVISOR");
+  const sv1FailedAtReviewer =
+    sv1FailedStages.includes("REVIEWER_1") || sv1FailedStages.includes("REVIEWER_2");
+  const sv2FailedAtReviewer =
+    sv2FailedStages.includes("REVIEWER_1") || sv2FailedStages.includes("REVIEWER_2");
+  const sv1BlockedAtReviewer = Boolean(thesis.scores.isStudent1Failed) && (sv1FailedAtSupervisor || sv1FailedAtReviewer);
+  const sv2BlockedAtReviewer = Boolean(thesis.scores.isStudent2Failed) && (sv2FailedAtSupervisor || sv2FailedAtReviewer);
+  const sv1BlockedAtCouncil = Boolean(thesis.scores.isStudent1Failed);
+  const sv2BlockedAtCouncil = Boolean(thesis.scores.isStudent2Failed);
 
   if (activeRole === "SUPERVISOR" || activeRole === "GVHD") {
     if (isPBKAssigned) {
@@ -3781,19 +3830,21 @@ const gradeThesisByLecturer = async (
       throw new AppError("Điểm phản biện kín của đề tài này đang bị khóa. Vui lòng mở khóa để chỉnh sửa.", 400);
     }
     const isTwoStudentThesis = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
-    if (s1 !== null && !thesis.scores.isStudent1Failed) {
+    if (s1 !== null && !sv1BlockedAtReviewer) {
       thesis.scores.student1Reviewer1Score = s1;
     }
-    if (s2 !== null && isTwoStudentThesis && !thesis.scores.isStudent2Failed) {
+    if (s2 !== null && isTwoStudentThesis && !sv2BlockedAtReviewer) {
       thesis.scores.student2Reviewer1Score = s2;
     }
 
-    const finalS1 = !thesis.scores.isStudent1Failed ? (thesis.scores.student1Reviewer1Score ?? null) : null;
-    const finalS2 = isTwoStudentThesis && !thesis.scores.isStudent2Failed ? (thesis.scores.student2Reviewer1Score ?? null) : null;
+    const finalS1 = !sv1BlockedAtReviewer ? (thesis.scores.student1Reviewer1Score ?? null) : null;
+    const finalS2 = isTwoStudentThesis && !sv2BlockedAtReviewer ? (thesis.scores.student2Reviewer1Score ?? null) : null;
     if (finalS1 !== null && finalS2 !== null) {
       thesis.scores.reviewer1Score = Number(((finalS1 + finalS2) / 2).toFixed(2));
+    } else if (finalS1 !== null || finalS2 !== null) {
+      thesis.scores.reviewer1Score = finalS1 ?? finalS2;
     } else {
-      thesis.scores.reviewer1Score = finalS1 ?? finalS2 ?? effectiveScore;
+      thesis.scores.reviewer1Score = sv1FailedAtReviewer || sv2FailedAtReviewer ? 0 : null;
     }
     if (comment !== undefined) thesis.reviewer1Comment = comment ? comment.trim() : null;
   } else if (
@@ -3829,19 +3880,21 @@ const gradeThesisByLecturer = async (
     }
 
     const isTwoStudentThesis = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
-    if (s1 !== null && !thesis.scores.isStudent1Failed) {
+    if (s1 !== null && !sv1BlockedAtReviewer) {
       thesis.scores.student1Reviewer2Score = s1;
     }
-    if (s2 !== null && isTwoStudentThesis && !thesis.scores.isStudent2Failed) {
+    if (s2 !== null && isTwoStudentThesis && !sv2BlockedAtReviewer) {
       thesis.scores.student2Reviewer2Score = s2;
     }
 
-    const finalS1 = !thesis.scores.isStudent1Failed ? (thesis.scores.student1Reviewer2Score ?? null) : null;
-    const finalS2 = isTwoStudentThesis && !thesis.scores.isStudent2Failed ? (thesis.scores.student2Reviewer2Score ?? null) : null;
+    const finalS1 = !sv1BlockedAtReviewer ? (thesis.scores.student1Reviewer2Score ?? null) : null;
+    const finalS2 = isTwoStudentThesis && !sv2BlockedAtReviewer ? (thesis.scores.student2Reviewer2Score ?? null) : null;
     if (finalS1 !== null && finalS2 !== null) {
       thesis.scores.reviewer2Score = Number(((finalS1 + finalS2) / 2).toFixed(2));
+    } else if (finalS1 !== null || finalS2 !== null) {
+      thesis.scores.reviewer2Score = finalS1 ?? finalS2;
     } else {
-      thesis.scores.reviewer2Score = finalS1 ?? finalS2 ?? effectiveScore;
+      thesis.scores.reviewer2Score = sv1FailedAtReviewer || sv2FailedAtReviewer ? 0 : null;
     }
 
     if (comment !== undefined) thesis.reviewer2Comment = comment ? comment.trim() : null;
@@ -3889,6 +3942,17 @@ const gradeThesisByLecturer = async (
     const existingIdx = thesis.scores.councilLecturerScores.findIndex(
       (entry) => (entry.lecturerId?.toString() || entry.lecturerId?._id?.toString()) === councilEntryKey
     );
+    const isTwoCouncilThesis = Boolean(thesis.studentCount === 2 && thesis.secondStudentId);
+    const councilS1 = !sv1BlockedAtCouncil ? s1 : null;
+    const councilS2 = isTwoCouncilThesis && !sv2BlockedAtCouncil ? s2 : null;
+    const councilEntryScore =
+      councilS1 !== null && councilS2 !== null
+        ? Number(((councilS1 + councilS2) / 2).toFixed(2))
+        : councilS1 !== null
+          ? councilS1
+          : councilS2 !== null
+            ? councilS2
+            : null;
     const lecturerScoreData = {
       lecturerId: councilEntryId,
       lecturerName:
@@ -3896,9 +3960,9 @@ const gradeThesisByLecturer = async (
         lecturer?.fullName ||
         actingUser?.fullName ||
         (userRole === "ADMIN" ? "Quản trị viên (Admin)" : "Giảng viên Hội đồng"),
-      student1Score: s1,
-      student2Score: s2,
-      score: effectiveScore,
+      student1Score: councilS1,
+      student2Score: councilS2,
+      score: councilEntryScore,
       comment: comment !== undefined ? (comment ? comment.trim() : null) : null,
       gradedAt: new Date(),
     };
@@ -3920,26 +3984,38 @@ const gradeThesisByLecturer = async (
       thesis.scores.councilScore = null;
     }
 
-    const s1List = thesis.scores.councilLecturerScores
-      .map((e) => e.student1Score)
-      .filter((v) => v !== null && v !== undefined);
-    if (s1List.length >= 2) {
-      thesis.scores.student1CouncilScore = Number(
-        (s1List.reduce((acc, curr) => acc + Number(curr), 0) / s1List.length).toFixed(2)
-      );
+    if (sv1BlockedAtCouncil) {
+      if (!sv1FailedStages.includes("COUNCIL")) {
+        thesis.scores.student1CouncilScore = null;
+      }
     } else {
-      thesis.scores.student1CouncilScore = null;
+      const s1List = thesis.scores.councilLecturerScores
+        .map((e) => e.student1Score)
+        .filter((v) => v !== null && v !== undefined);
+      if (s1List.length >= 2) {
+        thesis.scores.student1CouncilScore = Number(
+          (s1List.reduce((acc, curr) => acc + Number(curr), 0) / s1List.length).toFixed(2)
+        );
+      } else {
+        thesis.scores.student1CouncilScore = null;
+      }
     }
 
-    const s2List = thesis.scores.councilLecturerScores
-      .map((e) => e.student2Score)
-      .filter((v) => v !== null && v !== undefined);
-    if (s2List.length >= 2) {
-      thesis.scores.student2CouncilScore = Number(
-        (s2List.reduce((acc, curr) => acc + Number(curr), 0) / s2List.length).toFixed(2)
-      );
+    if (!isTwoCouncilThesis || sv2BlockedAtCouncil) {
+      if (!sv2FailedStages.includes("COUNCIL")) {
+        thesis.scores.student2CouncilScore = null;
+      }
     } else {
-      thesis.scores.student2CouncilScore = null;
+      const s2List = thesis.scores.councilLecturerScores
+        .map((e) => e.student2Score)
+        .filter((v) => v !== null && v !== undefined);
+      if (s2List.length >= 2) {
+        thesis.scores.student2CouncilScore = Number(
+          (s2List.reduce((acc, curr) => acc + Number(curr), 0) / s2List.length).toFixed(2)
+        );
+      } else {
+        thesis.scores.student2CouncilScore = null;
+      }
     }
   } else {
     throw new AppError("Vai trò đánh giá không hợp lệ", 400);
@@ -3980,11 +4056,15 @@ const gradeThesisByLecturer = async (
     thesis.scores.reviewerScore = null;
   }
 
-  // Student 1 combined reviewer score
+  // Student 1 combined reviewer score (respect official fail stages: GVHD fail -> null; GVPB fail -> preserve 0; else require all assigned reviewers)
   const s1_pb1 = thesis.scores.student1Reviewer1Score;
   const s1_pb2 = thesis.scores.student1Reviewer2Score;
   let s1_rev = null;
-  if (isAssignedPB1 && isAssignedPB2) {
+  if (sv1FailedAtSupervisor) {
+    s1_rev = null;
+  } else if (sv1FailedAtReviewer) {
+    s1_rev = 0;
+  } else if (isAssignedPB1 && isAssignedPB2) {
     if (s1_pb1 != null && s1_pb2 != null) {
       s1_rev = Number(((s1_pb1 + s1_pb2) / 2).toFixed(2));
     }
@@ -3995,11 +4075,15 @@ const gradeThesisByLecturer = async (
   }
   thesis.scores.student1ReviewerScore = s1_rev;
 
-  // Student 2 combined reviewer score
+  // Student 2 combined reviewer score (respect official fail stages)
   const s2_pb1 = thesis.scores.student2Reviewer1Score;
   const s2_pb2 = thesis.scores.student2Reviewer2Score;
   let s2_rev = null;
-  if (isAssignedPB1 && isAssignedPB2) {
+  if (sv2FailedAtSupervisor) {
+    s2_rev = null;
+  } else if (sv2FailedAtReviewer) {
+    s2_rev = 0;
+  } else if (isAssignedPB1 && isAssignedPB2) {
     if (s2_pb1 != null && s2_pb2 != null) {
       s2_rev = Number(((s2_pb1 + s2_pb2) / 2).toFixed(2));
     }

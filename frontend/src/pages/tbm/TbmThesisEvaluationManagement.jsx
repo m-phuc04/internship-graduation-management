@@ -261,6 +261,7 @@ const TbmThesisEvaluationManagement = () => {
         (Array.isArray(item.reviewers) && item.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
       );
 
+      const isTwoStudentThesis = Boolean(item.studentCount === 2 && item.secondStudentId);
       let sPB1 = null;
       let sPB2 = null;
 
@@ -268,28 +269,24 @@ const TbmThesisEvaluationManagement = () => {
         sPB1 =
           s.student2Reviewer1Score !== null && s.student2Reviewer1Score !== undefined
             ? s.student2Reviewer1Score
-            : s.reviewer1Score !== null && s.reviewer1Score !== undefined
-            ? s.reviewer1Score
             : null;
 
         sPB2 =
           s.student2Reviewer2Score !== null && s.student2Reviewer2Score !== undefined
             ? s.student2Reviewer2Score
-            : s.reviewer2Score !== null && s.reviewer2Score !== undefined
-            ? s.reviewer2Score
             : null;
       } else {
         sPB1 =
           s.student1Reviewer1Score !== null && s.student1Reviewer1Score !== undefined
             ? s.student1Reviewer1Score
-            : s.reviewer1Score !== null && s.reviewer1Score !== undefined
+            : !isTwoStudentThesis && s.reviewer1Score !== null && s.reviewer1Score !== undefined
             ? s.reviewer1Score
             : null;
 
         sPB2 =
           s.student1Reviewer2Score !== null && s.student1Reviewer2Score !== undefined
             ? s.student1Reviewer2Score
-            : s.reviewer2Score !== null && s.reviewer2Score !== undefined
+            : !isTwoStudentThesis && s.reviewer2Score !== null && s.reviewer2Score !== undefined
             ? s.reviewer2Score
             : null;
       }
