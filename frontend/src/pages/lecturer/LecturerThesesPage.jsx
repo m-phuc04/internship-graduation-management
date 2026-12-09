@@ -1931,8 +1931,22 @@ const LecturerThesesPage = () => {
   const renderFinalScore = (item) => {
     const globalPub = publishedScores['GLOBAL_ALL'] || {};
     const thesisPub = publishedScores[item._id] || {};
-    const isFinalPublished = !!(thesisPub.finalScore || globalPub.finalScore);
-    const isPB1Published = !!(
+    const dbPub = item.publishedScores || {};
+    const sv1Published = item.studentScoreStatus?.student1?.status === 'PUBLISHED';
+    const sv2Published = item.studentScoreStatus?.student2?.status === 'PUBLISHED';
+
+    const isFinalPublished = Boolean(
+      item.status === 'COMPLETED' ||
+      dbPub.finalScore ||
+      sv1Published ||
+      sv2Published ||
+      thesisPub.finalScore ||
+      globalPub.finalScore
+    );
+    const isPB1Published = Boolean(
+      dbPub.reviewer1Score ||
+      dbPub.reviewerScore ||
+      dbPub.reviewer2Score ||
       thesisPub.reviewer1Score ||
       thesisPub.reviewerScore ||
       thesisPub.reviewer2Score ||
@@ -1940,9 +1954,33 @@ const LecturerThesesPage = () => {
       globalPub.reviewerScore ||
       globalPub.reviewer2Score
     );
-    const isCouncilPublished = !!(thesisPub.councilScore || globalPub.councilScore);
+    const isCouncilPublished = Boolean(
+      dbPub.councilScore ||
+      thesisPub.councilScore ||
+      globalPub.councilScore
+    );
 
-    // Không làm lộ điểm nếu các thành phần chưa công bố
+    const hasVal = (v) => v !== null && v !== undefined && v !== '' && !isNaN(Number(v));
+    const isTwo = item.studentCount === 2 && item.secondStudentId;
+    const sv1Fail = getStudentFailInfo(item, 1);
+    const sv2Fail = getStudentFailInfo(item, 2);
+
+    const s1 = sv1Fail.isFailed
+      ? 0
+      : hasVal(item.scores?.student1FinalScore)
+        ? Number(item.scores.student1FinalScore)
+        : !isTwo && hasVal(item.scores?.finalScore)
+          ? Number(item.scores.finalScore)
+          : null;
+    const s2 = !isTwo
+      ? null
+      : sv2Fail.isFailed
+        ? 0
+        : hasVal(item.scores?.student2FinalScore)
+          ? Number(item.scores.student2FinalScore)
+          : null;
+
+    // Không làm lộ điểm nếu các thành phần chưa công bố (nhưng nếu đã có điểm tổng kết trong DB và đã công bố theo DB hoặc local thì hiển thị)
     if (!isFinalPublished && (!isPB1Published || !isCouncilPublished)) {
       return (
         <span
@@ -1954,26 +1992,46 @@ const LecturerThesesPage = () => {
       );
     }
 
-    const isTwo = item.studentCount === 2 && item.secondStudentId;
-    const s1 = item.scores?.student1FinalScore ?? item.scores?.finalScore;
-    const s2 = item.scores?.student2FinalScore;
-
-    if (s1 !== null && s1 !== undefined && s1 !== '') {
-      if (isTwo && s2 !== null && s2 !== undefined && s2 !== '') {
-        return (
-          <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
-            <span className="text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded font-bold" title="Tổng điểm SV1">
-              SV1: {s1}
-            </span>
-            <span className="text-emerald-800 bg-emerald-50 border border-emerald-300 px-1.5 py-0.5 rounded font-bold" title="Tổng điểm SV2">
-              SV2: {s2}
-            </span>
-          </div>
-        );
+    if (isTwo) {
+      if (s1 === null && s2 === null) {
+        return <span className="text-slate-400 italic text-[11px]">Chưa hoàn tất</span>;
       }
       return (
-        <span className="font-extrabold text-emerald-800 font-mono text-xs bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-300 shadow-2xs">
-          {s1}
+        <div className="flex flex-col items-center gap-0.5 font-mono text-[11px]">
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv1Fail.isFailed
+                ? 'text-rose-700 bg-rose-50 border-rose-200'
+                : 'text-emerald-800 bg-emerald-50 border-emerald-300'
+            }`}
+            title="Tổng điểm SV1"
+          >
+            SV1: {sv1Fail.isFailed ? '0 (Rớt)' : (s1 !== null ? s1 : '—')}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${
+              sv2Fail.isFailed
+                ? 'text-rose-700 bg-rose-50 border-rose-200'
+                : 'text-emerald-800 bg-emerald-50 border-emerald-300'
+            }`}
+            title="Tổng điểm SV2"
+          >
+            SV2: {sv2Fail.isFailed ? '0 (Rớt)' : (s2 !== null ? s2 : '—')}
+          </span>
+        </div>
+      );
+    }
+
+    if (s1 !== null) {
+      return (
+        <span
+          className={`font-extrabold font-mono text-xs px-2.5 py-1 rounded-lg border shadow-2xs ${
+            sv1Fail.isFailed
+              ? 'text-rose-700 bg-rose-50 border-rose-200'
+              : 'text-emerald-800 bg-emerald-50 border-emerald-300'
+          }`}
+        >
+          {sv1Fail.isFailed ? '0 (Rớt)' : s1}
         </span>
       );
     }
