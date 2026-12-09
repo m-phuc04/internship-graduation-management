@@ -18,7 +18,7 @@ import ExportModal from '../../components/common/ExportModal';
 import CouncilManagementSection from '../../components/thesis/CouncilManagementSection';
 import AssignCouncilToThesisModal from '../../components/thesis/AssignCouncilToThesisModal';
 import TopicEditRequestModal from '../../components/thesis/TopicEditRequestModal';
-import { isCouncilReportTimeExpired } from '../../utils/dateUtils';
+import { isCouncilReportTimeExpired, getThesisRegistrationWindowStatus } from '../../utils/dateUtils';
 import { formatTopicTitle } from '../../utils/textUtils';
 
 import {
@@ -1510,24 +1510,19 @@ const TbmThesisManagement = () => {
     });
   };
 
-  // Get KLTN Window Badge for current term
+  // Get KLTN Window Badge for current term (đồng bộ theo múi giờ Asia/Ho_Chi_Minh)
   const getThesisWindowBadge = () => {
-    if (currentTerm?.thesis?.isRegistrationLocked) {
+    const windowState = getThesisRegistrationWindowStatus(currentTerm);
+    if (windowState.status === 'LOCKED') {
       return { text: 'Đã khóa', color: 'bg-rose-100 text-rose-800', isLocked: true };
     }
-    if (!currentTerm?.thesis?.registrationStart && !currentTerm?.thesis?.registrationEnd) {
+    if (windowState.status === 'UNRESTRICTED') {
       return { text: 'Mở tự do', color: 'bg-slate-100 text-slate-700', isLocked: false };
     }
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    const start = currentTerm?.thesis?.registrationStart ? new Date(currentTerm.thesis.registrationStart) : null;
-    const end = currentTerm?.thesis?.registrationEnd ? new Date(currentTerm.thesis.registrationEnd) : null;
-    if (end) end.setHours(23, 59, 59, 999);
-
-    if (start && now < start) {
+    if (windowState.status === 'UPCOMING') {
       return { text: 'Sắp mở', color: 'bg-amber-100 text-amber-800', isLocked: false };
     }
-    if (end && now > end) {
+    if (windowState.status === 'CLOSED') {
       return { text: 'Hết hạn', color: 'bg-rose-100 text-rose-800', isLocked: true };
     }
     return { text: 'Đang mở', color: 'bg-emerald-100 text-emerald-800', isLocked: false };

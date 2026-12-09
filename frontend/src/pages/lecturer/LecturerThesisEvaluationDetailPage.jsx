@@ -74,12 +74,13 @@ const LecturerThesisEvaluationDetailPage = () => {
     if (!thesis?._id || !confirmFailDialog.studentIndex || confirmFailDialog.loading) return;
     setConfirmFailDialog((prev) => ({ ...prev, loading: true }));
     try {
+      const currentStage = activeRoleTab || 'SUPERVISOR';
       const res = await thesisApi.markStudentFail(thesis._id, {
         studentIndex: confirmFailDialog.studentIndex,
         reason: 'Giảng viên đánh dấu không đạt (Rớt)',
-        stage: 'SUPERVISOR',
-        role: 'SUPERVISOR',
-        source: 'SUPERVISOR_EVALUATION',
+        stage: currentStage,
+        role: currentStage,
+        ...(currentStage === 'SUPERVISOR' ? { source: 'SUPERVISOR_EVALUATION' } : {}),
       });
       if (res.success) {
         showToast(`Đã đánh dấu rớt cho sinh viên ${confirmFailDialog.studentName}!`, 'success');
@@ -98,6 +99,7 @@ const LecturerThesisEvaluationDetailPage = () => {
   };
 
   const handleRequestReopenStudent = (studentIndex, studentName) => {
+    if (user?.role !== 'TBM') return;
     setConfirmReopenDialog({
       isOpen: true,
       studentIndex,
@@ -107,18 +109,16 @@ const LecturerThesisEvaluationDetailPage = () => {
   };
 
   const handleConfirmReopenStudent = async () => {
+    if (user?.role !== 'TBM') return;
     if (!thesis?._id || !confirmReopenDialog.studentIndex || confirmReopenDialog.loading) return;
     setConfirmReopenDialog((prev) => ({ ...prev, loading: true }));
     try {
       const res = await thesisApi.unmarkStudentFail(thesis._id, {
         studentIndex: confirmReopenDialog.studentIndex,
-        stage: 'SUPERVISOR',
-        role: 'SUPERVISOR',
-        source: 'SUPERVISOR_EVALUATION',
       });
       if (res.success) {
         showToast(
-          `Đã mở lại đánh giá cho sinh viên ${confirmReopenDialog.studentName}. Vui lòng nhập điểm mới và lưu lại.`,
+          `Đã bỏ đánh rớt cho sinh viên ${confirmReopenDialog.studentName}. Giảng viên có thể nhập điểm mới và lưu lại.`,
           'success'
         );
         if (confirmReopenDialog.studentIndex === 1) {
@@ -131,7 +131,7 @@ const LecturerThesisEvaluationDetailPage = () => {
         fetchThesisData();
       }
     } catch (err) {
-      showToast(err.message || 'Mở lại đánh giá thất bại', 'error');
+      showToast(err.message || 'Bỏ đánh rớt thất bại', 'error');
       setConfirmReopenDialog((prev) => ({ ...prev, loading: false }));
     }
   };
@@ -351,6 +351,11 @@ const LecturerThesisEvaluationDetailPage = () => {
         (r) => matchesLecturerRef(r.lecturerId) && r.isCouncilReviewer,
       ));
 
+  const isCouncil = Boolean(
+    Array.isArray(thesis?.councilId?.lecturers) &&
+      thesis.councilId.lecturers.some((m) => matchesLecturerRef(m.lecturerId || m)),
+  );
+
   const isBothReviewers = isReviewer1 && isReviewer2;
 
   const getStudentFailedStages = (t, studentIndex) => {
@@ -484,28 +489,31 @@ const LecturerThesisEvaluationDetailPage = () => {
     isStageLocked ||
     isCriteriaIncompleteForSupervisor;
 
-  // Eligibility for GVHD fail-marking and reopening evaluation (respects role, assignment, term, grading period, and TBM confirmation/publish locks)
-  const isStudentResultPublished = (studentIndex) => {
+  // Eligibility for topic-scoped fail-marking (assigned graders only) and global unmark-fail (TBM ONLY)
+  const isStudentFinalPublished = (studentIndex) => {
     const studentKey = studentIndex === 2 ? 'student2' : 'student1';
     return Boolean(
       thesis?.publishedScores?.finalScore ||
-        thesis?.publishedScores?.supervisorScore ||
         thesis?.studentScoreStatus?.[studentKey]?.status === 'PUBLISHED'
     );
   };
 
-  const isAllowedSupervisorRole = ['LECTURER', 'TBM'].includes(user?.role);
+  const isStudentResultPublished = (studentIndex) => {
+    const isStagePublished =
+      (activeRoleTab === 'SUPERVISOR' && Boolean(thesis?.publishedScores?.supervisorScore)) ||
+      (activeRoleTab === 'REVIEWER1' && (Boolean(thesis?.publishedScores?.reviewer1Score) || Boolean(thesis?.publishedScores?.reviewerScore))) ||
+      (activeRoleTab === 'REVIEWER2' && (Boolean(thesis?.publishedScores?.reviewer2Score) || Boolean(thesis?.publishedScores?.reviewerScore))) ||
+      (activeRoleTab === 'COUNCIL' && Boolean(thesis?.publishedScores?.councilScore));
+    return isStudentFinalPublished(studentIndex) || isStagePublished;
+  };
 
-  const canManageSupervisorFailBase =
-    activeRoleTab === 'SUPERVISOR' &&
-    isAllowedSupervisorRole &&
-    isSupervisor &&
-    !isPastTerm &&
-    !isCompleted &&
-    !isRejected &&
-    !isRoleScoreLocked &&
-    !isPeriodClosed &&
-    !isSupervisorLockedByPBK;
+  const isAllowedGraderRole = ['LECTURER', 'TBM'].includes(user?.role);
+
+  const isAssignedForActiveRole =
+    (activeRoleTab === 'SUPERVISOR' && isSupervisor && !isSupervisorLockedByPBK) ||
+    (activeRoleTab === 'REVIEWER1' && isReviewer1 && !isReviewerLockedBySupervisor) ||
+    (activeRoleTab === 'REVIEWER2' && isReviewer2 && !isReviewerLockedBySupervisor) ||
+    (activeRoleTab === 'COUNCIL' && isCouncil && !isCouncilLockedByReviewers);
 
   const canMarkStudentFail = (studentIndex) => {
     const isFailed =
@@ -513,33 +521,29 @@ const LecturerThesisEvaluationDetailPage = () => {
         ? Boolean(thesis?.scores?.isStudent2Failed)
         : Boolean(thesis?.scores?.isStudent1Failed);
     return (
-      canManageSupervisorFailBase &&
+      isAllowedGraderRole &&
+      isAssignedForActiveRole &&
+      !isPastTerm &&
+      !isCompleted &&
+      !isRejected &&
+      !isRoleScoreLocked &&
+      !isPeriodClosed &&
       !isFailed &&
       !isStudentResultPublished(studentIndex)
     );
   };
 
   const canReopenStudentEvaluation = (studentIndex) => {
+    // CHỈ Trưởng Bộ Môn (TBM) mới có quyền "Bỏ đánh rớt" trên tất cả đề tài
+    if (user?.role !== 'TBM') return false;
     const isFailed =
       studentIndex === 2
         ? Boolean(thesis?.scores?.isStudent2Failed)
         : Boolean(thesis?.scores?.isStudent1Failed);
-    if (!isFailed || !canManageSupervisorFailBase || isStudentResultPublished(studentIndex)) {
+    if (!isFailed || isPastTerm || isCompleted || isRejected || isStudentFinalPublished(studentIndex)) {
       return false;
     }
-    const failedStages =
-      studentIndex === 2
-        ? thesis?.scores?.student2FailedStages
-        : thesis?.scores?.student1FailedStages;
-    const failedStage =
-      studentIndex === 2
-        ? thesis?.scores?.student2FailedStage
-        : thesis?.scores?.student1FailedStage;
-    const normalizedStages =
-      Array.isArray(failedStages) && failedStages.length > 0
-        ? failedStages
-        : [failedStage || 'SUPERVISOR'];
-    return normalizedStages.includes('SUPERVISOR');
+    return true;
   };
 
   // Toggle criteria checkbox
@@ -1395,13 +1399,8 @@ const LecturerThesisEvaluationDetailPage = () => {
               <div className={`grid ${isTwoStudents ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-4`}>
                 {/* Student 1 Box */}
                 {(() => {
-                  const sv1Stages = getStudentFailedStages(thesis, 1);
-                  const isSv1FailedAtCurrent =
-                    activeRoleTab === 'SUPERVISOR'
-                      ? sv1Stages.includes('SUPERVISOR')
-                      : Boolean(thesis?.scores?.isStudent1Failed);
-                  const isSv1Failed = isSv1FailedAtCurrent;
-                  const isLocked1 = isFormLocked || Boolean(thesis?.scores?.isStudent1Failed);
+                  const isSv1Failed = Boolean(thesis?.scores?.isStudent1Failed);
+                  const isLocked1 = isFormLocked || isSv1Failed;
                   const canMarkFail1 = canMarkStudentFail(1);
                   const canReopen1 = canReopenStudentEvaluation(1);
                   return (
@@ -1425,11 +1424,11 @@ const LecturerThesisEvaluationDetailPage = () => {
                                   type="button"
                                   onClick={() => handleRequestReopenStudent(1, thesis.studentId?.userId?.fullName || 'Sinh viên 1')}
                                   disabled={confirmReopenDialog.loading}
-                                  className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                  title="Mở lại đánh giá cho sinh viên 1"
+                                  className="px-2.5 py-1 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Bỏ đánh rớt cho sinh viên 1 (Chỉ TBM)"
                                 >
-                                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                                  <span>Mở lại đánh giá</span>
+                                  <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                                  <span>Bỏ đánh rớt</span>
                                 </button>
                               )}
                             </>
@@ -1514,13 +1513,8 @@ const LecturerThesisEvaluationDetailPage = () => {
 
                 {/* Student 2 Box (if applicable) */}
                 {isTwoStudents && (() => {
-                  const sv2Stages = getStudentFailedStages(thesis, 2);
-                  const isSv2FailedAtCurrent =
-                    activeRoleTab === 'SUPERVISOR'
-                      ? sv2Stages.includes('SUPERVISOR')
-                      : Boolean(thesis?.scores?.isStudent2Failed);
-                  const isSv2Failed = isSv2FailedAtCurrent;
-                  const isLocked2 = isFormLocked || Boolean(thesis?.scores?.isStudent2Failed);
+                  const isSv2Failed = Boolean(thesis?.scores?.isStudent2Failed);
+                  const isLocked2 = isFormLocked || isSv2Failed;
                   const canMarkFail2 = canMarkStudentFail(2);
                   const canReopen2 = canReopenStudentEvaluation(2);
                   return (
@@ -1544,11 +1538,11 @@ const LecturerThesisEvaluationDetailPage = () => {
                                   type="button"
                                   onClick={() => handleRequestReopenStudent(2, thesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
                                   disabled={confirmReopenDialog.loading}
-                                  className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                  title="Mở lại đánh giá cho sinh viên 2"
+                                  className="px-2.5 py-1 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Bỏ đánh rớt cho sinh viên 2 (Chỉ TBM)"
                                 >
-                                  <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                                  <span>Mở lại đánh giá</span>
+                                  <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                                  <span>Bỏ đánh rớt</span>
                                 </button>
                               )}
                             </>
@@ -1784,12 +1778,12 @@ const LecturerThesisEvaluationDetailPage = () => {
         }}
       />
 
-      {/* Confirmation Modal: Reopen Student Evaluation */}
+      {/* Confirmation Modal: Unmark Student Fail (TBM Only) */}
       <ConfirmDialog
         isOpen={confirmReopenDialog.isOpen}
-        title="Xác nhận mở lại đánh giá"
-        message={`Bạn có chắc chắn muốn mở lại đánh giá cho sinh viên ${confirmReopenDialog.studentName}? Thao tác này sẽ hủy trạng thái đánh dấu rớt (0 điểm) để giảng viên hướng dẫn có thể nhập điểm mới và lưu lại theo quy trình hiện tại.`}
-        confirmText="Mở lại đánh giá"
+        title="Xác nhận bỏ đánh rớt"
+        message={`Bạn có chắc chắn muốn bỏ đánh rớt cho sinh viên ${confirmReopenDialog.studentName}? Sau khi xác nhận, điểm của sinh viên này sẽ được mở khóa để nhập và tính lại bình thường.`}
+        confirmText="Bỏ đánh rớt"
         cancelText="Hủy bỏ"
         isDanger={false}
         loading={confirmReopenDialog.loading}
