@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import thesisApi from '../../api/thesisApi';
 import thesisDocumentApi from '../../api/thesisDocumentApi';
+import councilApi from '../../api/councilApi';
 import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
@@ -40,6 +41,9 @@ import {
   FileArchive,
   FileCode,
   BookOpen,
+  Users,
+  MapPin,
+  Calendar,
 } from 'lucide-react';
 
 const STATUS_OPTIONS = [
@@ -102,6 +106,42 @@ const TbmThesisEvaluationManagement = () => {
   const [selectedThesis, setSelectedThesis] = useState(null);
   const [thesisDetailModalOpen, setThesisDetailModalOpen] = useState(false);
   const [selectedThesisForDetail, setSelectedThesisForDetail] = useState(null);
+
+  // Council Info Modal State
+  const [councilInfoModalOpen, setCouncilInfoModalOpen] = useState(false);
+  const [councilInfoData, setCouncilInfoData] = useState(null);
+  const [councilInfoLoading, setCouncilInfoLoading] = useState(false);
+  const [councilInfoThesisTitle, setCouncilInfoThesisTitle] = useState('');
+
+  const handleOpenCouncilInfoModal = async (councilObj, thesisItem) => {
+    const fallbackCouncil =
+      councilObj ||
+      (thesisItem?.councilId && typeof thesisItem.councilId === 'object' ? thesisItem.councilId : null);
+    const cid =
+      fallbackCouncil?._id ||
+      fallbackCouncil?.id ||
+      (typeof thesisItem?.councilId === 'string' ? thesisItem.councilId : null) ||
+      thesisCouncilMap?.[thesisItem?._id];
+    if (!fallbackCouncil && !cid) return;
+
+    setCouncilInfoData(fallbackCouncil || { name: 'Hội đồng bảo vệ' });
+    setCouncilInfoThesisTitle(thesisItem?.thesisTitle || '');
+    setCouncilInfoModalOpen(true);
+
+    if (cid && /^[a-f\d]{24}$/i.test(String(cid))) {
+      setCouncilInfoLoading(true);
+      try {
+        const res = await councilApi.getById(cid);
+        if (res?.success && res?.data) {
+          setCouncilInfoData(res.data);
+        }
+      } catch (err) {
+        console.warn('Cannot fetch council details:', err?.message);
+      } finally {
+        setCouncilInfoLoading(false);
+      }
+    }
+  };
 
   // Student Submissions State & Cache
   const [submissionCounts, setSubmissionCounts] = useState({});
@@ -2013,9 +2053,19 @@ const TbmThesisEvaluationManagement = () => {
                               </div>
                               <div>
                                 <span className="text-slate-400">Hội đồng:</span>{' '}
-                                <span className="font-semibold text-[#123891]">
-                                  {scoreInfo.assignedCouncil?.name || '—'}
-                                </span>
+                                {scoreInfo.assignedCouncil?.name || item.councilId?.name ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCouncilInfoModal(scoreInfo.assignedCouncil, item)}
+                                    className="inline-flex items-center gap-1 font-semibold text-[#123891] hover:text-[#0d2a75] hover:underline cursor-pointer"
+                                    title="Xem thông tin chi tiết hội đồng"
+                                  >
+                                    <span>{scoreInfo.assignedCouncil?.name || item.councilId?.name}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </button>
+                                ) : (
+                                  <span className="font-semibold text-slate-400">—</span>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -2457,9 +2507,21 @@ const TbmThesisEvaluationManagement = () => {
                           </div>
                           <div>
                             <span className="text-[10px] text-slate-400 block font-medium">Hội đồng:</span>
-                            <span className="font-semibold text-[#123891] text-[11px] truncate block">
-                              {scoreInfo.assignedCouncil?.name || '—'}
-                            </span>
+                            {scoreInfo.assignedCouncil?.name || item.councilId?.name ? (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCouncilInfoModal(scoreInfo.assignedCouncil, item)}
+                                className="inline-flex items-center gap-1 font-semibold text-[#123891] hover:underline text-[11px] max-w-full cursor-pointer"
+                                title="Xem thông tin chi tiết hội đồng"
+                              >
+                                <span className="truncate">
+                                  {scoreInfo.assignedCouncil?.name || item.councilId?.name}
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-slate-400 text-[11px] block">—</span>
+                            )}
                           </div>
                         </div>
 
@@ -3727,6 +3789,156 @@ const TbmThesisEvaluationManagement = () => {
           await fetchEvaluations();
         }}
       />
+
+      {/* Council Info Modal */}
+      <Modal
+        isOpen={councilInfoModalOpen}
+        onClose={() => {
+          setCouncilInfoModalOpen(false);
+          setCouncilInfoData(null);
+          setCouncilInfoThesisTitle('');
+        }}
+        title="THÔNG TIN HỘI ĐỒNG BẢO VỆ"
+        maxWidth="max-w-lg"
+      >
+        {councilInfoData && (() => {
+          const c = councilInfoData;
+          const timeText =
+            c.reportStartTime && c.reportEndTime
+              ? `${c.reportStartTime} - ${c.reportEndTime}`
+              : c.reportTime ||
+                (c.defenseStartTime && c.defenseEndTime
+                  ? `${c.defenseStartTime} - ${c.defenseEndTime}`
+                  : c.defenseTime || c.timeSlot || c.time || 'Chưa cập nhật');
+          const rawDate = c.reportDate || c.defenseDate || c.date;
+          const dateText = rawDate
+            ? new Date(rawDate).toLocaleDateString('vi-VN')
+            : 'Theo thông báo khoa';
+          const formatLabel =
+            c.reportFormat === 'POSTER'
+              ? 'Báo cáo Poster'
+              : c.reportFormat === 'ORAL'
+                ? 'Báo cáo Oral (Trực tiếp)'
+                : c.reportFormat || '—';
+          const members = Array.isArray(c.lecturers) ? c.lecturers : [];
+
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="font-extrabold text-[#123891] text-sm">
+                    {c.name || 'Hội đồng bảo vệ'}
+                  </div>
+                  {c.reportFormat && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-white text-[#102d7d] border border-blue-200 font-bold text-[10.5px]">
+                      {formatLabel}
+                    </span>
+                  )}
+                </div>
+                {councilInfoThesisTitle && (
+                  <div className="text-[11px] text-slate-600 pt-1 border-t border-blue-100">
+                    <span className="text-slate-400">Đề tài:</span>{' '}
+                    <strong className="text-slate-800">{councilInfoThesisTitle}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-[#123891]" />
+                    <span>Phòng</span>
+                  </div>
+                  <div className="font-bold text-slate-900 text-xs">
+                    {c.room || 'Chưa cập nhật'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-[#123891]" />
+                    <span>Ngày báo cáo</span>
+                  </div>
+                  <div className="font-bold text-slate-900 text-xs font-mono">
+                    {dateText}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-[#123891]" />
+                    <span>Thời gian</span>
+                  </div>
+                  <div className="font-bold text-slate-900 text-xs font-mono">
+                    {timeText}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-2">
+                <div className="font-bold text-slate-800 text-[11px] uppercase tracking-wider flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-[#123891]" />
+                    <span>Thành viên hội đồng ({members.length})</span>
+                  </span>
+                  {councilInfoLoading && (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#123891]" />
+                  )}
+                </div>
+
+                {members.length === 0 ? (
+                  <div className="text-slate-400 italic py-2 text-center">
+                    Chưa có danh sách thành viên hội đồng.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {members.map((m, idx) => {
+                      const lecObj = m?.lecturerId && typeof m.lecturerId === 'object' ? m.lecturerId : null;
+                      const fullName =
+                        m?.name ||
+                        lecObj?.userId?.fullName ||
+                        lecObj?.fullName ||
+                        `Thành viên ${idx + 1}`;
+                      const email = m?.email || lecObj?.userId?.email || '';
+                      const roleText = m?.role || (idx === 0 ? 'Thành viên HĐ 1' : `Thành viên HĐ ${idx + 1}`);
+                      return (
+                        <div
+                          key={m?._id || idx}
+                          className="p-2.5 bg-white rounded-xl border border-slate-200/80 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <div className="font-bold text-slate-900 text-xs">{fullName}</div>
+                            {email && (
+                              <div className="text-[10.5px] text-slate-500 font-mono">{email}</div>
+                            )}
+                          </div>
+                          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#102d7d] border border-blue-100 text-[10.5px] font-bold shrink-0">
+                            {roleText}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCouncilInfoModalOpen(false);
+                    setCouncilInfoData(null);
+                    setCouncilInfoThesisTitle('');
+                  }}
+                  className="px-4 py-2 font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 };
