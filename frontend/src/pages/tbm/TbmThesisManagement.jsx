@@ -2225,12 +2225,21 @@ const TbmThesisManagement = () => {
 
                             <td className="align-top py-3.5 px-3 min-w-[180px] max-w-[230px]">
                               {topic.registeredGroups?.length > 0 ? (
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                   {topic.registeredGroups.map((g) => (
-                                    <div key={g._id} className="text-[11px] text-slate-700">
-                                      <span className="font-bold text-[#102d7d]">N{g.groupOrder}:</span>{' '}
-                                      {g.studentId?.userId?.fullName || g.studentCode} ({g.studentCode})
-                                      {g.secondStudentId && ` + ${g.secondStudentId?.userId?.fullName || g.secondStudentCode}`}
+                                    <div key={g._id} className="text-[11px] text-slate-700 space-y-0.5">
+                                      <div>
+                                        <span className="font-semibold text-slate-600">SV1:</span>{' '}
+                                        {g.studentId?.userId?.fullName || g.studentCode}
+                                        {g.studentCode ? ` (${g.studentCode})` : ''}
+                                      </div>
+                                      {g.secondStudentId && (
+                                        <div>
+                                          <span className="font-semibold text-slate-600">SV2:</span>{' '}
+                                          {g.secondStudentId?.userId?.fullName || g.secondStudentCode}
+                                          {g.secondStudentCode ? ` (${g.secondStudentCode})` : ''}
+                                        </div>
+                                      )}
                                       <span className="text-[10px] text-slate-400 block font-mono">
                                         Ngày nhận: {formatDate(g.registeredAt)}
                                       </span>
@@ -2462,10 +2471,19 @@ const TbmThesisManagement = () => {
                             <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs ml-8.5 space-y-1">
                               <div className="text-[10px] text-slate-400 uppercase font-bold">Nhóm SV đăng ký:</div>
                               {topic.registeredGroups.map((g) => (
-                                <div key={g._id} className="text-[11px] text-slate-700">
-                                  <span className="font-bold text-[#102d7d]">N{g.groupOrder}:</span>{' '}
-                                  {g.studentId?.userId?.fullName || g.studentCode} ({g.studentCode})
-                                  {g.secondStudentId && ` + ${g.secondStudentId?.userId?.fullName || g.secondStudentCode}`}
+                                <div key={g._id} className="text-[11px] text-slate-700 space-y-0.5">
+                                  <div>
+                                    <span className="font-semibold text-slate-600">SV1:</span>{' '}
+                                    {g.studentId?.userId?.fullName || g.studentCode}
+                                    {g.studentCode ? ` (${g.studentCode})` : ''}
+                                  </div>
+                                  {g.secondStudentId && (
+                                    <div>
+                                      <span className="font-semibold text-slate-600">SV2:</span>{' '}
+                                      {g.secondStudentId?.userId?.fullName || g.secondStudentCode}
+                                      {g.secondStudentCode ? ` (${g.secondStudentCode})` : ''}
+                                    </div>
+                                  )}
                                   <span className="text-[10px] text-slate-400 block font-mono">
                                     Ngày nhận: {formatDate(g.registeredAt)}
                                   </span>
