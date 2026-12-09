@@ -3195,7 +3195,13 @@ const TbmThesisEvaluationManagement = () => {
       {/* MODAL: DETAIL SCORE & EVALUATION VIEW */}
       {/* ========================================== */}
       {selectedThesis && (() => {
-        const modalScoreInfo = getThesisScoreInfo(selectedThesis);
+        const isTwoStudentsModal = Boolean(
+          selectedThesis.studentCount === 2 && selectedThesis.secondStudentId
+        );
+        const modalScoreInfo = getThesisScoreInfo(selectedThesis, 1);
+        const modalScoreInfo2 = isTwoStudentsModal
+          ? getThesisScoreInfo(selectedThesis, 2)
+          : null;
 
         return (
           <Modal
@@ -3205,7 +3211,7 @@ const TbmThesisEvaluationManagement = () => {
               setSelectedThesis(null);
             }}
             title="Bảng Điểm Chi Tiết & Nhận Xét Đề Tài KLTN"
-            maxWidth="max-w-xl"
+            maxWidth="max-w-2xl"
           >
             <div className="space-y-4 text-xs">
               <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 space-y-2 shadow-2xs">
@@ -3254,97 +3260,207 @@ const TbmThesisEvaluationManagement = () => {
                   </div>
                 )}
 
-              {/* Detailed Scores Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
-                  <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHD (50%)</div>
-                  <div className="text-lg font-black font-mono text-[#123891] mt-1">
-                    {modalScoreInfo.hasHD ? modalScoreInfo.scoreHD : '—'}
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    {selectedThesis.supervisorId?.userId?.fullName || 'Chưa có'}
-                  </div>
-                </div>
+              {isTwoStudentsModal ? (
+                <div className="space-y-3">
+                  {[
+                    {
+                      idx: 1,
+                      student: selectedThesis.studentId,
+                      info: modalScoreInfo,
+                      isReopened: Boolean(selectedThesis.scores?.isStudent1Reopened),
+                    },
+                    {
+                      idx: 2,
+                      student: selectedThesis.secondStudentId,
+                      info: modalScoreInfo2,
+                      isReopened: Boolean(selectedThesis.scores?.isStudent2Reopened),
+                    },
+                  ].map(({ idx, student, info, isReopened }) => {
+                    const isFailed = Boolean(info?.isFailed);
+                    const finalVal = isFailed ? 0 : info?.finalScore;
+                    return (
+                      <div
+                        key={idx}
+                        className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                          isFailed
+                            ? 'bg-rose-50/50 border-rose-200'
+                            : 'bg-blue-50/30 border-blue-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                            <span className="px-2 py-0.5 rounded-md bg-blue-100 text-[#123891] font-mono text-[10.5px]">
+                              SV {idx}
+                            </span>
+                            <span>{student?.userId?.fullName || `Sinh viên ${idx}`}</span>
+                            {student?.studentCode && (
+                              <span className="font-mono font-normal text-[11px] text-slate-400">
+                                ({student.studentCode})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {isFailed && (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-bold">
+                                RỚT (0 điểm)
+                              </span>
+                            )}
+                            {!isFailed && isReopened && (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold">
+                                Đang mở đánh giá
+                              </span>
+                            )}
+                          </div>
+                        </div>
 
-                <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
-                  <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm PB Kín (30%)</div>
-                  <div className="text-lg font-black font-mono text-[#123891] mt-1">
-                    {modalScoreInfo.hasPB1 ? modalScoreInfo.scorePB1 : '—'}
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    {selectedThesis.reviewer1Id?.userId?.fullName || 'GVPB Kín'}
-                  </div>
-                </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center shadow-2xs">
+                            <div className="text-[10px] text-slate-400 font-bold uppercase">GVHD (50%)</div>
+                            <div
+                              className={`text-base font-mono font-bold mt-1 ${
+                                isFailed && Number(info?.scoreHD) === 0 ? 'text-rose-600' : 'text-[#123891]'
+                              }`}
+                            >
+                              {info?.hasHD ? info.scoreHD : (isFailed ? 0 : '—')}
+                            </div>
+                          </div>
 
-                <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
-                  <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHĐ 1 & 2</div>
-                  <div className="text-sm font-bold font-mono text-slate-800 mt-1.5 flex items-center justify-center gap-1.5">
-                    <span>{modalScoreInfo.scoreGVHD1 !== null ? modalScoreInfo.scoreGVHD1 : '—'}</span>
-                    <span className="text-slate-300">/</span>
-                    <span>{modalScoreInfo.scoreGVHD2 !== null ? modalScoreInfo.scoreGVHD2 : '—'}</span>
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    2 thành viên HĐ
-                  </div>
-                </div>
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center shadow-2xs">
+                            <div className="text-[10px] text-slate-400 font-bold uppercase">PB Kín (30%)</div>
+                            <div className="text-base font-mono font-bold text-[#102d7d] mt-1">
+                              {info?.hasPB ? info.scorePB : '—'}
+                            </div>
+                          </div>
 
-                <div className="p-3 rounded-2xl bg-amber-50/50 border border-amber-200 text-center">
-                  <div className="text-[10.5px] text-amber-700 font-bold">Điểm Hội đồng (20%)</div>
-                  <div className="text-lg font-black font-mono text-amber-900 mt-1">
-                    {modalScoreInfo.hasCouncil ? (
-                      modalScoreInfo.scoreCouncil
-                    ) : modalScoreInfo.hasTwoCouncilLecturers && (modalScoreInfo.scoreGVHD1 !== null || modalScoreInfo.scoreGVHD2 !== null) ? (
-                      <span className="text-xs text-amber-600 font-sans block">Chờ GV còn lại</span>
-                    ) : (
-                      '—'
-                    )}
-                  </div>
-                  <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
-                    {modalScoreInfo.assignedCouncil?.name || 'TB Hội đồng'}
-                  </div>
-                </div>
-              </div>
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-center shadow-2xs">
+                            <div className="text-[10px] text-slate-400 font-bold uppercase">Hội đồng (20%)</div>
+                            <div className="text-base font-mono font-bold text-amber-700 mt-1">
+                              {info?.hasCouncil ? info.scoreCouncil : '—'}
+                            </div>
+                          </div>
 
-              {/* Final Score & Result */}
-              <div
-                className={`p-4 rounded-2xl border flex items-center justify-between ${
-                  modalScoreInfo.finalScore !== null
-                    ? modalScoreInfo.finalScore >= 5.0
-                      ? 'bg-emerald-50 border-emerald-200'
-                      : 'bg-rose-50 border-rose-200'
-                    : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div>
-                  <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <span>Điểm Tổng Kết Khóa Luận</span>
-                    {modalScoreInfo.finalScore !== null &&
-                      (modalScoreInfo.finalScore >= 5.0 ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          Đạt
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                          Không đạt
-                        </span>
-                      ))}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Công thức: (GVHD × 0.5) + (PB Kín × 0.3) + (Hội đồng × 0.2)
-                  </div>
+                          <div
+                            className={`p-2.5 rounded-xl border text-center shadow-2xs ${
+                              isFailed
+                                ? 'bg-rose-50 border-rose-200'
+                                : 'bg-emerald-50 border-emerald-200'
+                            }`}
+                          >
+                            <div
+                              className={`text-[10px] font-bold uppercase ${
+                                isFailed ? 'text-rose-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              Tổng kết
+                            </div>
+                            <div
+                              className={`text-base font-mono font-extrabold mt-1 ${
+                                isFailed ? 'text-rose-700' : 'text-emerald-800'
+                              }`}
+                            >
+                              {finalVal !== null && finalVal !== undefined ? `${finalVal} / 10` : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div
-                  className={`text-2xl font-black font-mono ${
-                    modalScoreInfo.finalScore !== null
-                      ? modalScoreInfo.finalScore >= 5.0
-                        ? 'text-emerald-700'
-                        : 'text-rose-700'
-                      : 'text-slate-400'
-                  }`}
-                >
-                  {modalScoreInfo.finalScore ?? '—'}
-                </div>
-              </div>
+              ) : (
+                <>
+                  {/* Detailed Scores Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
+                      <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHD (50%)</div>
+                      <div className="text-lg font-black font-mono text-[#123891] mt-1">
+                        {modalScoreInfo.hasHD ? modalScoreInfo.scoreHD : '—'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        {selectedThesis.supervisorId?.userId?.fullName || 'Chưa có'}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
+                      <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm PB Kín (30%)</div>
+                      <div className="text-lg font-black font-mono text-[#123891] mt-1">
+                        {modalScoreInfo.hasPB1 ? modalScoreInfo.scorePB1 : '—'}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        {selectedThesis.reviewer1Id?.userId?.fullName || 'GVPB Kín'}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-blue-50/50 border border-blue-200 text-center">
+                      <div className="text-[10.5px] text-[#102d7d] font-bold">Điểm GVHĐ 1 & 2</div>
+                      <div className="text-sm font-bold font-mono text-slate-800 mt-1.5 flex items-center justify-center gap-1.5">
+                        <span>{modalScoreInfo.scoreGVHD1 !== null ? modalScoreInfo.scoreGVHD1 : '—'}</span>
+                        <span className="text-slate-300">/</span>
+                        <span>{modalScoreInfo.scoreGVHD2 !== null ? modalScoreInfo.scoreGVHD2 : '—'}</span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        2 thành viên HĐ
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-2xl bg-amber-50/50 border border-amber-200 text-center">
+                      <div className="text-[10.5px] text-amber-700 font-bold">Điểm Hội đồng (20%)</div>
+                      <div className="text-lg font-black font-mono text-amber-900 mt-1">
+                        {modalScoreInfo.hasCouncil ? (
+                          modalScoreInfo.scoreCouncil
+                        ) : modalScoreInfo.hasTwoCouncilLecturers && (modalScoreInfo.scoreGVHD1 !== null || modalScoreInfo.scoreGVHD2 !== null) ? (
+                          <span className="text-xs text-amber-600 font-sans block">Chờ GV còn lại</span>
+                        ) : (
+                          '—'
+                        )}
+                      </div>
+                      <div className="text-[9.5px] text-slate-500 mt-0.5 truncate">
+                        {modalScoreInfo.assignedCouncil?.name || 'TB Hội đồng'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Final Score & Result */}
+                  <div
+                    className={`p-4 rounded-2xl border flex items-center justify-between ${
+                      modalScoreInfo.finalScore !== null
+                        ? modalScoreInfo.finalScore >= 5.0
+                          ? 'bg-emerald-50 border-emerald-200'
+                          : 'bg-rose-50 border-rose-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                        <span>Điểm Tổng Kết Khóa Luận</span>
+                        {modalScoreInfo.finalScore !== null &&
+                          (modalScoreInfo.finalScore >= 5.0 ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              Đạt
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                              Không đạt
+                            </span>
+                          ))}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Công thức: (GVHD × 0.5) + (PB Kín × 0.3) + (Hội đồng × 0.2)
+                      </div>
+                    </div>
+                    <div
+                      className={`text-2xl font-black font-mono ${
+                        modalScoreInfo.finalScore !== null
+                          ? modalScoreInfo.finalScore >= 5.0
+                            ? 'text-emerald-700'
+                            : 'text-rose-700'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {modalScoreInfo.finalScore ?? '—'}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Comments */}
               <div className="space-y-2">
