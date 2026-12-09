@@ -33,6 +33,32 @@ export const endOfDayVN = (dateInput) => {
 };
 
 /**
+ * Chuẩn hóa mốc bắt đầu (registrationStart):
+ * - Nếu lưu dạng date-only 00:00:00.000Z (UTC midnight) -> lấy đầu ngày dương lịch đó theo +07:00 (00:00:00.000+07:00)
+ * - Nếu lưu dạng 00:00:00.000+07:00 (VN midnight) -> giữ nguyên đầu ngày đó theo +07:00
+ * - Nếu đã có giờ cụ thể -> giữ nguyên mốc giờ chính xác
+ */
+export const normalizeStartBoundaryVN = (dateInput) => {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) return null;
+
+  const isUtcMidnight =
+    d.getUTCHours() === 0 &&
+    d.getUTCMinutes() === 0 &&
+    d.getUTCSeconds() === 0 &&
+    d.getUTCMilliseconds() === 0;
+
+  if (isUtcMidnight) {
+    return new Date(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0) -
+        VN_OFFSET_MS,
+    );
+  }
+
+  return d;
+};
+
+/**
  * Chuẩn hóa mốc kết thúc (registrationEnd / deadline):
  * - Nếu lưu dạng date-only 00:00:00.000Z (UTC midnight) -> lấy cuối ngày đó theo +07:00
  * - Nếu lưu dạng 00:00:00.000+07:00 (VN midnight) -> lấy cuối ngày đó theo +07:00
@@ -69,5 +95,6 @@ export default {
   getVNDateParts,
   startOfDayVN,
   endOfDayVN,
+  normalizeStartBoundaryVN,
   normalizeEndBoundaryVN,
 };

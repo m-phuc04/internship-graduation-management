@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import thesisApi from '../../api/thesisApi';
 import { useToast } from '../../context/ToastContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
-import { formatDateVN, formatFullDateVN } from '../../utils/dateUtils';
+import { formatDateVN, formatFullDateVN, getThesisRegistrationWindowStatus } from '../../utils/dateUtils';
 import { formatTopicTitle } from '../../utils/textUtils';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
@@ -28,19 +28,13 @@ const RegisterThesisPage = () => {
   const profileSeqRef = useRef(0);
   const topicsSeqRef = useRef(0);
 
-  // Registration Window & Lock calculation
+  // Registration Window & Lock calculation (đồng bộ theo múi giờ Asia/Ho_Chi_Minh)
+  const thesisWindow = getThesisRegistrationWindowStatus(currentTerm);
   const isRegistrationLocked = Boolean(currentTerm?.thesis?.isRegistrationLocked);
-  const regStart = currentTerm?.thesis?.registrationStart ? new Date(currentTerm.thesis.registrationStart) : null;
-  const regEnd = currentTerm?.thesis?.registrationEnd ? new Date(currentTerm.thesis.registrationEnd) : null;
-  if (regEnd) {
-    if (regEnd.getHours() === 0 && regEnd.getMinutes() === 0 && regEnd.getSeconds() === 0 && regEnd.getMilliseconds() === 0) {
-      regEnd.setHours(23, 59, 59, 999);
-    }
-  }
-
-  const now = new Date();
-  const isBeforeStart = regStart && now < regStart;
-  const isPastEnd = regEnd && now > regEnd;
+  const regStart = thesisWindow.start;
+  const regEnd = thesisWindow.end;
+  const isBeforeStart = thesisWindow.isBeforeStart;
+  const isPastEnd = thesisWindow.isPastEnd;
   const isClosedOrLocked = isRegistrationLocked || isBeforeStart || isPastEnd;
 
   const getLockReason = () => {

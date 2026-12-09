@@ -394,11 +394,11 @@ router.patch(
   thesisController.markStudentFail,
 );
 
-// Giảng viên (GVHD / GVPB / Hội đồng được phân công) & TBM: Hủy đánh dấu không đạt / Mở lại đánh giá cho sinh viên
+// CHỈ TBM: Bỏ đánh dấu rớt / Mở lại đánh giá cho sinh viên (trên tất cả đề tài)
 router.patch(
   "/:id/unfail-student",
   authMiddleware,
-  authorizeRoles("LECTURER", "TBM"),
+  authorizeRoles("TBM"),
   thesisController.unmarkStudentFail,
 );
 

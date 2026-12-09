@@ -11,6 +11,8 @@ import * as XLSX from "xlsx";
 import AppError from "../utils/AppError.js";
 import emailService from "./emailService.js";
 import emailSettingService from "./emailSettingService.js";
+import studentImportJobService from "./studentImportJobService.js";
+import { hashPasswordsInParallel } from "../workers/bcryptWorker.js";
 import { escapeRegex } from "../utils/regexUtils.js";
 
 const VALID_PERMISSIONS = ["GVHD", "GVPB_KIN", "GVPB_HOIDONG"];
@@ -798,183 +800,31 @@ const previewStudentExcel = async (fileBuffer) => {
 
 /**
  * Xác nhận tạo tài khoản sinh viên từ các dòng hợp lệ và gửi thông tin đăng nhập qua Email
+ * Sử dụng kiến trúc Job bền vững, xử lý batch DB (chống User mồ côi), băm mật khẩu song song
+ * và gửi email theo hàng đợi giới hạn đồng thời qua SMTP Pool.
  */
-const importStudentExcel = async (validRows, adminUser, req = null) => {
-  if (!Array.isArray(validRows) || validRows.length === 0) {
-    throw new AppError("Không có danh sách dữ liệu hợp lệ để tạo tài khoản", 400);
-  }
-
-  let createdCount = 0;
-  let emailSuccessCount = 0;
-  let emailFailCount = 0;
-  let skippedCount = 0;
-  const createdStudents = [];
-  const failedEmailStudents = [];
-  const errorsList = [];
-
-  const canSendEmail = await emailSettingService.isEmailTypeEnabled("importStudentExcel");
-
-  for (const row of validRows) {
-    const mssv = (row.mssv || row.studentCode || "").trim();
-    const fullName = (row.fullName || "").trim();
-    const email = (row.email || "").trim().toLowerCase();
-    const className = (row.className || "").trim();
-
-    // Bỏ qua nếu thiếu trường bắt buộc
-    if (!mssv || !fullName || !email || !className) {
-      skippedCount++;
-      continue;
-    }
-
-    try {
-      // Kiểm tra lại database ngay trước khi tạo để tránh race condition
-      const [existingUser, existingStudent] = await Promise.all([
-        User.findOne({ $or: [{ code: mssv }, { email }] }),
-        Student.findOne({ studentCode: mssv }),
-      ]);
-
-      if (existingUser || existingStudent) {
-        skippedCount++;
-        continue;
-      }
-
-      // 1. Tạo mật khẩu ngẫu nhiên riêng biệt cho từng sinh viên (8 ký tự mạnh)
-      const plainPassword = generateSecurePassword(8);
-      const hashedPassword = await bcrypt.hash(plainPassword, 12);
-
-      // 2. Tạo tài khoản User (role: STUDENT, mustChangePassword: true)
-      const newUser = await User.create({
-        fullName,
-        code: mssv,
-        email,
-        password: hashedPassword,
-        role: "STUDENT",
-        mustChangePassword: true,
-        isActive: true,
-      });
-
-      // 3. Khởi tạo hồ sơ Sinh viên liên kết
-      await Student.create({
-        userId: newUser._id,
-        studentCode: mssv,
-        className,
-        major: "Công nghệ Thông tin",
-        prerequisiteCompleted: true,
-        internshipRegistered: false,
-        thesisRegistered: false,
-        isActive: true,
-      });
-
-      createdCount++;
-
-      if (!canSendEmail) {
-        createdStudents.push({
-          mssv,
-          fullName,
-          email,
-          className,
-          emailSent: false,
-          emailDisabled: true,
-          password: plainPassword,
-        });
-      } else {
-        // 4. Gửi email thông tin tài khoản cho sinh viên qua SMTP
-        let emailRes = null;
-        try {
-          emailRes = await emailService.sendAccountCreationEmail({
-            to: email,
-            recipientName: fullName,
-            studentCode: mssv,
-            password: plainPassword,
-            className,
-          });
-        } catch (mailErr) {
-          emailRes = { success: false, error: mailErr.message };
-        }
-
-        if (emailRes && emailRes.success) {
-          emailSuccessCount++;
-          createdStudents.push({
-            mssv,
-            fullName,
-            email,
-            className,
-            emailSent: true,
-            emailDisabled: false,
-            password: plainPassword,
-          });
-        } else {
-          emailFailCount++;
-          const errMsg = emailRes?.error || "Máy chủ SMTP không tiếp nhận email";
-          failedEmailStudents.push({
-            mssv,
-            fullName,
-            email,
-            className,
-            emailSent: false,
-            emailDisabled: false,
-            error: errMsg,
-            password: plainPassword,
-          });
-          createdStudents.push({
-            mssv,
-            fullName,
-            email,
-            className,
-            emailSent: false,
-            emailDisabled: false,
-            emailError: errMsg,
-            password: plainPassword,
-          });
-        }
-      }
-    } catch (err) {
-      console.error(`[ImportExcel] Lỗi khi tạo tài khoản cho sinh viên ${mssv}:`, err.message);
-      errorsList.push({ mssv, error: err.message });
-      skippedCount++;
-    }
-  }
-
-  // Ghi nhật ký hệ thống (TUYỆT ĐỐI KHÔNG lưu mật khẩu vào log)
-  if (adminUser) {
-    const isSuccess = createdCount > 0;
-    await logActivity(req, {
-      userId: adminUser._id || adminUser.userId || adminUser,
-      role: adminUser.role || "ADMIN",
-      action: "Import sinh viên Excel",
-      module: "USER",
-      description: canSendEmail
-        ? `Quản trị viên đã import: Tạo thành công ${createdCount} tài khoản (SMTP tiếp nhận email: ${emailSuccessCount} thành công, ${emailFailCount} thất bại). Bỏ qua ${skippedCount} dòng.`
-        : `Quản trị viên đã import: Tạo thành công ${createdCount} tài khoản (Email tự động đang tắt theo cấu hình hệ thống). Bỏ qua ${skippedCount} dòng.`,
-      status: isSuccess ? "SUCCESS" : "FAILED",
-      errorMessage: errorsList.length > 0 ? `Có ${errorsList.length} lỗi khi import` : null,
-    });
-  }
-
-  return {
-    success: true,
-    message: canSendEmail
-      ? `Đã tạo thành công ${createdCount} tài khoản sinh viên (Máy chủ SMTP đã tiếp nhận ${emailSuccessCount} email, ${emailFailCount} email gửi thất bại). Bỏ qua ${skippedCount} dòng đã tồn tại hoặc không hợp lệ.`
-      : `Đã tạo thành công ${createdCount} tài khoản sinh viên (Tính năng gửi email đang tắt theo Cấu hình hệ thống). Bỏ qua ${skippedCount} dòng đã tồn tại hoặc không hợp lệ.`,
-    summary: {
-      totalRequested: validRows.length,
-      created: createdCount,
-      emailSuccess: emailSuccessCount,
-      emailFailed: emailFailCount,
-      emailDisabled: !canSendEmail,
-      skipped: skippedCount,
-      errorsCount: errorsList.length,
-    },
-    createdStudents,
-    failedEmails: failedEmailStudents,
-    errors: errorsList,
-  };
+const importStudentExcel = async (validRows, adminUser, req = null, options = {}) => {
+  return await studentImportJobService.createAndRunImportJob({
+    validRows,
+    adminUser,
+    req,
+    idempotencyKey: options.idempotencyKey || null,
+    waitForCompletion: !options.asyncMode,
+  });
 };
 
 /**
- * Gửi lại thông tin đăng nhập qua Email cho sinh viên (khi gửi lần đầu thất bại hoặc cần cấp lại)
+ * Lấy trạng thái tiến trình thực tế của Import Job
  */
-const resendStudentCredentials = async ({ mssv, mssvs }, adminUser, req = null) => {
+const getImportStudentJobStatus = async (jobId, reqUser) => {
+  return await studentImportJobService.getImportJobStatus(jobId, reqUser);
+};
+
+/**
+ * Gửi lại thông tin đăng nhập qua Email cho sinh viên (khi quản trị viên chủ động bấm Gửi lại)
+ * Tuân thủ nghiệp vụ hiện tại: chỉ cấp lại mật khẩu mới khi có thao tác chủ động gửi lại.
+ */
+const resendStudentCredentials = async ({ mssv, mssvs, jobId = null }, adminUser, req = null) => {
   const codes = [];
   if (mssv) codes.push(String(mssv).trim());
   if (Array.isArray(mssvs)) {
@@ -990,81 +840,150 @@ const resendStudentCredentials = async ({ mssv, mssvs }, adminUser, req = null) 
 
   let successCount = 0;
   let failCount = 0;
-  const results = [];
+  const results = new Array(codes.length);
 
-  const canSendEmail = await emailSettingService.isEmailTypeEnabled("importStudentExcel");
+  const [canSendEmail, users, students] = await Promise.all([
+    emailSettingService.isEmailTypeEnabled("importStudentExcel"),
+    User.find({ code: { $in: codes }, role: "STUDENT" }),
+    Student.find({ studentCode: { $in: codes } }).select("studentCode className").lean(),
+  ]);
 
-  for (const code of codes) {
-    try {
-      const user = await User.findOne({ code, role: "STUDENT" });
-      if (!user) {
-        failCount++;
-        results.push({ mssv: code, success: false, error: "Không tìm thấy tài khoản sinh viên" });
-        continue;
-      }
+  const userByCode = new Map(users.map((u) => [u.code, u]));
+  const studentByCode = new Map(students.map((s) => [s.studentCode, s]));
 
-      const student = await Student.findOne({ studentCode: code });
+  // 1. Lọc các tài khoản tồn tại và sinh mật khẩu mới (chỉ cho các MSSV được yêu cầu gửi lại)
+  const validEntries = [];
+  const hashInputs = [];
 
-      // Sinh mật khẩu mới an toàn 8 ký tự
-      const newPlainPassword = generateSecurePassword(8);
-      const hashedPassword = await bcrypt.hash(newPlainPassword, 12);
-
-      // Cập nhật User và thu hồi token cũ
-      user.password = hashedPassword;
-      user.mustChangePassword = true;
-      user.refreshToken = null;
-      await user.save();
-
-      if (!canSendEmail) {
-        results.push({
-          mssv: code,
-          fullName: user.fullName,
-          email: user.email,
-          success: true,
-          emailSent: false,
-          emailDisabled: true,
-          error: "Tính năng gửi email đang bị tắt trong Cấu hình Email hệ thống",
-          newPassword: newPlainPassword,
-        });
-        continue;
-      }
-
-      // Gửi email mới
-      const emailRes = await emailService.sendAccountCreationEmail({
-        to: user.email,
-        recipientName: user.fullName,
-        studentCode: code,
-        password: newPlainPassword,
-        className: student?.className || "—",
-      });
-
-      if (emailRes && emailRes.success) {
-        successCount++;
-        results.push({
-          mssv: code,
-          fullName: user.fullName,
-          email: user.email,
-          success: true,
-          emailSent: true,
-          newPassword: newPlainPassword,
-        });
-      } else {
-        failCount++;
-        const errMsg = emailRes?.error || "Máy chủ SMTP không tiếp nhận email";
-        results.push({
-          mssv: code,
-          fullName: user.fullName,
-          email: user.email,
-          success: false,
-          emailSent: false,
-          error: errMsg,
-          newPassword: newPlainPassword,
-        });
-      }
-    } catch (err) {
+  for (let idx = 0; idx < codes.length; idx++) {
+    const code = codes[idx];
+    const user = userByCode.get(code);
+    if (!user) {
       failCount++;
-      results.push({ mssv: code, success: false, error: err.message });
+      results[idx] = {
+        mssv: code,
+        success: false,
+        emailSent: false,
+        error: "Không tìm thấy tài khoản sinh viên",
+        emailError: "Không tìm thấy tài khoản sinh viên",
+      };
+      continue;
     }
+
+    const newPlainPassword = generateSecurePassword(8);
+    validEntries.push({
+      idx,
+      code,
+      user,
+      student: studentByCode.get(code) || null,
+      newPlainPassword,
+    });
+    hashInputs.push({ id: String(idx), password: newPlainPassword });
+  }
+
+  // 2. Băm mật khẩu song song bằng worker_threads (giữ nguyên bcrypt cost 12)
+  const hashedMap = await hashPasswordsInParallel(hashInputs, 12);
+
+  // 3. Cập nhật mật khẩu mới vào DB theo batch (thu hồi refreshToken cũ, bắt buộc đổi mật khẩu)
+  if (validEntries.length > 0) {
+    const bulkOps = validEntries.map((entry) => ({
+      updateOne: {
+        filter: { _id: entry.user._id },
+        update: {
+          $set: {
+            password: hashedMap.get(String(entry.idx)),
+            mustChangePassword: true,
+            refreshToken: null,
+          },
+        },
+      },
+    }));
+    await User.bulkWrite(bulkOps, { ordered: false });
+  }
+
+  // 4. Gửi email theo hàng đợi giới hạn đồng thời (concurrency = 3)
+  if (!canSendEmail) {
+    for (const entry of validEntries) {
+      results[entry.idx] = {
+        mssv: entry.code,
+        fullName: entry.user.fullName,
+        email: entry.user.email,
+        success: true,
+        emailSent: false,
+        emailDisabled: true,
+        error: "Tính năng gửi email đang bị tắt trong Cấu hình Email hệ thống",
+        emailError: "Tính năng gửi email đang bị tắt trong Cấu hình Email hệ thống",
+        newPassword: entry.newPlainPassword,
+      };
+    }
+  } else if (validEntries.length > 0) {
+    const concurrency = Math.max(1, Math.min(3, validEntries.length));
+    let cursor = 0;
+
+    const runWorker = async () => {
+      while (true) {
+        const pos = cursor;
+        cursor += 1;
+        if (pos >= validEntries.length) break;
+
+        const entry = validEntries[pos];
+        try {
+          const emailRes = await emailService.sendAccountCreationEmail({
+            to: entry.user.email,
+            recipientName: entry.user.fullName,
+            studentCode: entry.code,
+            password: entry.newPlainPassword,
+            className: entry.student?.className || "—",
+            skipSettingsCheck: true,
+            retryOnTransient: true,
+            maxRetries: 2,
+          });
+
+          if (emailRes && emailRes.success) {
+            successCount++;
+            results[entry.idx] = {
+              mssv: entry.code,
+              fullName: entry.user.fullName,
+              email: entry.user.email,
+              success: true,
+              emailSent: true,
+              newPassword: entry.newPlainPassword,
+            };
+          } else {
+            failCount++;
+            const errMsg = emailRes?.error || "Máy chủ SMTP không tiếp nhận email";
+            results[entry.idx] = {
+              mssv: entry.code,
+              fullName: entry.user.fullName,
+              email: entry.user.email,
+              success: false,
+              emailSent: false,
+              error: errMsg,
+              emailError: errMsg,
+              newPassword: entry.newPlainPassword,
+            };
+          }
+        } catch (err) {
+          failCount++;
+          results[entry.idx] = {
+            mssv: entry.code,
+            fullName: entry.user.fullName,
+            email: entry.user.email,
+            success: false,
+            emailSent: false,
+            error: err.message,
+            emailError: err.message,
+          };
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+  }
+
+  // Đồng bộ trạng thái gửi lại vào Import Job (nếu có jobId)
+  if (jobId) {
+    await studentImportJobService.syncResendResultsToJob(jobId, results).catch(() => {});
   }
 
   if (adminUser) {
@@ -1227,6 +1146,7 @@ export default {
   generateExcelTemplate,
   previewStudentExcel,
   importStudentExcel,
+  getImportStudentJobStatus,
   resendStudentCredentials,
   getSystemLogs,
 };

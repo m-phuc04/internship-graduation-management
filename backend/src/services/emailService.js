@@ -16,6 +16,65 @@ const escapeHtml = (value) =>
  */
 let transporter = null;
 
+const parsePositiveInt = (val, fallback) => {
+  const num = Number.parseInt(val, 10);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+};
+
+const TRANSIENT_SMTP_ERROR_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "EPIPE",
+  "ESOCKET",
+  "ECONNECTION",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+]);
+
+/**
+ * Xác định lỗi SMTP/mạng có phải lỗi tạm thời (chưa tiếp nhận thư) hay không.
+ * Chỉ retry khi SMTP chưa xác nhận tiếp nhận (lỗi mạng hoặc mã phản hồi 4xx).
+ * Không retry khi lỗi vĩnh viễn (5xx, sai địa chỉ, sai thông tin xác thực...).
+ */
+export const isTransientSmtpError = (err) => {
+  if (!err) return false;
+  if (err.code && TRANSIENT_SMTP_ERROR_CODES.has(String(err.code).toUpperCase())) {
+    return true;
+  }
+  const responseCode = Number(err.responseCode);
+  if (Number.isFinite(responseCode) && responseCode >= 400 && responseCode < 500) {
+    return true;
+  }
+  return false;
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const sendMailWithTransientRetry = async (
+  activeTransporter,
+  mailOptions,
+  { maxRetries = 2, baseDelayMs = 1000 } = {}
+) => {
+  let attempt = 0;
+  while (true) {
+    try {
+      const info = await activeTransporter.sendMail(mailOptions);
+      return { info, attempts: attempt + 1 };
+    } catch (err) {
+      if (attempt < maxRetries && isTransientSmtpError(err)) {
+        attempt += 1;
+        const delayMs = baseDelayMs * attempt;
+        console.warn(
+          `[EmailService] Transient SMTP error for ${mailOptions.to} (attempt ${attempt}/${maxRetries}, code=${err.code || err.responseCode}): ${err.message}. Retrying in ${delayMs}ms...`
+        );
+        await sleep(delayMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+};
+
 const getTransporter = () => {
   if (transporter) return transporter;
 
@@ -29,7 +88,19 @@ const getTransporter = () => {
 
   if (SMTP_HOST && SMTP_USER && SMTP_PASS) {
     try {
+      const maxConnections = parsePositiveInt(process.env.SMTP_MAX_CONNECTIONS, 3);
+      const maxMessages = parsePositiveInt(process.env.SMTP_MAX_MESSAGES, 100);
+      const rateLimit = parsePositiveInt(process.env.SMTP_RATE_LIMIT, 5);
+
       transporter = nodemailer.createTransport({
+        pool: true,
+        maxConnections,
+        maxMessages,
+        rateDelta: 1000,
+        rateLimit,
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 30000,
         host: SMTP_HOST,
         port: Number(SMTP_PORT) || 587,
         secure: SMTP_SECURE === "true" || SMTP_PORT === "465",
@@ -41,7 +112,9 @@ const getTransporter = () => {
           rejectUnauthorized: process.env.SMTP_REJECT_UNAUTHORIZED !== "false",
         },
       });
-      console.log(`[EmailService] SMTP Transporter configured for: ${SMTP_USER}@${SMTP_HOST}`);
+      console.log(
+        `[EmailService] Pooled SMTP Transporter configured for: ${SMTP_USER}@${SMTP_HOST} (maxConnections=${maxConnections}, rateLimit=${rateLimit}/s)`
+      );
     } catch (err) {
       console.warn("[EmailService] Failed to initialize SMTP Transporter:", err.message);
       transporter = null;
@@ -434,13 +507,18 @@ export const sendAccountCreationEmail = async ({
   password,
   className,
   role = "STUDENT",
+  skipSettingsCheck = false,
+  retryOnTransient = false,
+  maxRetries = 2,
 }) => {
   if (!to || !password) return { success: false, reason: "Missing parameters" };
 
-  // Bảo vệ đa tầng: Kiểm tra công tắc tổng hệ thống
-  const settings = await emailSettingService.getEmailSettings().catch(() => null);
-  if (settings && !settings.isMasterEnabled) {
-    return { success: false, disabled: true, error: "Hệ thống đang tạm tắt toàn bộ email theo cấu hình của Quản trị viên." };
+  // Bảo vệ đa tầng: Kiểm tra công tắc tổng hệ thống (trừ khi caller đã kiểm tra ở đầu batch)
+  if (!skipSettingsCheck) {
+    const settings = await emailSettingService.getEmailSettings().catch(() => null);
+    if (settings && !settings.isMasterEnabled) {
+      return { success: false, disabled: true, error: "Hệ thống đang tạm tắt toàn bộ email theo cấu hình của Quản trị viên." };
+    }
   }
 
   const isStaff = role === "LECTURER" || role === "TBM";
@@ -518,13 +596,16 @@ Thời gian: ${sentTimeStr}
   try {
     const activeTransporter = getTransporter();
     if (activeTransporter) {
-      const info = await activeTransporter.sendMail({
+      const mailOptions = {
         from: fromAddress,
         to: targetEmail,
         subject: `[Cổng thông tin TTDN & KLTN] Thông tin tài khoản ${roleTitle}`,
         text: textContent,
         html: htmlContent,
-      });
+      };
+      const info = retryOnTransient
+        ? (await sendMailWithTransientRetry(activeTransporter, mailOptions, { maxRetries })).info
+        : await activeTransporter.sendMail(mailOptions);
       console.log(`[EmailService] Account creation email accepted by SMTP for ${targetEmail} (MessageId: ${info?.messageId})`);
       return { success: true, messageId: info?.messageId };
     } else {
@@ -533,7 +614,7 @@ Thời gian: ${sentTimeStr}
     }
   } catch (err) {
     console.error(`[EmailService] Failed to send account creation email to ${targetEmail}:`, err.message);
-    return { success: false, error: err.message };
+    return { success: false, error: err.message, transient: isTransientSmtpError(err) };
   }
 };
 
@@ -690,4 +771,5 @@ export default {
   sendPasswordResetEmail,
   sendAccountCreationEmail,
   sendStudentRegistrationEmail,
+  isTransientSmtpError,
 };

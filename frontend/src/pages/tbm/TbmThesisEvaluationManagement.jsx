@@ -4,6 +4,7 @@ import thesisDocumentApi from '../../api/thesisDocumentApi';
 import councilApi from '../../api/councilApi';
 import { downloadSecuredFile, openSecuredFile } from '../../utils/fileUrlHelper';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import { useAcademicTerm } from '../../context/AcademicTermContext';
 import SearchInput from '../../components/common/SearchInput';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
@@ -15,6 +16,7 @@ import HideScoresModal from '../../components/thesis/HideScoresModal';
 import ThesisDetailModal from '../../components/thesis/ThesisDetailModal';
 import ThesisTimelineModal from '../../components/thesis/ThesisTimelineModal';
 import TbmThesisGradingModal from '../../components/thesis/TbmThesisGradingModal';
+import { getThesisRegistrationWindowStatus } from '../../utils/dateUtils';
 
 import {
   Award,
@@ -75,6 +77,8 @@ const TbmThesisEvaluationManagement = () => {
   const isTermActive = selectedTermId === 'ALL' ? currentTerm?.status === 'ACTIVE' : selectedTermObj?.status === 'ACTIVE';
   const isSelectedTermClosed = Boolean(selectedTermObj && selectedTermObj.status === 'CLOSED');
   const { showToast } = useToast();
+  const { user } = useAuth();
+  const isTbmUser = user?.role === 'TBM';
 
   // TBM Grading / Publish / Adjust Modal
   const [gradingModalOpen, setGradingModalOpen] = useState(false);
@@ -195,11 +199,13 @@ const TbmThesisEvaluationManagement = () => {
   const [unfailing, setUnfailing] = useState(false);
 
   const handleRequestUnfailStudent = (thesis, studentIndex, studentName) => {
+    if (!isTbmUser) return;
     setUnfailTarget({ thesis, studentIndex, studentName });
     setUnfailDialogOpen(true);
   };
 
   const handleConfirmUnfailStudent = async () => {
+    if (!isTbmUser) return;
     if (!unfailTarget.thesis || !unfailTarget.studentIndex) return;
     setUnfailing(true);
     try {
@@ -275,18 +281,17 @@ const TbmThesisEvaluationManagement = () => {
 
       // 1. GVHD (Supervisor) Score
       let scoreHD = null;
+      const isTwoStudentThesis = Boolean(item.studentCount === 2 && item.secondStudentId);
       if (studentIndex === 2) {
         scoreHD =
           s.student2SupervisorScore !== null && s.student2SupervisorScore !== undefined
             ? s.student2SupervisorScore
-            : s.supervisorScore !== null && s.supervisorScore !== undefined
-            ? s.supervisorScore
             : null;
       } else {
         scoreHD =
           s.student1SupervisorScore !== null && s.student1SupervisorScore !== undefined
             ? s.student1SupervisorScore
-            : s.supervisorScore !== null && s.supervisorScore !== undefined
+            : !isTwoStudentThesis && s.supervisorScore !== null && s.supervisorScore !== undefined
             ? s.supervisorScore
             : null;
       }
@@ -301,7 +306,6 @@ const TbmThesisEvaluationManagement = () => {
         (Array.isArray(item.reviewers) && item.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
       );
 
-      const isTwoStudentThesis = Boolean(item.studentCount === 2 && item.secondStudentId);
       let sPB1 = null;
       let sPB2 = null;
 
@@ -354,27 +358,25 @@ const TbmThesisEvaluationManagement = () => {
       const councilId = thesisCouncilMap ? thesisCouncilMap[item._id] : null;
       const assignedCouncil = councilId && councilsMap ? councilsMap[councilId] : null;
 
-      const councilScores = Array.isArray(s.councilLecturerScores)
-        ? s.councilLecturerScores.filter((e) => {
-            if (!e) return false;
-            if (studentIndex === 2) {
-              return (e.student2Score !== null && e.student2Score !== undefined) || e.score !== null;
-            }
-            return (e.student1Score !== null && e.student1Score !== undefined) || e.score !== null;
-          })
-        : [];
-
       const getEntryScore = (entry) => {
         if (!entry) return null;
         if (studentIndex === 2) {
           return entry.student2Score !== null && entry.student2Score !== undefined
             ? entry.student2Score
-            : entry.score ?? null;
+            : null;
         }
         return entry.student1Score !== null && entry.student1Score !== undefined
           ? entry.student1Score
-          : entry.score ?? null;
+          : (!isTwoStudentThesis ? (entry.score ?? null) : null);
       };
+
+      const councilScores = Array.isArray(s.councilLecturerScores)
+        ? s.councilLecturerScores.filter((e) => {
+            if (!e) return false;
+            const val = getEntryScore(e);
+            return val !== null && val !== undefined && !isNaN(val);
+          })
+        : [];
 
       let scoreGVHD1 = null;
       let scoreGVHD2 = null;
@@ -400,19 +402,17 @@ const TbmThesisEvaluationManagement = () => {
         scoreGVHD2 = councilScores.length > 1 ? getEntryScore(councilScores[1]) : null;
       }
 
-      // Điểm Hội Đồng (20%): Tính khi có đủ cả 2 giảng viên hội đồng
+      // Điểm Hội Đồng (20%): Tính trung bình tất cả giảng viên hội đồng đã chấm cho sinh viên này (Poster 2 GV / Oral 3 GV, yêu cầu >= 2 GV)
       let scoreCouncil = null;
-      if (
-        scoreGVHD1 !== null &&
-        scoreGVHD1 !== undefined &&
-        !isNaN(scoreGVHD1) &&
-        scoreGVHD2 !== null &&
-        scoreGVHD2 !== undefined &&
-        !isNaN(scoreGVHD2)
-      ) {
-        scoreCouncil = Number(((Number(scoreGVHD1) + Number(scoreGVHD2)) / 2).toFixed(2));
+      if (councilScores.length >= 2) {
+        const validVals = councilScores.map((e) => Number(getEntryScore(e))).filter((v) => !isNaN(v));
+        if (validVals.length >= 2) {
+          scoreCouncil = Number((validVals.reduce((acc, v) => acc + v, 0) / validVals.length).toFixed(2));
+        }
       } else {
-        const directCouncil = studentIndex === 2 ? (s.student2CouncilScore ?? s.councilScore) : (s.student1CouncilScore ?? s.councilScore);
+        const directCouncil = studentIndex === 2
+          ? s.student2CouncilScore
+          : (s.student1CouncilScore ?? (!isTwoStudentThesis ? s.councilScore : null));
         if (directCouncil !== null && directCouncil !== undefined && !isNaN(directCouncil)) {
           scoreCouncil = Number(Number(directCouncil).toFixed(2));
         } else {
@@ -1202,24 +1202,19 @@ const TbmThesisEvaluationManagement = () => {
 
   const [timelineModalOpen, setTimelineModalOpen] = useState(false);
 
-  // Get KLTN Window Badge for current term
+  // Get KLTN Window Badge for current term (đồng bộ theo múi giờ Asia/Ho_Chi_Minh)
   const getThesisWindowBadge = () => {
-    if (currentTerm?.thesis?.isRegistrationLocked) {
+    const windowState = getThesisRegistrationWindowStatus(currentTerm);
+    if (windowState.status === 'LOCKED') {
       return { text: 'Đã khóa', color: 'bg-rose-100 text-rose-800', isLocked: true };
     }
-    if (!currentTerm?.thesis?.registrationStart && !currentTerm?.thesis?.registrationEnd) {
+    if (windowState.status === 'UNRESTRICTED') {
       return { text: 'Mở tự do', color: 'bg-slate-100 text-slate-700', isLocked: false };
     }
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    const start = currentTerm?.thesis?.registrationStart ? new Date(currentTerm.thesis.registrationStart) : null;
-    const end = currentTerm?.thesis?.registrationEnd ? new Date(currentTerm.thesis.registrationEnd) : null;
-    if (end) end.setHours(23, 59, 59, 999);
-
-    if (start && now < start) {
+    if (windowState.status === 'UPCOMING') {
       return { text: 'Sắp mở', color: 'bg-amber-100 text-amber-800', isLocked: false };
     }
-    if (end && now > end) {
+    if (windowState.status === 'CLOSED') {
       return { text: 'Hết hạn', color: 'bg-rose-100 text-rose-800', isLocked: true };
     }
     return { text: 'Đang mở', color: 'bg-emerald-100 text-emerald-800', isLocked: false };
@@ -1889,7 +1884,12 @@ const TbmThesisEvaluationManagement = () => {
                                 <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                                 <span>Không đạt</span>
                               </span>
-                              {!isCompleted && isTermActive && (
+                              {isTbmUser &&
+                                info.isManuallyFailed &&
+                                !isCompleted &&
+                                isTermActive &&
+                                !item.publishedScores?.finalScore &&
+                                item.studentScoreStatus?.[studentIndex === 2 ? 'student2' : 'student1']?.status !== 'PUBLISHED' && (
                                 <button
                                   type="button"
                                   onClick={() => handleRequestUnfailStudent(item, studentIndex, studentName || `Sinh viên ${studentIndex}`)}
@@ -2385,7 +2385,12 @@ const TbmThesisEvaluationManagement = () => {
                               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                               <span>Không đạt</span>
                             </span>
-                            {!isCompleted && isTermActive && (
+                            {isTbmUser &&
+                              info.isManuallyFailed &&
+                              !isCompleted &&
+                              isTermActive &&
+                              !item.publishedScores?.finalScore &&
+                              item.studentScoreStatus?.[studentIndex === 2 ? 'student2' : 'student1']?.status !== 'PUBLISHED' && (
                               <button
                                 type="button"
                                 onClick={() => handleRequestUnfailStudent(item, studentIndex, studentName || `Sinh viên ${studentIndex}`)}

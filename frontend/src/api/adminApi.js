@@ -42,8 +42,17 @@ const adminApi = {
     return response;
   },
 
-  confirmImportStudents: async (validRows) => {
-    const response = await axiosClient.post('/admin/students/import-confirm', { validRows });
+  confirmImportStudents: async (validRows, options = {}) => {
+    const response = await axiosClient.post('/admin/students/import-confirm', {
+      validRows,
+      idempotencyKey: options.idempotencyKey || undefined,
+      asyncMode: options.asyncMode !== undefined ? Boolean(options.asyncMode) : true,
+    });
+    return response;
+  },
+
+  getImportJobStatus: async (jobId) => {
+    const response = await axiosClient.get(`/admin/students/import-jobs/${jobId}`);
     return response;
   },
 

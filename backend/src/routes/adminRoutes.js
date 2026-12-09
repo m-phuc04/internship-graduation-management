@@ -31,6 +31,7 @@ router.post(
   adminController.previewStudentExcel
 );
 router.post("/students/import-confirm", authorizeRoles("ADMIN", "TBM"), adminController.importStudentExcel);
+router.get("/students/import-jobs/:jobId", authorizeRoles("ADMIN", "TBM"), adminController.getImportStudentJobStatus);
 router.post("/students/resend-credentials", authorizeRoles("ADMIN", "TBM"), adminController.resendStudentCredentials);
 
 // Nhật ký hoạt động hệ thống

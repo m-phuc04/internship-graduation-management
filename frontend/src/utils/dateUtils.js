@@ -395,3 +395,47 @@ export const getInternshipRegistrationWindowStatus = (termOrCfg, checkDate = new
   };
 };
 
+/**
+ * Xác định trạng thái cổng đăng ký Khóa luận Tốt nghiệp (KLTN) theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, +07:00).
+ * - Nếu bị khóa thủ công bởi TBM: status = 'LOCKED' ("Đã khóa")
+ * - Chưa cấu hình cả ngày bắt đầu và ngày kết thúc: status = 'UNRESTRICTED' ("Mở tự do")
+ * - Trước ngày bắt đầu (00:00:00+07:00): status = 'UPCOMING' ("Sắp mở")
+ * - Trong khoảng [ngày bắt đầu 00:00:00+07:00, ngày kết thúc 23:59:59.999+07:00]: status = 'OPEN' ("Đang mở")
+ * - Sau ngày kết thúc (23:59:59.999+07:00): status = 'CLOSED' ("Hết hạn")
+ *
+ * @param {Object} termOrCfg - AcademicTerm object hoặc object chứa { registrationStart, registrationEnd, isRegistrationLocked }
+ * @param {Date} [checkDate=new Date()]
+ */
+export const getThesisRegistrationWindowStatus = (termOrCfg, checkDate = new Date()) => {
+  const thesisCfg =
+    termOrCfg?.thesis ||
+    (termOrCfg?.registrationStart !== undefined ||
+    termOrCfg?.registrationEnd !== undefined ||
+    termOrCfg?.isRegistrationLocked !== undefined
+      ? termOrCfg
+      : {});
+
+  const isRegistrationLocked = Boolean(thesisCfg?.isRegistrationLocked);
+  const baseStatus = getInternshipRegistrationWindowStatus(
+    {
+      registrationStart: thesisCfg?.registrationStart,
+      registrationEnd: thesisCfg?.registrationEnd,
+    },
+    checkDate,
+  );
+
+  if (isRegistrationLocked) {
+    return {
+      ...baseStatus,
+      status: 'LOCKED',
+      isLocked: true,
+      isOpen: false,
+    };
+  }
+
+  return {
+    ...baseStatus,
+    isLocked: baseStatus.status === 'CLOSED',
+  };
+};
+

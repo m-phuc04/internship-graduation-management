@@ -130,18 +130,38 @@ const previewStudentExcel = async (req, res, next) => {
 
 const importStudentExcel = async (req, res, next) => {
   try {
-    const { validRows } = req.body;
+    const { validRows, idempotencyKey, asyncMode } = req.body;
     if (!validRows || !Array.isArray(validRows) || validRows.length === 0) {
       return res.status(400).json({
         success: false,
         message: "Không có dòng dữ liệu hợp lệ nào để tạo tài khoản.",
       });
     }
-    const result = await adminService.importStudentExcel(validRows, req.user, req);
-    res.status(200).json({
+    const isAsync = Boolean(asyncMode);
+    const result = await adminService.importStudentExcel(validRows, req.user, req, {
+      idempotencyKey,
+      asyncMode: isAsync,
+    });
+    const statusCode =
+      isAsync && ["QUEUED", "CREATING_ACCOUNTS", "SENDING_EMAILS"].includes(result?.status)
+        ? 202
+        : 200;
+    res.status(statusCode).json({
       success: true,
       message: result.message,
       data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getImportStudentJobStatus = async (req, res, next) => {
+  try {
+    const data = await adminService.getImportStudentJobStatus(req.params.jobId, req.user);
+    res.status(200).json({
+      success: true,
+      data,
     });
   } catch (error) {
     next(error);
@@ -173,8 +193,8 @@ const getSystemLogs = async (req, res, next) => {
 
 const resendStudentCredentials = async (req, res, next) => {
   try {
-    const { mssv, mssvs } = req.body;
-    const result = await adminService.resendStudentCredentials({ mssv, mssvs }, req.user, req);
+    const { mssv, mssvs, jobId } = req.body;
+    const result = await adminService.resendStudentCredentials({ mssv, mssvs, jobId }, req.user, req);
     res.status(200).json({
       success: true,
       message: result.message,
@@ -219,6 +239,7 @@ export default {
   getExcelTemplate,
   previewStudentExcel,
   importStudentExcel,
+  getImportStudentJobStatus,
   resendStudentCredentials,
   getSystemLogs,
   getEmailSettings,

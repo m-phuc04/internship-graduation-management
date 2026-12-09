@@ -23,6 +23,7 @@ import profileRoutes from "./routes/profileRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
 import academicTermRoutes from "./routes/academicTermRoutes.js";
 import academicTermService from "./services/academicTermService.js";
+import { recoverInterruptedImportJobs } from "./services/studentImportJobService.js";
 import { startThesisAutoFailScheduler } from "./services/thesisAutoFailService.js";
 import newsRoutes from "./routes/newsRoutes.js";
 import councilRoutes from "./routes/councilRoutes.js";
@@ -156,6 +157,13 @@ app.use(errorMiddleware);
 const startServer = async () => {
   try {
     await connectDatabase();
+
+    // Khôi phục trạng thái các Import Job sinh viên bị gián đoạn nếu máy chủ vừa khởi động lại
+    try {
+      await recoverInterruptedImportJobs();
+    } catch (err) {
+      console.error("Import job recovery startup notice:", err.message);
+    }
 
     // Khởi tạo học kỳ mặc định và đồng bộ dữ liệu
     await academicTermService.ensureDefaultActiveTerm();
