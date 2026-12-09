@@ -5193,9 +5193,7 @@ const LecturerThesesPage = () => {
                               </div>
                             </button>
                           ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200">
-                              Chưa phân hội đồng
-                            </span>
+                            <span className="text-amber-600 italic text-[11px]">Chưa phân hội đồng</span>
                           )}
                         </td>
 
