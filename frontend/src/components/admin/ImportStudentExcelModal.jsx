@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Modal from '../common/Modal';
 import adminApi from '../../api/adminApi';
 import { useToast } from '../../context/ToastContext';
@@ -24,7 +24,7 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
   const { showToast } = useToast();
   const fileInputRef = useRef(null);
 
-  const [step, setStep] = useState('UPLOAD'); // 'UPLOAD' | 'PREVIEW' | 'RESULT'
+  const [step, setStep] = useState('UPLOAD'); // 'UPLOAD' | 'PREVIEW' | 'PROCESSING' | 'RESULT'
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
@@ -33,12 +33,38 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
   const [previewData, setPreviewData] = useState(null);
   const [filterStatus, setFilterStatus] = useState('ALL'); // 'ALL' | 'VALID' | 'INVALID'
 
+  // Tiến trình thực tế từ Backend Job
+  const [jobProgress, setJobProgress] = useState(null);
+  const isSubmittingRef = useRef(false);
+  const pollTimerRef = useRef(null);
+  const hasRefreshedListRef = useRef(false);
+
   // Dữ liệu kết quả sau khi Import
   const [importResult, setImportResult] = useState(null);
   const [resendingCode, setResendingCode] = useState(null);
   const [resendingAll, setResendingAll] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
   const [resultTab, setResultTab] = useState('FAILED'); // 'FAILED' | 'ALL'
+
+  const clearPolling = () => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearPolling();
+    };
+  }, []);
+
+  const generateIdempotencyKey = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return `imp-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  };
 
   // Tải file Excel mẫu
   const handleDownloadTemplate = async () => {
@@ -111,8 +137,82 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
     }
   };
 
+  // Theo dõi tiến trình thực tế của Import Job từ Backend
+  const startPollingJob = (jobId) => {
+    clearPolling();
+    let consecutiveErrors = 0;
+    const MAX_POLL_ERRORS = 15;
+
+    const poll = async () => {
+      try {
+        const res = await adminApi.getImportJobStatus(jobId);
+        const jobData = res?.data;
+        if (!res?.success || !jobData) {
+          throw new Error(res?.message || 'Không nhận được trạng thái tiến trình import');
+        }
+
+        consecutiveErrors = 0;
+        setJobProgress(jobData);
+
+        // Làm mới danh sách sinh viên ngay khi giai đoạn tạo tài khoản đã xong
+        if (
+          !hasRefreshedListRef.current &&
+          (jobData.status === 'SENDING_EMAILS' ||
+            jobData.status === 'COMPLETED' ||
+            jobData.status === 'INTERRUPTED') &&
+          (jobData.summary?.created || 0) > 0
+        ) {
+          hasRefreshedListRef.current = true;
+          if (onSuccess) onSuccess();
+        }
+
+        if (
+          jobData.status === 'COMPLETED' ||
+          jobData.status === 'INTERRUPTED' ||
+          jobData.status === 'FAILED'
+        ) {
+          clearPolling();
+          setImportResult(jobData);
+          setStep('RESULT');
+          setLoading(false);
+          isSubmittingRef.current = false;
+
+          if (jobData.status === 'COMPLETED') {
+            showToast(jobData.message || 'Tạo tài khoản sinh viên thành công!', 'success');
+          } else if (jobData.status === 'INTERRUPTED') {
+            showToast(
+              jobData.message || 'Tiến trình bị gián đoạn do máy chủ khởi động lại.',
+              'warning'
+            );
+          } else {
+            showToast(jobData.message || 'Tiến trình import gặp lỗi.', 'error');
+          }
+          return;
+        }
+
+        pollTimerRef.current = setTimeout(poll, 600);
+      } catch (err) {
+        consecutiveErrors += 1;
+        if (consecutiveErrors <= MAX_POLL_ERRORS) {
+          pollTimerRef.current = setTimeout(poll, 1000);
+          return;
+        }
+        clearPolling();
+        setLoading(false);
+        isSubmittingRef.current = false;
+        showToast(
+          err?.message || 'Mất kết nối khi theo dõi tiến trình import. Vui lòng kiểm tra lại danh sách sinh viên.',
+          'error'
+        );
+      }
+    };
+
+    pollTimerRef.current = setTimeout(poll, 500);
+  };
+
   // Xác nhận tạo tài khoản cho các dòng hợp lệ
   const handleConfirmImport = async () => {
+    if (isSubmittingRef.current || loading) return;
     if (!previewData || !previewData.rows) return;
 
     const validRows = previewData.rows.filter((r) => r.status === 'VALID');
@@ -127,19 +227,45 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
 
     if (!window.confirm(confirmMsg)) return;
 
+    isSubmittingRef.current = true;
+    hasRefreshedListRef.current = false;
     setLoading(true);
+
     try {
-      const res = await adminApi.confirmImportStudents(validRows);
-      if (res.success) {
-        setImportResult(res.data);
-        setStep('RESULT');
-        showToast(res.message || 'Tạo tài khoản sinh viên thành công!', 'success');
-        if (onSuccess) onSuccess();
+      const idempotencyKey = generateIdempotencyKey();
+      const res = await adminApi.confirmImportStudents(validRows, {
+        idempotencyKey,
+        asyncMode: true,
+      });
+
+      if (res?.success && res?.data) {
+        const jobData = res.data;
+        setJobProgress(jobData);
+
+        if (
+          jobData.jobId &&
+          ['QUEUED', 'CREATING_ACCOUNTS', 'SENDING_EMAILS'].includes(jobData.status)
+        ) {
+          setStep('PROCESSING');
+          startPollingJob(jobData.jobId);
+        } else {
+          // Trường hợp job đã hoàn tất ngay lập tức
+          setImportResult(jobData);
+          setStep('RESULT');
+          setLoading(false);
+          isSubmittingRef.current = false;
+          showToast(res.message || 'Tạo tài khoản sinh viên thành công!', 'success');
+          if (onSuccess) onSuccess();
+        }
+      } else {
+        setLoading(false);
+        isSubmittingRef.current = false;
+        showToast(res?.message || 'Lỗi khi khởi tạo tiến trình import', 'error');
       }
     } catch (err) {
-      showToast(err.message || 'Lỗi khi tạo tài khoản từ file Excel', 'error');
-    } finally {
       setLoading(false);
+      isSubmittingRef.current = false;
+      showToast(err.message || 'Lỗi khi tạo tài khoản từ file Excel', 'error');
     }
   };
 
@@ -172,27 +298,40 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
     if (!student || !student.mssv) return;
     setResendingCode(student.mssv);
     try {
-      const res = await adminApi.resendStudentCredentials({ mssv: student.mssv });
+      const res = await adminApi.resendStudentCredentials({
+        mssv: student.mssv,
+        jobId: importResult?.jobId || undefined,
+      });
       const itemResult = res?.data?.results?.[0];
       if (res?.success && itemResult?.success) {
         showToast(`Đã cấp lại mật khẩu và máy chủ SMTP đã tiếp nhận email cho sinh viên ${student.mssv}!`, 'success');
         setImportResult((prev) => {
           if (!prev) return prev;
+          const wasUnknown = (prev.unknownEmails || []).some((u) => u.mssv === student.mssv);
           const updatedFailed = (prev.failedEmails || []).filter((f) => f.mssv !== student.mssv);
+          const updatedUnknown = (prev.unknownEmails || []).filter((u) => u.mssv !== student.mssv);
           const currentSuccess = prev.summary?.emailSuccess || 0;
           const currentFailed = prev.summary?.emailFailed || 0;
+          const currentUnknown = prev.summary?.emailUnknown || 0;
           return {
             ...prev,
             failedEmails: updatedFailed,
+            unknownEmails: updatedUnknown,
+            createdStudents: (prev.createdStudents || []).map((c) =>
+              c.mssv === student.mssv
+                ? { ...c, emailSent: true, emailUnknown: false, emailStatus: 'SENT', emailError: null }
+                : c
+            ),
             summary: {
               ...prev.summary,
               emailSuccess: currentSuccess + 1,
-              emailFailed: Math.max(0, currentFailed - 1),
+              emailFailed: wasUnknown ? currentFailed : Math.max(0, currentFailed - 1),
+              emailUnknown: wasUnknown ? Math.max(0, currentUnknown - 1) : currentUnknown,
             },
           };
         });
       } else {
-        const errDesc = itemResult?.emailError || res?.message || 'Gửi lại email thất bại';
+        const errDesc = itemResult?.emailError || itemResult?.error || res?.message || 'Gửi lại email thất bại';
         showToast(`Gửi email cho ${student.mssv} thất bại: ${errDesc}. Mật khẩu mới đã được cập nhật.`, 'warning');
         if (itemResult?.newPassword) {
           setImportResult((prev) => {
@@ -201,12 +340,12 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
               ...prev,
               failedEmails: (prev.failedEmails || []).map((f) =>
                 f.mssv === student.mssv
-                  ? { ...f, password: itemResult.newPassword, error: itemResult.emailError }
+                  ? { ...f, password: itemResult.newPassword, error: errDesc }
                   : f
               ),
               createdStudents: (prev.createdStudents || []).map((c) =>
                 c.mssv === student.mssv
-                  ? { ...c, password: itemResult.newPassword, emailSent: false, emailError: itemResult.emailError }
+                  ? { ...c, password: itemResult.newPassword, emailSent: false, emailError: errDesc }
                   : c
               ),
             };
@@ -228,7 +367,10 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
     setResendingAll(true);
     try {
       const mssvs = failedList.map((f) => f.mssv);
-      const res = await adminApi.resendStudentCredentials({ mssvs });
+      const res = await adminApi.resendStudentCredentials({
+        mssvs,
+        jobId: importResult?.jobId || undefined,
+      });
       if (res?.success) {
         const results = res.data?.results || [];
         const successList = results.filter((r) => r.success);
@@ -241,14 +383,33 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
             .filter((f) => !successes.includes(f.mssv))
             .map((f) => {
               const match = results.find((r) => r.mssv === f.mssv);
-              if (match && match.newPassword) {
-                return { ...f, password: match.newPassword, error: match.emailError };
+              if (match) {
+                const errText = match.emailError || match.error || f.error;
+                return {
+                  ...f,
+                  password: match.newPassword || f.password,
+                  error: errText,
+                };
               }
               return f;
             });
           return {
             ...prev,
             failedEmails: remainingFailed,
+            createdStudents: (prev.createdStudents || []).map((c) => {
+              if (successes.includes(c.mssv)) {
+                return { ...c, emailSent: true, emailUnknown: false, emailStatus: 'SENT', emailError: null };
+              }
+              const match = results.find((r) => r.mssv === c.mssv);
+              if (match && match.newPassword) {
+                return {
+                  ...c,
+                  password: match.newPassword,
+                  emailError: match.emailError || match.error || c.emailError,
+                };
+              }
+              return c;
+            }),
             summary: {
               ...prev.summary,
               emailSuccess: (prev.summary?.emailSuccess || 0) + successes.length,
@@ -266,11 +427,19 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
     }
   };
 
-  // Đặt lại modal về trạng thái ban đầu
+  // Đặt lại modal về trạng thái ban đầu (chặn đóng khi tiến trình import đang chạy)
   const handleResetModal = () => {
+    if (step === 'PROCESSING' || loading) {
+      showToast('Tiến trình import đang chạy, vui lòng chờ hoàn tất trước khi đóng cửa sổ.', 'warning');
+      return;
+    }
+    clearPolling();
+    isSubmittingRef.current = false;
+    hasRefreshedListRef.current = false;
     setStep('UPLOAD');
     setSelectedFile(null);
     setPreviewData(null);
+    setJobProgress(null);
     setImportResult(null);
     setFilterStatus('ALL');
     setResendingCode(null);
@@ -598,6 +767,95 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
           </div>
         )}
 
+        {/* ================= BƯỚC 2.5: TIẾN TRÌNH IMPORT THỰC TẾ ================= */}
+        {step === 'PROCESSING' && jobProgress && (
+          <div className="space-y-5 py-4">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 text-[#123891] flex items-center justify-center shadow-xs">
+                <RefreshCw className="w-7 h-7 animate-spin" />
+              </div>
+              <h4 className="text-base font-bold text-slate-900">
+                {jobProgress.status === 'SENDING_EMAILS'
+                  ? 'Đang gửi email thông tin tài khoản qua SMTP...'
+                  : jobProgress.status === 'CREATING_ACCOUNTS'
+                  ? 'Đang khởi tạo tài khoản & hồ sơ sinh viên...'
+                  : 'Đang chuẩn bị dữ liệu import...'}
+              </h4>
+              <p className="text-xs text-slate-500">
+                Tiến trình được cập nhật trực tiếp từ máy chủ. Vui lòng không đóng cửa sổ này.
+              </p>
+            </div>
+
+            {/* Thanh tiến trình Giai đoạn 1: Tạo tài khoản */}
+            {(() => {
+              const s = jobProgress.summary || {};
+              const totalReq = s.totalRequested || 0;
+              const processedAcc = s.processedAccounts || 0;
+              const accPercent = totalReq > 0 ? Math.min(100, Math.round((processedAcc / totalReq) * 100)) : 0;
+              const emailTotal = s.emailTotal || 0;
+              const emailProcessed = s.emailProcessed || 0;
+              const emailPercent = emailTotal > 0 ? Math.min(100, Math.round((emailProcessed / emailTotal) * 100)) : 0;
+
+              return (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-800">
+                        1. Xử lý & Tạo tài khoản sinh viên
+                      </span>
+                      <span className="font-mono font-bold text-[#123891]">
+                        {processedAcc} / {totalReq} ({accPercent}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#123891] rounded-full transition-all duration-300"
+                        style={{ width: `${accPercent}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+                      <span>
+                        Đã tạo tài khoản: <strong className="text-emerald-700">{s.created || 0}</strong>
+                      </span>
+                      <span>
+                        Bỏ qua / Lỗi: <strong className="text-amber-700">{s.skipped || 0}</strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Thanh tiến trình Giai đoạn 2: Gửi email (chỉ hiện khi không tắt email) */}
+                  {!s.emailDisabled && (
+                    <div className="p-4 rounded-2xl bg-blue-50/40 border border-blue-200/80 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800">
+                          2. Gửi email thông tin đăng nhập (SMTP)
+                        </span>
+                        <span className="font-mono font-bold text-emerald-700">
+                          {emailTotal > 0 ? `${emailProcessed} / ${emailTotal} (${emailPercent}%)` : 'Đang chờ tạo tài khoản...'}
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 bg-blue-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 rounded-full transition-all duration-300"
+                          style={{ width: `${emailPercent}%` }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+                        <span>
+                          SMTP tiếp nhận: <strong className="text-emerald-700">{s.emailSuccess || 0}</strong>
+                        </span>
+                        <span>
+                          Thất bại: <strong className="text-rose-600">{s.emailFailed || 0}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
         {/* ================= BƯỚC 3: KẾT QUẢ IMPORT ================= */}
         {step === 'RESULT' && importResult && (
           <div className="space-y-5 py-2">
@@ -605,12 +863,18 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
             <div className="text-center">
               <div
                 className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center shadow-xs ${
-                  (importResult.summary?.emailFailed || 0) > 0
+                  importResult.status === 'INTERRUPTED' ||
+                  importResult.status === 'FAILED' ||
+                  (importResult.summary?.emailFailed || 0) > 0 ||
+                  (importResult.summary?.emailUnknown || 0) > 0
                     ? 'bg-amber-100 text-amber-600'
                     : 'bg-emerald-100 text-emerald-600'
                 }`}
               >
-                {(importResult.summary?.emailFailed || 0) > 0 ? (
+                {importResult.status === 'INTERRUPTED' ||
+                importResult.status === 'FAILED' ||
+                (importResult.summary?.emailFailed || 0) > 0 ||
+                (importResult.summary?.emailUnknown || 0) > 0 ? (
                   <AlertTriangle className="w-8 h-8" />
                 ) : (
                   <CheckCircle2 className="w-8 h-8" />
@@ -618,17 +882,21 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
               </div>
 
               <h4 className="text-lg font-bold text-slate-900 mt-3">
-                {importResult.summary?.emailDisabled
+                {importResult.status === 'INTERRUPTED'
+                  ? 'Tiến trình bị gián đoạn do máy chủ khởi động lại'
+                  : importResult.summary?.emailDisabled
                   ? 'Khởi tạo tài khoản thành công (Email tự động đang tắt)'
-                  : (importResult.summary?.emailFailed || 0) > 0
-                  ? 'Tạo tài khoản thành công (Có email chưa gửi được)'
+                  : (importResult.summary?.emailFailed || 0) > 0 || (importResult.summary?.emailUnknown || 0) > 0
+                  ? 'Tạo tài khoản thành công (Có email chưa gửi hoặc chưa xác định)'
                   : 'Khởi tạo tài khoản & Gửi email thành công!'}
               </h4>
               <p className="text-xs text-slate-500 mt-1 max-w-xl mx-auto">
-                {importResult.summary?.emailDisabled
-                  ? 'Tất cả tài khoản sinh viên đã được khởi tạo và lưu an toàn vào cơ sở dữ liệu. Tính năng gửi email thông tin đăng nhập đang tắt trong Cấu hình Email hệ thống. Quản trị viên có thể sao chép mật khẩu bên dưới để bàn giao.'
+                {importResult.status === 'INTERRUPTED'
+                  ? 'Các tài khoản đã tạo thành công được bảo toàn trong cơ sở dữ liệu. Với các email chưa gửi được, bạn có thể bấm Gửi lại; với email ở trạng thái Chưa xác định, hãy kiểm tra trước khi gửi lại để tránh gửi trùng.'
+                  : importResult.summary?.emailDisabled
+                  ? 'Tất cả tài khoản sinh viên đã được khởi tạo và lưu an toàn vào cơ sở dữ liệu. Tính năng gửi email thông tin đăng nhập đang tắt trong Cấu hình Email hệ thống.'
                   : (importResult.summary?.emailFailed || 0) > 0
-                  ? 'Tất cả tài khoản sinh viên đã được lưu an toàn trong cơ sở dữ liệu. Máy chủ SMTP gặp lỗi khi gửi một số email. Quản trị viên có thể sao chép mật khẩu bên dưới hoặc bấm gửi lại.'
+                  ? 'Tất cả tài khoản sinh viên đã được lưu an toàn trong cơ sở dữ liệu. Máy chủ SMTP gặp lỗi khi gửi một số email. Quản trị viên có thể bấm Gửi lại email cho các tài khoản lỗi.'
                   : 'Tất cả tài khoản sinh viên đã được khởi tạo và email thông tin đăng nhập đã được chuyển đến máy chủ thư.'}
               </p>
             </div>
@@ -693,6 +961,59 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
                 <span className="text-[10px] text-slate-400 block">không hợp lệ</span>
               </div>
             </div>
+
+            {/* Cảnh báo riêng cho các email trạng thái CHƯA XÁC ĐỊNH (khi backend restart đúng lúc đang gửi SMTP) */}
+            {importResult.unknownEmails && importResult.unknownEmails.length > 0 && (
+              <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-2.5 text-left">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <h5 className="text-xs font-bold text-amber-900">
+                      Email ở trạng thái Chưa xác định ({importResult.unknownEmails.length})
+                    </h5>
+                    <p className="text-[11px] text-amber-800">
+                      Máy chủ khởi động lại đúng lúc đang truyền qua SMTP (SMTP có thể đã hoặc chưa tiếp nhận). Hãy kiểm tra hộp thư hoặc xác nhận với sinh viên trước khi chủ động bấm Gửi lại.
+                    </p>
+                  </div>
+                </div>
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-amber-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-amber-100/60 text-amber-900 uppercase text-[10px] sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">MSSV</th>
+                        <th className="py-2 px-3">Họ và tên</th>
+                        <th className="py-2 px-3">Email</th>
+                        <th className="py-2 px-3 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-amber-100">
+                      {importResult.unknownEmails.map((uItem, uIdx) => (
+                        <tr key={uIdx}>
+                          <td className="py-2 px-3 font-mono font-bold text-slate-800">{uItem.mssv}</td>
+                          <td className="py-2 px-3 text-slate-700">{uItem.fullName}</td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-600">{uItem.email}</td>
+                          <td className="py-2 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleResendSingleEmail(uItem)}
+                              disabled={resendingCode === uItem.mssv || resendingAll}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                            >
+                              {resendingCode === uItem.mssv ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <RotateCcw className="w-3 h-3" />
+                              )}
+                              <span>Gửi lại</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {/* Thanh Tab chuyển chế độ xem */}
             <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
@@ -803,8 +1124,8 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
                               <td className="py-2 px-3 font-mono text-[11px] text-slate-600">{item.email}</td>
                               <td className="py-2 px-3">
                                 <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
-                                  <span className="font-mono text-xs font-semibold text-slate-800">
-                                    {item.password || '••••••••'}
+                                  <span className="font-mono text-xs font-semibold text-slate-700">
+                                    {item.password || 'Đã bảo mật'}
                                   </span>
                                   {item.password && (
                                     <button
@@ -882,8 +1203,8 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
                           <td className="py-2 px-3 font-mono text-[11px] text-slate-600">{student.email}</td>
                           <td className="py-2 px-3">
                             <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-200">
-                              <span className="font-mono text-xs font-semibold text-slate-800">
-                                {student.password || '••••••••'}
+                              <span className="font-mono text-xs font-semibold text-slate-700">
+                                {student.password || 'Đã bảo mật'}
                               </span>
                               {student.password && (
                                 <button
@@ -906,6 +1227,11 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
                                 <MailCheck className="w-3 h-3" />
                                 Đã gửi
+                              </span>
+                            ) : student.emailUnknown ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title={student.emailError || 'Chưa xác định trạng thái gửi'}>
+                                <AlertTriangle className="w-3 h-3" />
+                                Chưa xác định
                               </span>
                             ) : student.emailDisabled ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700" title="Email tự động đang tắt theo cấu hình hệ thống">
@@ -934,10 +1260,9 @@ const ImportStudentExcelModal = ({ isOpen, onClose, onSuccess }) => {
                 Lưu ý bảo mật mật khẩu khởi tạo:
               </p>
               <ul className="list-disc list-inside space-y-0.5 pl-1 text-slate-500 text-[10px]">
-                <li>Mật khẩu hiển thị ở đây chỉ tồn tại tạm thời trong bộ nhớ phiên làm việc này để Quản trị viên sao chép khi cần bàn giao trực tiếp.</li>
-                <li>Cơ sở dữ liệu chỉ lưu trữ mật khẩu đã băm bằng chuẩn an toàn bcrypt (cost 12), tuyệt đối không lưu mật khẩu dạng văn bản thuần.</li>
+                <li>Hệ thống không lưu trữ mật khẩu dạng văn bản thuần trong tiến trình import, cơ sở dữ liệu hay nhật ký hệ thống; chỉ lưu mật khẩu đã băm bằng chuẩn bcrypt (cost 12).</li>
                 <li>Mọi tài khoản mới tạo đều được đánh dấu bắt buộc đổi mật khẩu ở lần đăng nhập đầu tiên.</li>
-                <li>Khi đóng cửa sổ này, mật khẩu dạng văn bản thuần sẽ được giải phóng hoàn toàn khỏi bộ nhớ trình duyệt.</li>
+                <li>Nếu email gửi thất bại, tài khoản vẫn được giữ nguyên (không tự động đổi mật khẩu). Chỉ khi quản trị viên chủ động bấm Gửi lại email thì hệ thống mới cấp mật khẩu mới để gửi lại.</li>
               </ul>
             </div>
 
