@@ -171,6 +171,10 @@ export const thesisApi = {
   autoAssignReviewers: (data) =>
     axiosClient.post('/theses/auto-assign-reviewers', data),
 
+  // TBM unassigns all Reviewers in term (except theses with recorded reviewer scores)
+  unassignAllReviewers: (data) =>
+    axiosClient.post('/theses/unassign-all-reviewers', data),
+
   // ==========================================
   // KLTN Topic Management Endpoints (GV -> TBM -> SV FIFO)
   // ==========================================

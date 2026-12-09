@@ -42,7 +42,13 @@ import {
   Trash2,
   Lock,
   Edit3,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  UserX,
 } from 'lucide-react';
+
+const viNameCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 
 const TbmThesisManagement = () => {
   const { showToast } = useToast();
@@ -1054,6 +1060,49 @@ const TbmThesisManagement = () => {
   // TAB 2: QUẢN LÝ PHÂN CÔNG PHẢN BIỆN KÍN
   // ==========================================
   const [autoAssigningReviewers, setAutoAssigningReviewers] = useState(false);
+  const [unassigningAllReviewers, setUnassigningAllReviewers] = useState(false);
+  const [unassignAllConfirmOpen, setUnassignAllConfirmOpen] = useState(false);
+  const [unassignedReviewerSort, setUnassignedReviewerSort] = useState({
+    column: null,
+    direction: 'asc',
+  });
+  const [assignedReviewerSort, setAssignedReviewerSort] = useState({
+    column: null,
+    direction: 'asc',
+  });
+  const [sortAnnouncement, setSortAnnouncement] = useState('');
+
+  // Kiểm tra đề tài đã có điểm phản biện được ghi nhận chưa (nếu có thì khóa phân công phản biện)
+  const hasThesisReviewerScores = useCallback((item) => {
+    const sc = item?.scores;
+    if (!sc) return false;
+    const hasVal = (v) =>
+      v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
+    return Boolean(
+      hasVal(sc.reviewer1Score) ||
+        hasVal(sc.reviewer2Score) ||
+        hasVal(sc.reviewerScore) ||
+        hasVal(sc.student1Reviewer1Score) ||
+        hasVal(sc.student2Reviewer1Score) ||
+        hasVal(sc.student1Reviewer2Score) ||
+        hasVal(sc.student2Reviewer2Score) ||
+        hasVal(sc.student1ReviewerScore) ||
+        hasVal(sc.student2ReviewerScore)
+    );
+  }, []);
+
+  // Kiểm tra đề tài có ít nhất 1 GVPB được phân công chưa
+  const hasAnyReviewerAssigned = useCallback((item) => {
+    if (!item) return false;
+    return Boolean(
+      item.reviewer1Id ||
+        item.reviewer2Id ||
+        (Array.isArray(item.reviewers) &&
+          item.reviewers.some(
+            (r) => (r.isPrivateReviewer || r.isCouncilReviewer) && r.lecturerId
+          ))
+    );
+  }, []);
 
   // Kiểm tra đề tài đã có đủ 2 GVPB chưa
   const isThesisFullyAssigned = useCallback((item) => {
@@ -1068,17 +1117,139 @@ const TbmThesisManagement = () => {
     return hasPB1 && hasPB2;
   }, []);
 
+  // Trích xuất tên giảng viên phản biện để sắp xếp A-Z / Z-A
+  const getReviewerSortableName = useCallback((item, column) => {
+    if (!item) return { pureName: '', fullDisplay: '' };
+    if (column === 'reviewer1') {
+      if (item.reviewer1Id) {
+        const pure = (item.reviewer1Id.userId?.fullName || item.reviewer1Id.fullName || '').trim();
+        const title = item.reviewer1Id.academicTitle ? `${item.reviewer1Id.academicTitle} ` : '';
+        return { pureName: pure, fullDisplay: `${title}${pure}`.trim() };
+      }
+      if (Array.isArray(item.reviewers) && item.reviewers.length > 0) {
+        const priv = item.reviewers.find((r) => r.isPrivateReviewer && r.lecturerId);
+        if (priv?.lecturerId) {
+          const lec = priv.lecturerId;
+          const pure = (lec.userId?.fullName || lec.fullName || '').trim();
+          const title = lec.academicTitle ? `${lec.academicTitle} ` : '';
+          return { pureName: pure, fullDisplay: `${title}${pure}`.trim() };
+        }
+      }
+      return { pureName: '', fullDisplay: '' };
+    }
+
+    if (column === 'reviewer2') {
+      if (item.reviewer2Id) {
+        const pure = (item.reviewer2Id.userId?.fullName || item.reviewer2Id.fullName || '').trim();
+        const title = item.reviewer2Id.academicTitle ? `${item.reviewer2Id.academicTitle} ` : '';
+        return { pureName: pure, fullDisplay: `${title}${pure}`.trim() };
+      }
+      if (Array.isArray(item.reviewers) && item.reviewers.length > 0) {
+        const coun = item.reviewers.find((r) => r.isCouncilReviewer && r.lecturerId);
+        if (coun?.lecturerId) {
+          const lec = coun.lecturerId;
+          const pure = (lec.userId?.fullName || lec.fullName || '').trim();
+          const title = lec.academicTitle ? `${lec.academicTitle} ` : '';
+          return { pureName: pure, fullDisplay: `${title}${pure}`.trim() };
+        }
+      }
+      return { pureName: '', fullDisplay: '' };
+    }
+
+    return { pureName: '', fullDisplay: '' };
+  }, []);
+
+  const sortReviewerThesesList = useCallback(
+    (list, sortState) => {
+      if (!sortState?.column || !Array.isArray(list) || list.length <= 1) {
+        return list;
+      }
+      const factor = sortState.direction === 'asc' ? 1 : -1;
+      const decorated = list.map((item) => ({
+        item,
+        nameInfo: getReviewerSortableName(item, sortState.column),
+      }));
+
+      decorated.sort((a, b) => {
+        const hasA = Boolean(a.nameInfo.pureName);
+        const hasB = Boolean(b.nameInfo.pureName);
+        if (hasA && !hasB) return -1;
+        if (!hasA && hasB) return 1;
+        if (!hasA && !hasB) return 0;
+
+        const primaryCmp = viNameCollator.compare(a.nameInfo.pureName, b.nameInfo.pureName);
+        if (primaryCmp !== 0) return factor * primaryCmp;
+        return factor * viNameCollator.compare(a.nameInfo.fullDisplay, b.nameInfo.fullDisplay);
+      });
+
+      return decorated.map((d) => d.item);
+    },
+    [getReviewerSortableName]
+  );
+
   // 1. Bảng 1: Đề tài chưa phân công phản biện (0 hoặc 1 GVPB)
   const unassignedReviewerTheses = React.useMemo(() => {
     if (activeMainTab !== 'PRIVATE_REVIEWER') return [];
     return displayedTheses.filter((t) => !isThesisFullyAssigned(t));
   }, [displayedTheses, activeMainTab, isThesisFullyAssigned]);
 
+  const sortedUnassignedReviewerTheses = React.useMemo(
+    () => sortReviewerThesesList(unassignedReviewerTheses, unassignedReviewerSort),
+    [unassignedReviewerTheses, unassignedReviewerSort, sortReviewerThesesList]
+  );
+
   // 2. Bảng 2: Đề tài đã phân công phản biện (đủ 2 GVPB)
   const assignedReviewerTheses = React.useMemo(() => {
     if (activeMainTab !== 'PRIVATE_REVIEWER') return [];
     return displayedTheses.filter((t) => isThesisFullyAssigned(t));
   }, [displayedTheses, activeMainTab, isThesisFullyAssigned]);
+
+  const sortedAssignedReviewerTheses = React.useMemo(
+    () => sortReviewerThesesList(assignedReviewerTheses, assignedReviewerSort),
+    [assignedReviewerTheses, assignedReviewerSort, sortReviewerThesesList]
+  );
+
+  // Thống kê số đề tài có thể bỏ phân công (đã có ít nhất 1 GVPB và chưa có điểm phản biện)
+  const { unassignableReviewerThesesCount, lockedGradedReviewerThesesCount } = React.useMemo(() => {
+    if (activeMainTab !== 'PRIVATE_REVIEWER') {
+      return { unassignableReviewerThesesCount: 0, lockedGradedReviewerThesesCount: 0 };
+    }
+    let unassignable = 0;
+    let lockedGraded = 0;
+    for (const t of theses) {
+      if (t.status === 'REJECTED' || t.status === 'COMPLETED') continue;
+      if (!hasAnyReviewerAssigned(t)) continue;
+      if (hasThesisReviewerScores(t)) {
+        lockedGraded++;
+      } else {
+        unassignable++;
+      }
+    }
+    return {
+      unassignableReviewerThesesCount: unassignable,
+      lockedGradedReviewerThesesCount: lockedGraded,
+    };
+  }, [theses, activeMainTab, hasAnyReviewerAssigned, hasThesisReviewerScores]);
+
+  const createToggleSortHandler = (setter, tableLabel) => (column) => {
+    setter((prev) => {
+      const nextDirection =
+        prev.column === column && prev.direction === 'asc' ? 'desc' : 'asc';
+      const colLabel = column === 'reviewer1' ? 'GVPB 1' : 'GVPB 2';
+      const dirLabel = nextDirection === 'asc' ? 'tăng dần A đến Z' : 'giảm dần Z đến A';
+      setSortAnnouncement(`Đã sắp xếp ${tableLabel} theo ${colLabel} ${dirLabel}`);
+      return { column, direction: nextDirection };
+    });
+  };
+
+  const handleToggleUnassignedSort = createToggleSortHandler(
+    setUnassignedReviewerSort,
+    'bảng đề tài chưa phân công phản biện'
+  );
+  const handleToggleAssignedSort = createToggleSortHandler(
+    setAssignedReviewerSort,
+    'bảng đề tài đã phân công phản biện'
+  );
 
   // Xử lý tự động phân công theo lĩnh vực
   const handleAutoAssignReviewers = async () => {
@@ -1098,22 +1269,126 @@ const TbmThesisManagement = () => {
     }
   };
 
+  // Xử lý bỏ phân công tất cả (trừ các đề tài đã có điểm phản biện)
+  const handleConfirmUnassignAllReviewers = async () => {
+    setUnassigningAllReviewers(true);
+    try {
+      const res = await thesisApi.unassignAllReviewers({
+        academicTermId: currentTerm?._id || '',
+      });
+      if (res.success) {
+        showToast(res.message || 'Đã bỏ phân công phản biện thành công!', 'success');
+        setUnassignAllConfirmOpen(false);
+        await fetchTheses();
+      }
+    } catch (err) {
+      showToast(err.message || 'Bỏ phân công phản biện thất bại', 'error');
+    } finally {
+      setUnassigningAllReviewers(false);
+    }
+  };
+
   // Render Table Header dùng chung cho cả 2 bảng Tab 2
-  const renderPrivateReviewerTableHeader = () => (
-    <thead className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
-      <tr>
-        <th className="py-3.5 px-4 text-center w-14">STT</th>
-        <th className="py-3.5 px-4 min-w-[200px]">Tên đề tài KLTN</th>
-        <th className="py-3.5 px-4 min-w-[180px]">Sinh viên</th>
-        <th className="py-3.5 px-4 min-w-[160px]">GV Hướng Dẫn</th>
-        <th className="py-3.5 px-4 min-w-[150px]">GVPB 1</th>
-        <th className="py-3.5 px-4 text-center min-w-[100px]">Điểm GVPB 1</th>
-        <th className="py-3.5 px-4 min-w-[150px]">GVPB 2</th>
-        <th className="py-3.5 px-4 text-center min-w-[100px]">Điểm GVPB 2</th>
-        <th className="py-3.5 px-4 text-right"></th>
-      </tr>
-    </thead>
-  );
+  const renderPrivateReviewerTableHeader = (sortState, onToggleSort) => {
+    const isRev1Sorted = sortState?.column === 'reviewer1';
+    const isRev2Sorted = sortState?.column === 'reviewer2';
+
+    return (
+      <thead className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80 uppercase text-[10px] tracking-wider">
+        <tr>
+          <th scope="col" className="py-3.5 px-4 text-center w-14">STT</th>
+          <th scope="col" className="py-3.5 px-4 min-w-[200px]">Tên đề tài KLTN</th>
+          <th scope="col" className="py-3.5 px-4 min-w-[180px]">Sinh viên</th>
+          <th scope="col" className="py-3.5 px-4 min-w-[160px]">GV Hướng Dẫn</th>
+          <th
+            scope="col"
+            aria-sort={
+              isRev1Sorted
+                ? sortState.direction === 'asc'
+                  ? 'ascending'
+                  : 'descending'
+                : undefined
+            }
+            className="py-3.5 px-4 min-w-[150px]"
+          >
+            <div className="inline-flex items-center gap-1">
+              <span>GVPB 1</span>
+              <button
+                type="button"
+                onClick={() => onToggleSort('reviewer1')}
+                aria-label="Sắp xếp theo tên GVPB 1"
+                aria-description="Sortable"
+                title={
+                  isRev1Sorted && sortState.direction === 'asc'
+                    ? 'Sắp xếp giảm dần (Z–A)'
+                    : 'Sắp xếp tăng dần (A–Z)'
+                }
+                className={`inline-flex items-center justify-center w-6 h-6 rounded-md transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123891] ${
+                  isRev1Sorted
+                    ? 'text-[#123891] bg-blue-50 hover:bg-blue-100'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {isRev1Sorted ? (
+                  sortState.direction === 'asc' ? (
+                    <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )
+                ) : (
+                  <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </th>
+          <th scope="col" className="py-3.5 px-4 text-center min-w-[100px]">Điểm GVPB 1</th>
+          <th
+            scope="col"
+            aria-sort={
+              isRev2Sorted
+                ? sortState.direction === 'asc'
+                  ? 'ascending'
+                  : 'descending'
+                : undefined
+            }
+            className="py-3.5 px-4 min-w-[150px]"
+          >
+            <div className="inline-flex items-center gap-1">
+              <span>GVPB 2</span>
+              <button
+                type="button"
+                onClick={() => onToggleSort('reviewer2')}
+                aria-label="Sắp xếp theo tên GVPB 2"
+                aria-description="Sortable"
+                title={
+                  isRev2Sorted && sortState.direction === 'asc'
+                    ? 'Sắp xếp giảm dần (Z–A)'
+                    : 'Sắp xếp tăng dần (A–Z)'
+                }
+                className={`inline-flex items-center justify-center w-6 h-6 rounded-md transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123891] ${
+                  isRev2Sorted
+                    ? 'text-[#123891] bg-blue-50 hover:bg-blue-100'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {isRev2Sorted ? (
+                  sortState.direction === 'asc' ? (
+                    <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )
+                ) : (
+                  <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </th>
+          <th scope="col" className="py-3.5 px-4 text-center min-w-[100px]">Điểm GVPB 2</th>
+          <th scope="col" className="py-3.5 px-4 text-right"></th>
+        </tr>
+      </thead>
+    );
+  };
 
   // Render Row dùng chung cho cả 2 bảng Tab 2
   const renderPrivateReviewerRow = (item, idx) => {
@@ -1292,27 +1567,35 @@ const TbmThesisManagement = () => {
                   item.academicTermId?.status === 'CLOSED' ||
                   matchedTerm?.status === 'CLOSED' ||
                   (!isPrivateReviewerAllTerms && isReadOnly);
+                const hasReviewerScore = hasThesisReviewerScores(item);
+                const isAssignLocked = itemTermClosed || hasReviewerScore;
+                const lockTitle = hasReviewerScore
+                  ? 'Đề tài đã có điểm phản biện — đã khóa phân công phản biện'
+                  : itemTermClosed
+                    ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
+                    : 'Phân công phản biện';
                 return (
                   <button
                     type="button"
-                    disabled={itemTermClosed}
+                    disabled={isAssignLocked}
+                    aria-label={lockTitle}
                     onClick={() => {
-                      if (itemTermClosed) return;
+                      if (isAssignLocked) return;
                       setSelectedThesis(item);
                       setAssignReviewersOpen(true);
                     }}
                     className={`p-1.5 rounded-lg transition ${
-                      itemTermClosed
+                      isAssignLocked
                         ? 'text-slate-300 cursor-not-allowed'
                         : 'text-[#123891] hover:bg-blue-50 cursor-pointer'
                     }`}
-                    title={
-                      itemTermClosed
-                        ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
-                        : 'Phân công phản biện'
-                    }
+                    title={lockTitle}
                   >
-                    <UserCheck className="w-4 h-4" />
+                    {hasReviewerScore ? (
+                      <Lock className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <UserCheck className="w-4 h-4" aria-hidden="true" />
+                    )}
                   </button>
                 );
               })()}
@@ -2692,6 +2975,10 @@ const TbmThesisManagement = () => {
               </div>
             ) : (
               <div className="space-y-6">
+                <div role="status" className="sr-only">
+                  {sortAnnouncement}
+                </div>
+
                 {/* ---------------------------------------------------- */}
                 {/* BẢNG 1: ĐỀ TÀI CHƯA PHÂN CÔNG PHẢN BIỆN              */}
                 {/* ---------------------------------------------------- */}
@@ -2709,7 +2996,13 @@ const TbmThesisManagement = () => {
                     {/* Nút Tự động phân công theo lĩnh vực */}
                     <button
                       type="button"
-                      disabled={isPrivateReviewerAllTerms || isReadOnly || autoAssigningReviewers || unassignedReviewerTheses.length === 0}
+                      disabled={
+                        isPrivateReviewerAllTerms ||
+                        isReadOnly ||
+                        autoAssigningReviewers ||
+                        unassigningAllReviewers ||
+                        unassignedReviewerTheses.length === 0
+                      }
                       onClick={handleAutoAssignReviewers}
                       className="inline-flex items-center justify-center px-4 py-2.5 bg-[#123891] hover:bg-[#102d7d] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-xs hover:shadow transition cursor-pointer shrink-0"
                       title={
@@ -2717,7 +3010,7 @@ const TbmThesisManagement = () => {
                           ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để tự động phân công phản biện'
                           : isReadOnly
                             ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
-                            : 'Tự động tìm kiếm và ghép nối giảng viên cùng lĩnh vực (tối đa 5 đề tài/GV, không trùng GVHD)'
+                            : 'Tự động ghép cặp đối ứng giảng viên cùng lĩnh vực (tối đa 5 GVPB 1 & 5 GVPB 2 mỗi GV, không trùng GVHD)'
                       }
                     >
                       <span>{autoAssigningReviewers ? 'Đang phân công...' : 'Tự động phân công theo lĩnh vực'}</span>
@@ -2734,9 +3027,14 @@ const TbmThesisManagement = () => {
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[950px] text-left border-collapse text-xs">
-                        {renderPrivateReviewerTableHeader()}
+                        {renderPrivateReviewerTableHeader(
+                          unassignedReviewerSort,
+                          handleToggleUnassignedSort
+                        )}
                         <tbody className="divide-y divide-slate-100">
-                          {unassignedReviewerTheses.map((item, idx) => renderPrivateReviewerRow(item, idx))}
+                          {sortedUnassignedReviewerTheses.map((item, idx) =>
+                            renderPrivateReviewerRow(item, idx)
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -2747,7 +3045,7 @@ const TbmThesisManagement = () => {
                 {/* BẢNG 2: ĐỀ TÀI ĐÃ PHÂN CÔNG PHẢN BIỆN                */}
                 {/* ---------------------------------------------------- */}
                 <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xs overflow-hidden">
-                  <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50/60">
+                  <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60">
                     <div className="flex items-center gap-2.5">
                       <h3 className="text-base font-bold text-slate-900">
                         Đề tài đã phân công phản biện
@@ -2756,6 +3054,36 @@ const TbmThesisManagement = () => {
                         {assignedReviewerTheses.length} đề tài
                       </span>
                     </div>
+
+                    {/* Nút Bỏ phân công tất cả */}
+                    <button
+                      type="button"
+                      disabled={
+                        isPrivateReviewerAllTerms ||
+                        isReadOnly ||
+                        unassigningAllReviewers ||
+                        autoAssigningReviewers ||
+                        unassignableReviewerThesesCount === 0
+                      }
+                      onClick={() => setUnassignAllConfirmOpen(true)}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 disabled:opacity-50 disabled:cursor-not-allowed font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer shrink-0"
+                      title={
+                        isPrivateReviewerAllTerms
+                          ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để bỏ phân công phản biện'
+                          : isReadOnly
+                            ? 'Học kỳ đã đóng — chỉ được xem, không thể bỏ phân công phản biện'
+                            : unassignableReviewerThesesCount === 0
+                              ? lockedGradedReviewerThesesCount > 0
+                                ? 'Tất cả đề tài đã phân công đều đã có điểm phản biện nên được khóa giữ nguyên'
+                                : 'Hiện không có đề tài nào để bỏ phân công phản biện'
+                              : 'Bỏ phân công phản biện cho các đề tài chưa có điểm phản biện trong học kỳ'
+                      }
+                    >
+                      <UserX className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {unassigningAllReviewers ? 'Đang bỏ phân công...' : 'Bỏ phân công tất cả'}
+                      </span>
+                    </button>
                   </div>
 
                   {assignedReviewerTheses.length === 0 ? (
@@ -2768,9 +3096,14 @@ const TbmThesisManagement = () => {
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[950px] text-left border-collapse text-xs">
-                        {renderPrivateReviewerTableHeader()}
+                        {renderPrivateReviewerTableHeader(
+                          assignedReviewerSort,
+                          handleToggleAssignedSort
+                        )}
                         <tbody className="divide-y divide-slate-100">
-                          {assignedReviewerTheses.map((item, idx) => renderPrivateReviewerRow(item, idx))}
+                          {sortedAssignedReviewerTheses.map((item, idx) =>
+                            renderPrivateReviewerRow(item, idx)
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -3525,6 +3858,10 @@ const TbmThesisManagement = () => {
           setCancelThesisConfirmOpen(true);
         }}
         onOpenAssignReviewers={(t) => {
+          if (hasThesisReviewerScores(t)) {
+            showToast('Đề tài đã có điểm phản biện nên đã khóa phân công phản biện.', 'warning');
+            return;
+          }
           setSelectedThesis(t);
           setAssignReviewersOpen(true);
         }}
@@ -3532,6 +3869,26 @@ const TbmThesisManagement = () => {
           setSelectedThesis(t);
           setAssignSupervisorOpen(true);
         }}
+      />
+
+      {/* Confirm Unassign All Reviewers Dialog */}
+      <ConfirmDialog
+        isOpen={unassignAllConfirmOpen}
+        onClose={() => {
+          if (!unassigningAllReviewers) setUnassignAllConfirmOpen(false);
+        }}
+        onConfirm={handleConfirmUnassignAllReviewers}
+        title="Xác nhận Bỏ phân công tất cả"
+        message={
+          lockedGradedReviewerThesesCount > 0
+            ? `Hệ thống sẽ bỏ phân công phản biện cho ${unassignableReviewerThesesCount} đề tài chưa có điểm phản biện trong học kỳ này. ${lockedGradedReviewerThesesCount} đề tài đã có điểm phản biện sẽ được giữ nguyên.`
+            : `Bạn có chắc chắn muốn bỏ phân công giảng viên phản biện cho tất cả ${unassignableReviewerThesesCount} đề tài chưa có điểm phản biện trong học kỳ này không?`
+        }
+        confirmText="Bỏ phân công tất cả"
+        cancelText="Hủy"
+        isDanger={true}
+        showIcon={true}
+        loading={unassigningAllReviewers}
       />
 
       {/* Assign Reviewers Modal */}

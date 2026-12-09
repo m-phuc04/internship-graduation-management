@@ -481,6 +481,14 @@ router.post(
   thesisController.autoAssignReviewersByField,
 );
 
+// TBM: Bỏ phân công tất cả cán bộ phản biện (ngoại trừ các đề tài đã có điểm phản biện)
+router.post(
+  "/unassign-all-reviewers",
+  authMiddleware,
+  authorizeRoles("TBM", "ADMIN"),
+  thesisController.unassignAllReviewers,
+);
+
 // TBM: Lấy tất cả đề tài kèm tìm kiếm và lọc
 router.get(
   "/",
