@@ -402,20 +402,25 @@ const completeInternship = async (req, res, next) => {
 };
 
 // ====================
-// Giảng viên / TBM: Cập nhật chu kỳ nộp nhật ký cho toàn bộ học kỳ
+// Giảng viên / TBM: Cập nhật chu kỳ nộp nhật ký độc lập theo phạm vi giảng viên trong học kỳ
 // ====================
 const updateTermReportCycle = async (req, res, next) => {
   try {
-    const { academicTermId, reportCycle } = req.body;
+    const { academicTermId, reportCycle, lecturerId } = req.body;
     const result = await internshipService.updateAcademicTermReportCycle(
       academicTermId,
       req.user,
       reportCycle,
+      { lecturerId },
     );
+
+    const scopeMessage = result.lecturerId
+      ? "cho các sinh viên do giảng viên giám sát trong học kỳ"
+      : "mặc định cho học kỳ";
 
     res.status(200).json({
       success: true,
-      message: `Cập nhật chu kỳ nộp nhật ký thành công: ${result.reportCycle} tuần/lần cho toàn bộ sinh viên trong học kỳ`,
+      message: `Cập nhật chu kỳ nộp nhật ký thành công: ${result.reportCycle} tuần/lần ${scopeMessage}`,
       data: result,
     });
   } catch (error) {

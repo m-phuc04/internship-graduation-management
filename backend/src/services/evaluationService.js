@@ -14,7 +14,10 @@ import { escapeRegex } from "../utils/regexUtils.js";
 import { resolveTargetTerm, resolveStudentActiveTerm, termFilter, sameTerm } from "../utils/termGuard.js";
 import { sanitizeInternshipEvaluationForStudent } from "../utils/scoreSanitizer.js";
 import notificationService from "./notificationService.js";
-import { checkInternshipDiaryCompletion } from "../utils/internshipDateUtils.js";
+import {
+  checkInternshipDiaryCompletion,
+  resolveLecturerReportCycle,
+} from "../utils/internshipDateUtils.js";
 import { startOfDayVN, endOfDayVN } from "../utils/vnDateUtils.js";
 import {
   INTERNSHIP_PASS_SCORE,
@@ -737,9 +740,13 @@ const gradeInternshipByTbm = async ({
   const actorUserId = tbmUserId || lecturerUserId || requestingUser?.userId || requestingUser?._id;
   const actorRole = requestingUser?.role;
 
-  // Chỉ TBM mới được trực tiếp nhập điểm chính thức / điểm nháp TTDN
-  if (actorRole !== "TBM") {
-    throw new AppError("Chỉ Trưởng bộ môn (TBM) mới có quyền nhập điểm Thực tập doanh nghiệp.", 403, "FORBIDDEN_TBM_ONLY");
+  // Chỉ TBM và LECTURER (GVGS được phân công) mới được nhập/cập nhật điểm nháp TTDN
+  if (!["TBM", "LECTURER"].includes(actorRole)) {
+    throw new AppError(
+      "Chỉ Trưởng bộ môn (TBM) hoặc Giảng viên Giám sát được phân công mới có quyền nhập điểm Thực tập doanh nghiệp.",
+      403,
+      "FORBIDDEN_GRADING_ROLE",
+    );
   }
 
   if (!internshipId) {
@@ -756,8 +763,12 @@ const gradeInternshipByTbm = async ({
   }
 
   const actorUser = await User.findById(actorUserId).select("fullName email phone role").lean();
-  if (!actorUser || actorUser.role !== "TBM") {
-    throw new AppError("Tài khoản thực hiện không có quyền Trưởng bộ môn (TBM).", 403, "FORBIDDEN_TBM_ONLY");
+  if (!actorUser || !["TBM", "LECTURER"].includes(actorUser.role) || actorUser.role !== actorRole) {
+    throw new AppError(
+      "Tài khoản thực hiện không có quyền nhập điểm Thực tập doanh nghiệp.",
+      403,
+      "FORBIDDEN_GRADING_ROLE",
+    );
   }
 
   const internship = await Internship.findById(internshipId)
@@ -769,10 +780,26 @@ const gradeInternshipByTbm = async ({
     throw new AppError("Không tìm thấy hồ sơ thực tập", 404);
   }
 
-  // Kiểm tra hồ sơ gắn đúng học kỳ (cho phép học kỳ cũ/CLOSED, KHÔNG yêu cầu ACTIVE)
+  // Kiểm tra hồ sơ gắn đúng học kỳ (TBM cho phép học kỳ cũ/CLOSED; LECTURER kiểm tra riêng bên dưới)
   const term = await resolveAcademicTermForInternship(internship);
   if (academicTermId && !sameTerm(internship.academicTermId, academicTermId)) {
     throw new AppError("Hồ sơ thực tập không thuộc học kỳ đã chọn.", 400, "TERM_MISMATCH");
+  }
+
+  // Kiểm tra quyền giám sát & điều kiện chấm điểm đối với Giảng viên Giám sát (LECTURER)
+  if (actorRole === "LECTURER") {
+    const lecturer = await Lecturer.findOne({ userId: actorUser._id }).select("_id").lean();
+    const assignedLecturerId = internship.lecturerId?._id
+      ? internship.lecturerId._id.toString()
+      : internship.lecturerId?.toString() || null;
+
+    if (!lecturer || !assignedLecturerId || assignedLecturerId !== lecturer._id.toString()) {
+      throw new AppError(
+        "Bạn không phải Giảng viên Giám sát được phân công cho hồ sơ thực tập này.",
+        403,
+        "FORBIDDEN_NOT_ASSIGNED_LECTURER",
+      );
+    }
   }
 
   // Kiểm tra trạng thái hồ sơ có cho phép đánh giá không
@@ -782,6 +809,73 @@ const gradeInternshipByTbm = async ({
       400,
       "INVALID_INTERNSHIP_STATUS",
     );
+  }
+
+  if (actorRole === "LECTURER") {
+    // 1. Kiểm tra học kỳ chưa đóng (CLOSED) và nằm trong khoảng thời gian chấm điểm TTDN
+    if (term.status === "CLOSED") {
+      throw new AppError(
+        "Học kỳ đã kết thúc (CLOSED). Không thể chấm điểm thực tập.",
+        403,
+        "TERM_CLOSED",
+      );
+    }
+    validateInternshipGradingWindow(term);
+
+    // 2. Kiểm tra điều kiện tiên quyết 1: Đã PASS PRETEST
+    if (!internship.pretest?.isPassed) {
+      throw new AppError(
+        "Sinh viên chưa đạt bài kiểm tra đầu vào (PASS PRETEST), chưa đủ điều kiện chấm điểm.",
+        400,
+        "PRETEST_NOT_PASSED",
+      );
+    }
+
+    // 3. Kiểm tra điều kiện tiên quyết 2: Đã nộp file báo cáo thực tập
+    let hasReportFile = Boolean(internship.reportFile?.fileUrl);
+    if (!hasReportFile) {
+      const reportDoc = await InternshipDocument.findOne({
+        documentType: "SUBMISSION",
+        internshipId: internship._id,
+        category: { $regex: /báo cáo/i },
+        fileUrl: { $nin: [null, ""] },
+      })
+        .select("_id fileUrl")
+        .lean();
+      hasReportFile = Boolean(reportDoc?.fileUrl);
+    }
+    if (!hasReportFile) {
+      throw new AppError(
+        "Sinh viên chưa nộp file báo cáo thực tập, chưa đủ điều kiện chấm điểm.",
+        400,
+        "REPORT_FILE_MISSING",
+      );
+    }
+
+    // 4. Kiểm tra điều kiện tiên quyết 3: Đã hoàn thành đầy đủ nhật ký thực tập theo chu kỳ của GVGS
+    const reports = await InternshipReport.find({ internshipId: internship._id }).lean();
+    const effectiveCycle = resolveLecturerReportCycle(
+      term,
+      internship.lecturerId,
+      internship.reportCycle,
+    );
+    const internshipPlain =
+      typeof internship.toObject === "function" ? internship.toObject() : { ...internship };
+    const diaryStatus = checkInternshipDiaryCompletion(
+      { ...internshipPlain, reportCycle: effectiveCycle },
+      reports,
+    );
+    if (!diaryStatus.isCompleted) {
+      const missingText =
+        diaryStatus.missingWeeks?.length > 0
+          ? ` (Còn thiếu tuần: ${diaryStatus.missingWeeks.join(", ")})`
+          : "";
+      throw new AppError(
+        `Sinh viên chưa hoàn thành đầy đủ nhật ký thực tập theo chu kỳ${missingText}.`,
+        400,
+        "DIARY_INCOMPLETE",
+      );
+    }
   }
 
   // Xác định sinh viên mục tiêu (SV1 hoặc SV2 độc lập)
@@ -821,7 +915,7 @@ const gradeInternshipByTbm = async ({
 
   const evaluatorInfo = {
     name: actorUser.fullName,
-    position: "Trưởng bộ môn (TBM)",
+    position: actorRole === "LECTURER" ? "Giảng viên giám sát" : "Trưởng bộ môn (TBM)",
     email: actorUser.email,
     phone: actorUser.phone || null,
   };
@@ -861,7 +955,7 @@ const gradeInternshipByTbm = async ({
 
     evaluation.editHistory.push({
       editedBy: actorUser._id,
-      performedRole: "TBM",
+      performedRole: actorRole,
       studentId: targetStudent.studentId,
       studentIndex: targetStudent.studentIndex,
       editedAt: now,
@@ -888,7 +982,7 @@ const gradeInternshipByTbm = async ({
     }
     evaluation.criteria = formattedCriteria;
     evaluation.evaluatorId = actorUser._id;
-    evaluation.evaluatorRole = "TBM";
+    evaluation.evaluatorRole = actorRole;
     evaluation.evaluatorInfo = evaluatorInfo;
     evaluation.academicTermId = internship.academicTermId;
     evaluation.studentId = internship.studentId?._id || internship.studentId;
@@ -911,7 +1005,7 @@ const gradeInternshipByTbm = async ({
       academicTermId: internship.academicTermId,
       studentId: internship.studentId?._id || internship.studentId,
       evaluatorId: actorUser._id,
-      evaluatorRole: "TBM",
+      evaluatorRole: actorRole,
       evaluatorInfo,
       score: targetStudent.studentIndex === 1 ? numericScore : null,
       student1Score: targetStudent.studentIndex === 1 ? numericScore : null,
@@ -928,7 +1022,7 @@ const gradeInternshipByTbm = async ({
       editHistory: [
         {
           editedBy: actorUser._id,
-          performedRole: "TBM",
+          performedRole: actorRole,
           studentId: targetStudent.studentId,
           studentIndex: targetStudent.studentIndex,
           editedAt: now,

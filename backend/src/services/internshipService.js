@@ -32,7 +32,9 @@ import {
 import {
   calculateInternshipWeeks,
   checkInternshipDiaryCompletion,
+  resolveLecturerReportCycle,
 } from "../utils/internshipDateUtils.js";
+import { decodeOriginalFilename } from "../utils/internshipFilenameUtils.js";
 import {
   assertInternshipEditableByStudent,
   isInternshipReadOnlyForStudent,
@@ -496,6 +498,10 @@ const assignLecturer = async (internshipId, lecturerId, tbmUserId = null) => {
     internship.approvedAt = new Date();
     internship.approvedBy = tbmUserId || null;
   }
+  if (internship.academicTermId) {
+    const termDoc = await AcademicTerm.findById(internship.academicTermId).lean();
+    internship.reportCycle = resolveLecturerReportCycle(termDoc, lecturerId, internship.reportCycle);
+  }
   await internship.save();
 
   // Gửi thông báo đến giảng viên được phân công
@@ -583,6 +589,10 @@ const approveInternship = async (internshipId, approvedBy, lecturerId) => {
     internship.assignedAt = new Date();
     internship.acceptedAt = new Date();
     internship.assignedBy = approvedBy || null;
+    if (internship.academicTermId) {
+      const termDoc = await AcademicTerm.findById(internship.academicTermId).lean();
+      internship.reportCycle = resolveLecturerReportCycle(termDoc, lecturerId, internship.reportCycle);
+    }
 
     if (lecturer.userId?._id) {
       const comp = await Company.findById(internship.companyId);
@@ -972,13 +982,18 @@ const getMyInternship = async (userId, academicTermId = null) => {
 
   const canRegisterNew = Boolean(eligibility.canRegister);
 
-  if (internship && internship.academicTermId) {
-    const termDoc = await AcademicTerm.findById(
-      internship.academicTermId._id || internship.academicTermId
-    ).lean();
-    if (termDoc?.internship?.reportCycle) {
-      internship.reportCycle = termDoc.internship.reportCycle;
+  if (internship) {
+    let termDoc = null;
+    if (internship.academicTermId) {
+      termDoc = await AcademicTerm.findById(
+        internship.academicTermId._id || internship.academicTermId
+      ).lean();
     }
+    internship.reportCycle = resolveLecturerReportCycle(
+      termDoc,
+      internship.lecturerId,
+      internship.reportCycle,
+    );
   }
 
   let diaryStatus = null;
@@ -1135,7 +1150,11 @@ const getSupervisedInternships = async (
   });
 
   const currentAcademicTerm = scope.term || null;
-  const commonReportCycle = currentAcademicTerm?.internship?.reportCycle || 1;
+  const lecturerReportCycle = resolveLecturerReportCycle(
+    currentAcademicTerm,
+    lecturer._id,
+    internships[0]?.reportCycle ?? null,
+  );
 
   // Lấy danh sách tài liệu Báo cáo thực tập từ InternshipDocument CHỈ theo internshipId (không fallback theo studentId để tránh rò rỉ file giữa các kỳ)
   const reportDocs = await InternshipDocument.find({
@@ -1156,7 +1175,12 @@ const getSupervisedInternships = async (
 
   const enrichedInternships = internships.map((item) => {
     const reports = reportMap.get(item._id.toString()) || [];
-    const itemWithCycle = { ...item, reportCycle: commonReportCycle };
+    const effectiveCycle = resolveLecturerReportCycle(
+      currentAcademicTerm,
+      lecturer._id,
+      item.reportCycle,
+    );
+    const itemWithCycle = { ...item, reportCycle: effectiveCycle };
     const diaryStatus = checkInternshipDiaryCompletion(itemWithCycle, reports);
     const pretestPassed = Boolean(item.pretest?.isPassed);
 
@@ -1166,12 +1190,17 @@ const getSupervisedInternships = async (
 
     if ((!reportFile || !reportFile.fileUrl) && fallbackDoc?.fileUrl) {
       reportFile = {
-        originalName: fallbackDoc.title || fallbackDoc.fileName,
-        fileName: fallbackDoc.fileName,
+        originalName: decodeOriginalFilename(fallbackDoc.title || fallbackDoc.fileName),
+        fileName: decodeOriginalFilename(fallbackDoc.fileName),
         fileUrl: fallbackDoc.fileUrl,
         fileSize: fallbackDoc.fileSize || 0,
         fileType: fallbackDoc.fileType || null,
         uploadedAt: fallbackDoc.createdAt || new Date(),
+      };
+    } else if (reportFile?.fileUrl) {
+      reportFile = {
+        ...reportFile,
+        originalName: decodeOriginalFilename(reportFile.originalName || reportFile.fileName || ""),
       };
     }
 
@@ -1200,6 +1229,7 @@ const getSupervisedInternships = async (
 
     return {
       ...item,
+      reportCycle: effectiveCycle,
       reportFile,
       evaluation: evalMap.get(item._id.toString()) || null,
       diaryStatus,
@@ -1220,7 +1250,7 @@ const getSupervisedInternships = async (
 
   return {
     lecturer,
-    reportCycle: commonReportCycle,
+    reportCycle: lecturerReportCycle,
     academicTerm: currentAcademicTerm,
     data: enrichedInternships,
     stats: {
@@ -1418,17 +1448,52 @@ const getSupervisionConfirmationDocument = async ({
 };
 
 // ====================
-// Giảng viên / TBM cập nhật chu kỳ báo cáo chung cho cả học kỳ TTDN
+// Giảng viên / TBM cập nhật chu kỳ nộp nhật ký độc lập theo phạm vi giảng viên trong học kỳ TTDN
 // ====================
-const updateAcademicTermReportCycle = async (termId, requestingUser, reportCycle) => {
+const updateAcademicTermReportCycle = async (
+  termId,
+  requestingUser,
+  reportCycle,
+  { lecturerId = null } = {},
+) => {
   const cycle = Number(reportCycle);
   if (![1, 2, 3].includes(cycle)) {
     throw new AppError("Chu kỳ nộp nhật ký chỉ được phép là 1, 2 hoặc 3 tuần/lần", 400);
   }
 
-  // Chỉ TBM và ADMIN được phép thay đổi chu kỳ nộp nhật ký của toàn bộ học kỳ (BUG-019)
-  if (!["TBM", "ADMIN"].includes(requestingUser?.role)) {
-    throw new AppError("Chỉ Trưởng bộ môn hoặc Quản trị viên mới có quyền thiết lập chu kỳ nộp nhật ký toàn học kỳ", 403);
+  const actorRole = requestingUser?.role;
+  const actorUserId = requestingUser?.userId || requestingUser?._id || requestingUser?.id;
+
+  if (!["LECTURER", "TBM", "ADMIN"].includes(actorRole)) {
+    throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký thực tập", 403);
+  }
+
+  let targetLecturer = null;
+  if (actorRole === "LECTURER") {
+    // Xác thực danh tính giảng viên từ tài khoản đăng nhập (không tin tưởng lecturerId từ client)
+    targetLecturer = await Lecturer.findOne({ userId: actorUserId }).select("_id").lean();
+    if (!targetLecturer) {
+      throw new AppError("Không tìm thấy thông tin giảng viên của tài khoản đang đăng nhập", 404);
+    }
+    if (lecturerId && String(lecturerId) !== String(targetLecturer._id)) {
+      throw new AppError(
+        "Bạn không có quyền thay đổi chu kỳ nộp nhật ký của giảng viên khác",
+        403,
+        "FORBIDDEN_OTHER_LECTURER_CYCLE",
+      );
+    }
+  } else {
+    // TBM / ADMIN: nếu chỉ định lecturerId thì chỉ cập nhật đúng giảng viên đó;
+    // nếu không chỉ định và người dùng có hồ sơ Lecturer (vd thao tác trên /lecturer/internship),
+    // chỉ cập nhật chu kỳ của chính giảng viên đó để tuyệt đối không ghi đè các giảng viên khác.
+    if (lecturerId) {
+      targetLecturer = await Lecturer.findById(lecturerId).select("_id").lean();
+      if (!targetLecturer) {
+        throw new AppError("Không tìm thấy thông tin giảng viên được chọn", 404);
+      }
+    } else if (actorUserId) {
+      targetLecturer = await Lecturer.findOne({ userId: actorUserId }).select("_id").lean();
+    }
   }
 
   const scope = await resolveTargetTerm(termId, { allowDefaultActive: true, required: true });
@@ -1442,24 +1507,67 @@ const updateAcademicTermReportCycle = async (termId, requestingUser, reportCycle
   if (!term.internship) {
     term.internship = {};
   }
+
+  if (targetLecturer) {
+    if (!Array.isArray(term.internship.lecturerReportCycles)) {
+      term.internship.lecturerReportCycles = [];
+    }
+
+    const targetLecIdStr = String(targetLecturer._id);
+    const existingIdx = term.internship.lecturerReportCycles.findIndex(
+      (entry) => String(entry.lecturerId) === targetLecIdStr,
+    );
+
+    if (existingIdx >= 0) {
+      term.internship.lecturerReportCycles[existingIdx].reportCycle = cycle;
+      term.internship.lecturerReportCycles[existingIdx].updatedAt = new Date();
+      term.internship.lecturerReportCycles[existingIdx].updatedBy = actorUserId || null;
+    } else {
+      term.internship.lecturerReportCycles.push({
+        lecturerId: targetLecturer._id,
+        reportCycle: cycle,
+        updatedAt: new Date(),
+        updatedBy: actorUserId || null,
+      });
+    }
+
+    term.markModified("internship.lecturerReportCycles");
+    await term.save();
+
+    // Chỉ cập nhật cho các hồ sơ thực tập thuộc đúng giảng viên này trong học kỳ này
+    await Internship.updateMany(
+      { academicTermId: term._id, lecturerId: targetLecturer._id },
+      { $set: { reportCycle: cycle } },
+    );
+
+    return {
+      academicTermId: term._id,
+      termName: term.name,
+      lecturerId: targetLecturer._id,
+      reportCycle: cycle,
+    };
+  }
+
+  // Trường hợp TBM/ADMIN không có hồ sơ Lecturer và không chọn lecturerId cụ thể:
+  // chỉ cập nhật mặc định của học kỳ và các hồ sơ chưa phân công GVGS (không ghi đè chu kỳ riêng của các giảng viên khác)
   term.internship.reportCycle = cycle;
   await term.save();
 
-  // Cập nhật đồng bộ cho tất cả hồ sơ thực tập thuộc học kỳ này
   await Internship.updateMany(
-    { academicTermId: term._id },
-    { $set: { reportCycle: cycle } }
+    { academicTermId: term._id, lecturerId: null },
+    { $set: { reportCycle: cycle } },
   );
 
   return {
     academicTermId: term._id,
     termName: term.name,
+    lecturerId: null,
     reportCycle: cycle,
   };
 };
 
 // ====================
-// Giảng viên / TBM cập nhật chu kỳ báo cáo (Đồng bộ với học kỳ)
+// Giảng viên / TBM cập nhật chu kỳ báo cáo cho một hồ sơ thực tập cụ thể (độc lập, không ghi đè giảng viên khác)
 // ====================
 const updateReportCycle = async (internshipId, requestingUser, reportCycle) => {
   const cycle = Number(reportCycle);
@@ -1482,17 +1590,12 @@ const updateReportCycle = async (internshipId, requestingUser, reportCycle) => {
     if (!lecturer || !internship.lecturerId || internship.lecturerId.toString() !== lecturer._id.toString()) {
       throw new AppError("Bạn không phải Giảng viên Giám sát của hồ sơ thực tập này", 403);
     }
-    // GVGS chỉ cập nhật chu kỳ cho hồ sơ thực tập được phân công, không ghi đè toàn bộ học kỳ
+    // GVGS chỉ cập nhật chu kỳ cho hồ sơ thực tập được phân công, không ghi đè giảng viên khác
     internship.reportCycle = cycle;
     await internship.save();
   } else if (["TBM", "ADMIN"].includes(requestingUser.role)) {
-    const termId = internship.academicTermId?._id || internship.academicTermId;
-    const termResult = await updateAcademicTermReportCycle(termId, requestingUser, cycle);
-
+    // TBM / ADMIN chỉ cập nhật đúng hồ sơ thực tập mục tiêu, tuyệt đối không ghi đè chu kỳ của các giảng viên khác
     internship.reportCycle = cycle;
-    if (!internship.academicTermId && termResult?.academicTermId) {
-      internship.academicTermId = termResult.academicTermId;
-    }
     await internship.save();
   } else {
     throw new AppError("Bạn không có quyền thiết lập chu kỳ nộp nhật ký", 403);
@@ -1578,9 +1681,10 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
   }
 
   const fileUrl = `/uploads/internship-reports/${file.filename}`;
+  const decodedOriginalName = decodeOriginalFilename(file.originalname);
 
   internship.reportFile = {
-    originalName: file.originalname,
+    originalName: decodedOriginalName,
     fileName: file.filename,
     fileUrl,
     fileSize: file.size,
@@ -1597,7 +1701,7 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
   });
   if (finalReport) {
     finalReport.file = {
-      originalName: file.originalname,
+      originalName: decodedOriginalName,
       fileName: file.filename,
       fileUrl,
       mimeType: file.mimetype,
@@ -1617,7 +1721,7 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
       title: "Báo cáo thực tập doanh nghiệp (Bản chính thức)",
       content: "File báo cáo tổng kết thực tập doanh nghiệp đã nộp bởi sinh viên",
       file: {
-        originalName: file.originalname,
+        originalName: decodedOriginalName,
         fileName: file.filename,
         fileUrl,
         mimeType: file.mimetype,
@@ -1646,8 +1750,8 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
         studentId: student._id,
         documentType: "SUBMISSION",
         scope: "SPECIFIC",
-        title: file.originalname,
-        fileName: file.filename,
+        title: decodedOriginalName,
+        fileName: decodedOriginalName,
         fileUrl,
         fileSize: file.size,
         fileType: file.mimetype,
@@ -1657,8 +1761,8 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
         uploadedBy: userId,
       });
     } else {
-      doc.fileName = file.filename;
-      doc.title = file.originalname;
+      doc.fileName = decodedOriginalName;
+      doc.title = decodedOriginalName;
       doc.fileUrl = fileUrl;
       doc.fileSize = file.size;
       doc.fileType = file.mimetype;
@@ -1677,7 +1781,7 @@ const uploadReportFile = async ({ internshipId = null, userId, file }) => {
         const studentName = studentUser?.fullName || "Sinh viên";
         const studentCode = student.studentCode ? ` (${student.studentCode})` : "";
         const notifTitle = `Sinh viên ${studentName} đã nộp 1 tài liệu`;
-        const notifMessage = `Sinh viên ${studentName}${studentCode} đã nộp file tài liệu thực tập: "${file.originalname}".`;
+        const notifMessage = `Sinh viên ${studentName}${studentCode} đã nộp file tài liệu thực tập: "${decodedOriginalName}".`;
         const targetDocId = doc?._id || internship._id;
         const targetLink = `/lecturer/internship-documents?tab=submissions&studentId=${student._id}&internshipId=${internship._id}&docId=${targetDocId}`;
 
@@ -2029,9 +2133,10 @@ const getReportFile = async (internshipId, requestingUser) => {
     }).sort({ createdAt: -1 });
 
     if (doc?.fileUrl) {
+      const decodedName = decodeOriginalFilename(doc.title || doc.fileName || "");
       internship.reportFile = {
-        originalName: doc.title || doc.fileName,
-        fileName: doc.fileName,
+        originalName: decodedName,
+        fileName: decodeOriginalFilename(doc.fileName || decodedName),
         fileUrl: doc.fileUrl,
         fileSize: doc.fileSize || 0,
         fileType: doc.fileType || null,
@@ -2044,7 +2149,14 @@ const getReportFile = async (internshipId, requestingUser) => {
     throw new AppError("Sinh viên chưa nộp file báo cáo thực tập", 404);
   }
 
-  return internship.reportFile;
+  const rawReport =
+    typeof internship.reportFile.toObject === "function"
+      ? internship.reportFile.toObject()
+      : { ...internship.reportFile };
+  return {
+    ...rawReport,
+    originalName: decodeOriginalFilename(rawReport.originalName || rawReport.fileName || ""),
+  };
 };
 
 export default {

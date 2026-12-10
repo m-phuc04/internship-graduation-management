@@ -155,11 +155,11 @@ router.patch(
   internshipController.updatePretestStatus,
 );
 
-// TBM: Nhập và lưu điểm nháp thực tập (CHỈ TBM)
+// GVGS được phân công & TBM: Nhập và lưu điểm nháp thực tập
 router.post(
   "/:id/grade",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   (req, res, next) => {
     req.body.internshipId = req.params.id;
     return evaluationController.gradeInternship(req, res, next);
@@ -169,7 +169,7 @@ router.post(
 router.put(
   "/:id/grade",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   (req, res, next) => {
     req.body.internshipId = req.params.id;
     return evaluationController.gradeInternship(req, res, next);
@@ -184,17 +184,17 @@ router.patch(
   internshipController.completeInternship,
 );
 
-// TBM / Admin: Cập nhật chu kỳ báo cáo cho toàn bộ học kỳ (BUG-019: không cho LECTURER ghi đè toàn học kỳ)
+// GVGS / TBM / Admin: Cập nhật chu kỳ nộp nhật ký độc lập theo phạm vi giảng viên trong học kỳ
 router.put(
   "/report-cycle",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("LECTURER", "TBM", "ADMIN"),
   internshipController.updateTermReportCycle,
 );
 router.patch(
   "/report-cycle",
   authMiddleware,
-  authorizeRoles("TBM", "ADMIN"),
+  authorizeRoles("LECTURER", "TBM", "ADMIN"),
   internshipController.updateTermReportCycle,
 );
 

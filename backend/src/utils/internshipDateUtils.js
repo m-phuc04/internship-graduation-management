@@ -87,6 +87,40 @@ export const getInternshipTotalWeeks = (internship) => {
  * - totalWeeks: 12, cycle: 2 -> [2, 4, 6, 8, 10, 12]
  * - totalWeeks: 12, cycle: 3 -> [3, 6, 9, 12]
  */
+export const resolveLecturerReportCycle = (
+  termDoc,
+  lecturerId = null,
+  fallbackCycle = null,
+) => {
+  const validCycles = [1, 2, 3];
+  const targetLecId = lecturerId?._id
+    ? lecturerId._id.toString()
+    : lecturerId
+      ? lecturerId.toString()
+      : null;
+
+  if (targetLecId && Array.isArray(termDoc?.internship?.lecturerReportCycles)) {
+    const matched = termDoc.internship.lecturerReportCycles.find((entry) => {
+      const entryLecId = entry?.lecturerId?._id
+        ? entry.lecturerId._id.toString()
+        : entry?.lecturerId
+          ? entry.lecturerId.toString()
+          : null;
+      return entryLecId && entryLecId === targetLecId;
+    });
+    if (matched && validCycles.includes(Number(matched.reportCycle))) {
+      return Number(matched.reportCycle);
+    }
+  }
+
+  if (fallbackCycle !== null && fallbackCycle !== undefined && validCycles.includes(Number(fallbackCycle))) {
+    return Number(fallbackCycle);
+  }
+
+  const termDefault = Number(termDoc?.internship?.reportCycle);
+  return validCycles.includes(termDefault) ? termDefault : 1;
+};
+
 export const getMandatoryReportWeeks = (totalWeeks, reportCycle = 1) => {
   const weeks = [];
   const limit = totalWeeks === 10 || totalWeeks === 12 ? totalWeeks : 12;

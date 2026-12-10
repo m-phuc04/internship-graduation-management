@@ -25,6 +25,10 @@ import {
   checkInternshipReadOnlyForStudent,
 } from "../utils/activityLockGuard.js";
 import { resolveStudentInternshipDocumentAccess } from "../utils/internshipDocumentAccess.js";
+import {
+  decodeOriginalFilename,
+  normalizeInternshipDocFilenames,
+} from "../utils/internshipFilenameUtils.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,7 +84,7 @@ export const getAllDocuments = async ({
     .populate("academicTermId", "termName code")
     .sort({ createdAt: -1 });
 
-  return documents;
+  return documents.map(normalizeInternshipDocFilenames);
 };
 
 export const createDocument = async ({
@@ -94,6 +98,7 @@ export const createDocument = async ({
     throw new AppError("Vui lòng chọn tệp tài liệu để tải lên", 400);
   }
 
+  const decodedOriginalName = decodeOriginalFilename(file.originalname);
   const fileUrl = `/uploads/internship-documents/${file.filename}`;
   let targetTermId = null;
   try {
@@ -108,8 +113,8 @@ export const createDocument = async ({
   const doc = await InternshipDocument.create({
     academicTermId: targetTermId,
     documentType: "DEPARTMENT",
-    title: typeof title === "string" && title.trim() ? title.trim() : file.originalname,
-    fileName: file.originalname,
+    title: typeof title === "string" && title.trim() ? title.trim() : decodedOriginalName,
+    fileName: decodedOriginalName,
     fileUrl,
     fileSize: file.size,
     fileType: file.mimetype,
@@ -270,7 +275,7 @@ export const getLecturerGuides = async (
     .populate("academicTermId", "termName code")
     .sort({ createdAt: -1 });
 
-  return docs;
+  return docs.map(normalizeInternshipDocFilenames);
 };
 
 // 2.3 Thêm mới tài liệu hướng dẫn
@@ -336,6 +341,7 @@ export const createLecturerGuide = async ({
     throw err;
   }
 
+  const decodedOriginalName = decodeOriginalFilename(file.originalname);
   const doc = await InternshipDocument.create({
     academicTermId: targetTermId || null,
     supervisorId: lecturer._id,
@@ -343,8 +349,8 @@ export const createLecturerGuide = async ({
     documentType: "GUIDE",
     scope: normalizedScope,
     category: typeof category === "string" && category.trim() ? category.trim() : "Tài liệu hướng dẫn",
-    title: typeof title === "string" && title.trim() ? title.trim() : file.originalname,
-    fileName: file.originalname,
+    title: typeof title === "string" && title.trim() ? title.trim() : decodedOriginalName,
+    fileName: decodedOriginalName,
     fileUrl,
     fileSize: file.size,
     fileType: file.mimetype,
@@ -356,7 +362,7 @@ export const createLecturerGuide = async ({
   try {
     const lecturerName = lecturer.userId?.fullName || "Giảng viên giám sát";
     const notifTitle = `GVGS ${lecturerName} đã đăng 1 tài liệu`;
-    const notifMessage = `Giảng viên giám sát đã đăng tài liệu mới: "${file.originalname}".`;
+    const notifMessage = `Giảng viên giám sát đã đăng tài liệu mới: "${decodedOriginalName}".`;
     const recipientUserIds = new Set();
 
     if (normalizedScope === "SPECIFIC" && targetInternshipId) {
@@ -477,13 +483,14 @@ export const updateLecturerGuide = async (
 
   // Nếu có tải lên file mới thay thế
   if (file) {
+    const decodedOriginalName = decodeOriginalFilename(file.originalname);
     unlinkFileSafe(doc.fileUrl);
     doc.fileUrl = `/uploads/internship-documents/${file.filename}`;
-    doc.fileName = file.originalname;
+    doc.fileName = decodedOriginalName;
     doc.fileSize = file.size;
     doc.fileType = file.mimetype;
     if (!title || !title.trim()) {
-      doc.title = file.originalname;
+      doc.title = decodedOriginalName;
     }
   }
 
@@ -626,6 +633,9 @@ export const getLecturerSubmissions = async (
 
       if (!alreadyInDocs) {
         try {
+          const syncedOriginalName = decodeOriginalFilename(
+            i.reportFile.originalName || i.reportFile.fileName || "bao_cao_thuc_tap.docx",
+          );
           const newDoc = await InternshipDocument.create({
             academicTermId: i.academicTermId || null,
             supervisorId: lecturer._id,
@@ -633,8 +643,8 @@ export const getLecturerSubmissions = async (
             studentId: i.studentId?._id || null,
             documentType: "SUBMISSION",
             scope: "SPECIFIC",
-            title: i.reportFile.originalName || "Báo cáo thực tập",
-            fileName: i.reportFile.fileName || i.reportFile.originalName || "bao_cao_thuc_tap.docx",
+            title: syncedOriginalName || "Báo cáo thực tập",
+            fileName: syncedOriginalName || "bao_cao_thuc_tap.docx",
             fileUrl: i.reportFile.fileUrl,
             fileSize: i.reportFile.fileSize || 0,
             fileType: i.reportFile.fileType || "application/octet-stream",
@@ -713,7 +723,7 @@ export const getLecturerSubmissions = async (
   });
 
   submissions = submissions.map((sub) => {
-    const sObj = sub.toObject ? sub.toObject() : { ...sub };
+    const sObj = normalizeInternshipDocFilenames(sub);
     const iId = sObj.internshipId?._id
       ? sObj.internshipId._id.toString()
       : sObj.internshipId?.toString();
@@ -908,7 +918,7 @@ export const getStudentGuides = async (
       status: internship.status,
     },
     supervisor: internship.lecturerId || null,
-    documents: docs,
+    documents: docs.map(normalizeInternshipDocFilenames),
     canSubmit: !isReadOnlyLocked,
     isReadOnlyLocked,
     submitBlockReason: "",
@@ -946,7 +956,7 @@ export const getStudentSubmissions = async (userId, { academicTermId = null } = 
 
   // Trả về dữ liệu kèm trạng thái đánh giá chính xác từ Giảng viên
   return submissions.map((doc) => {
-    const item = doc.toObject ? doc.toObject() : { ...doc };
+    const item = normalizeInternshipDocFilenames(doc);
     if (/báo cáo/i.test(item.category || "") && finalReport) {
       if (["REVIEWING", "APPROVED", "REJECTED"].includes(finalReport.status)) {
         item.status = finalReport.status;
@@ -1008,8 +1018,9 @@ export const createStudentSubmission = async ({
   }
 
   // 2. Xử lý an toàn dữ liệu đầu vào (không gọi .trim() trực tiếp nếu chưa kiểm tra type)
+  const decodedOriginalName = decodeOriginalFilename(file.originalname);
   const safeTitle =
-    typeof title === "string" && title.trim() ? title.trim() : file.originalname;
+    typeof title === "string" && title.trim() ? title.trim() : decodedOriginalName;
 
   const safeCategory =
     typeof category === "string" && category.trim()
@@ -1063,7 +1074,7 @@ export const createStudentSubmission = async ({
     documentType: "SUBMISSION",
     scope: "SPECIFIC",
     title: safeTitle,
-    fileName: file.originalname,
+    fileName: decodedOriginalName,
     fileUrl,
     fileSize: file.size,
     fileType: file.mimetype,
@@ -1077,7 +1088,7 @@ export const createStudentSubmission = async ({
   if (isReportCategory) {
     try {
       internship.reportFile = {
-        originalName: file.originalname,
+        originalName: decodedOriginalName,
         fileName: file.filename,
         fileUrl,
         fileSize: file.size,
@@ -1092,7 +1103,7 @@ export const createStudentSubmission = async ({
       });
       if (finalReport) {
         finalReport.file = {
-          originalName: file.originalname,
+          originalName: decodedOriginalName,
           fileName: file.filename,
           fileUrl,
           mimeType: file.mimetype,
@@ -1115,7 +1126,7 @@ export const createStudentSubmission = async ({
           title: "Báo cáo thực tập doanh nghiệp (Bản chính thức)",
           content: "File báo cáo tổng kết thực tập doanh nghiệp đã nộp bởi sinh viên",
           file: {
-            originalName: file.originalname,
+            originalName: decodedOriginalName,
             fileName: file.filename,
             fileUrl,
             mimeType: file.mimetype,
@@ -1141,7 +1152,7 @@ export const createStudentSubmission = async ({
         const studentName = student.userId?.fullName || "Sinh viên";
         const studentCode = student.studentCode ? ` (${student.studentCode})` : "";
         const notifTitle = `Sinh viên ${studentName} đã nộp 1 tài liệu`;
-        const notifMessage = `Sinh viên ${studentName}${studentCode} đã nộp file tài liệu thực tập: "${file.originalname}".`;
+        const notifMessage = `Sinh viên ${studentName}${studentCode} đã nộp file tài liệu thực tập: "${decodedOriginalName}".`;
 
         const targetLink = `/lecturer/internship-documents?tab=submissions&studentId=${student._id}&internshipId=${internship._id}&docId=${doc._id}`;
 
@@ -1161,7 +1172,7 @@ export const createStudentSubmission = async ({
             internshipId: internship._id,
             fileId: doc._id,
             docId: doc._id,
-            fileName: file.originalname,
+            fileName: decodedOriginalName,
             submittedAt: new Date(),
           },
         });

@@ -121,8 +121,8 @@ const LecturerInternshipPage = () => {
         setPagination(res.pagination || null);
         const resolvedCycle =
           Number(res.reportCycle) ||
-          Number(res.academicTerm?.internship?.reportCycle) ||
           Number(res.data?.[0]?.reportCycle) ||
+          Number(res.academicTerm?.internship?.reportCycle) ||
           1;
         setTermReportCycle(resolvedCycle);
       }
@@ -298,7 +298,7 @@ const LecturerInternshipPage = () => {
       const res = await internshipApi.updateTermReportCycle(termId, selectedCycle);
       if (res.success) {
         showToast(
-          `Đã thiết lập chu kỳ nộp nhật ký thành ${selectedCycle} tuần/lần cho toàn bộ sinh viên trong học kỳ!`,
+          `Đã thiết lập chu kỳ nộp nhật ký thành ${selectedCycle} tuần/lần cho các sinh viên bạn giám sát trong học kỳ!`,
           'success',
         );
         setTermReportCycle(selectedCycle);
@@ -1292,7 +1292,7 @@ const LecturerInternshipPage = () => {
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900">Cấu Hình Chu Kỳ Nộp Nhật Ký</h3>
-                <p className="text-xs text-slate-500">Áp dụng thống nhất cho toàn bộ sinh viên TTDN trong học kỳ</p>
+                <p className="text-xs text-slate-500">Áp dụng riêng cho các sinh viên TTDN do bạn giám sát trong học kỳ</p>
               </div>
             </div>
 
@@ -1304,7 +1304,7 @@ const LecturerInternshipPage = () => {
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 leading-relaxed pt-1 border-t border-blue-100">
-                Chu kỳ này sẽ được thiết lập tự động cho tất cả sinh viên Thực tập Doanh nghiệp (TTDN) thuộc học kỳ này.
+                Chu kỳ này chỉ áp dụng độc lập cho các sinh viên Thực tập Doanh nghiệp (TTDN) do bạn phụ trách trong học kỳ này và không ảnh hưởng đến giảng viên khác.
               </div>
             </div>
 
@@ -1351,7 +1351,7 @@ const LecturerInternshipPage = () => {
             <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200/80 text-[11px] text-amber-900 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
-                Việc thay đổi chu kỳ không làm mất dữ liệu nhật ký và file đính kèm sinh viên đã nộp trước đó. Toàn bộ sinh viên cùng học kỳ sẽ đồng bộ theo chu kỳ này.
+                Việc thay đổi chu kỳ không làm mất dữ liệu nhật ký và file đính kèm sinh viên đã nộp trước đó. Chỉ các sinh viên thuộc phạm vi giám sát của bạn trong học kỳ này sẽ đồng bộ theo chu kỳ này.
               </span>
             </div>
 
