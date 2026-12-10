@@ -1,4 +1,9 @@
 import axios from 'axios';
+import {
+  clearClientAuthStorage,
+  isLogoutTransitionActive,
+  isMissingAccessTokenError,
+} from '../utils/authSession';
 
 const axiosClient = axios.create({
   baseURL: '/api',
@@ -14,6 +19,53 @@ const CROSS_TAB_WAIT_TIMEOUT_MS = 8000;
 
 let isRefreshing = false;
 let failedQueue = [];
+let authAbortController =
+  typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+const createLogoutSilentError = () => ({
+  message: '',
+  status: 401,
+  isLogoutCancelled: true,
+});
+
+export const abortPendingAuthRequests = () => {
+  if (authAbortController) {
+    try {
+      authAbortController.abort('AUTH_LOGOUT');
+    } catch {
+      // Ignore abort errors
+    }
+    authAbortController =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+  }
+  isRefreshing = false;
+  if (failedQueue.length > 0) {
+    const silentErr = createLogoutSilentError();
+    failedQueue.forEach((prom) => prom.reject(silentErr));
+    failedQueue = [];
+  }
+  if (axiosClient.defaults?.headers?.common) {
+    delete axiosClient.defaults.headers.common.Authorization;
+    delete axiosClient.defaults.headers.common.authorization;
+  }
+};
+
+const isPublicUnauthenticatedRequest = (config) => {
+  const rawUrl = String(config?.url || '');
+  const method = String(config?.method || 'get').toLowerCase();
+  if (
+    rawUrl.includes('/auth/captcha') ||
+    rawUrl.includes('/auth/login') ||
+    rawUrl.includes('/auth/register') ||
+    rawUrl.includes('/auth/resend-registration-email')
+  ) {
+    return true;
+  }
+  if (method === 'get' && /^\/?news(\/|$|\?)/.test(rawUrl) && !rawUrl.includes('/news/manage')) {
+    return true;
+  }
+  return false;
+};
 
 const processQueue = (error, token = null) => {
   failedQueue.forEach((prom) => {
@@ -81,23 +133,7 @@ const waitForCrossTabRefresh = (failedAuthHeader) => {
 };
 
 const clearSessionStorage = () => {
-  localStorage.removeItem('accessToken');
-  localStorage.removeItem('refreshToken');
-  localStorage.removeItem('user');
-  localStorage.removeItem('lastActivityAt');
-  localStorage.removeItem(REFRESH_LOCK_KEY);
-  ['selectedAcademicTermId', 'lastKnownActiveTermId', 'selectedTermIsManual'].forEach((k) =>
-    localStorage.removeItem(k),
-  );
-  try {
-    Object.keys(localStorage).forEach((k) => {
-      if (k.startsWith('selectedTermId_') || k === 'lastSelectedTermId') {
-        localStorage.removeItem(k);
-      }
-    });
-  } catch {
-    // Bỏ qua lỗi đọc localStorage
-  }
+  clearClientAuthStorage();
 };
 
 const normalizeAxiosError = (error) => {
@@ -119,8 +155,16 @@ axiosClient.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('accessToken');
     config.headers = config.headers || {};
+
+    if (!token && isLogoutTransitionActive() && !isPublicUnauthenticatedRequest(config)) {
+      return Promise.reject(createLogoutSilentError());
+    }
+
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
+      if (!config.signal && authAbortController) {
+        config.signal = authAbortController.signal;
+      }
     } else if (!config._retry) {
       delete config.headers.Authorization;
     }
@@ -133,6 +177,27 @@ axiosClient.interceptors.request.use(
 axiosClient.interceptors.response.use(
   (response) => response.data,
   async (error) => {
+    if (error?.isLogoutCancelled) {
+      return Promise.reject(error);
+    }
+
+    const isCanceledRequest =
+      axios.isCancel(error) ||
+      error?.code === 'ERR_CANCELED' ||
+      error?.name === 'CanceledError' ||
+      error?.name === 'AbortError';
+
+    if (isCanceledRequest && isLogoutTransitionActive()) {
+      return Promise.reject(createLogoutSilentError());
+    }
+
+    if (
+      isLogoutTransitionActive() &&
+      (error?.response?.status === 401 || isMissingAccessTokenError(error))
+    ) {
+      return Promise.reject(createLogoutSilentError());
+    }
+
     const originalRequest = error.config;
 
     // Xử lý mã lỗi 401 và thử làm mới token một lần nếu người dùng đã đăng nhập
@@ -246,6 +311,9 @@ axiosClient.interceptors.response.use(
           const normalized = normalizeAxiosError(refreshErr);
           processQueue(normalized, null);
           clearSessionStorage();
+          if (isLogoutTransitionActive()) {
+            return Promise.reject(createLogoutSilentError());
+          }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(
               new CustomEvent('auth:session-expired', { detail: { message: normalized.message } }),

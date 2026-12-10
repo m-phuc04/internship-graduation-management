@@ -20,6 +20,14 @@ import AssignCouncilToThesisModal from '../../components/thesis/AssignCouncilToT
 import TopicEditRequestModal from '../../components/thesis/TopicEditRequestModal';
 import { isCouncilReportTimeExpired, getThesisRegistrationWindowStatus } from '../../utils/dateUtils';
 import { formatTopicTitle } from '../../utils/textUtils';
+import {
+  readBlindReviewerModeMap,
+  writeBlindReviewerModeMap,
+  setBlindReviewerModeForThesis,
+  removeBlindReviewerModesForTheses,
+  getBlindReviewerCountMode,
+  isBlindReviewerAssignmentComplete,
+} from '../../utils/blindReviewerModeUtils';
 
 import {
   GraduationCap,
@@ -1116,6 +1124,9 @@ const TbmThesisManagement = () => {
   const [autoAssigningReviewers, setAutoAssigningReviewers] = useState(false);
   const [unassigningAllReviewers, setUnassigningAllReviewers] = useState(false);
   const [unassignAllConfirmOpen, setUnassignAllConfirmOpen] = useState(false);
+  const [blindReviewerModeMap, setBlindReviewerModeMap] = useState(() =>
+    readBlindReviewerModeMap()
+  );
   const [unassignedReviewerSort, setUnassignedReviewerSort] = useState({
     column: null,
     direction: 'asc',
@@ -1158,18 +1169,11 @@ const TbmThesisManagement = () => {
     );
   }, []);
 
-  // Kiểm tra đề tài đã có đủ 2 GVPB chưa
-  const isThesisFullyAssigned = useCallback((item) => {
-    const hasPB1 = Boolean(
-      item.reviewer1Id ||
-      (Array.isArray(item.reviewers) && item.reviewers.some((r) => r.isPrivateReviewer && r.lecturerId))
-    );
-    const hasPB2 = Boolean(
-      item.reviewer2Id ||
-      (Array.isArray(item.reviewers) && item.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
-    );
-    return hasPB1 && hasPB2;
-  }, []);
+  // Kiểm tra đề tài đã hoàn tất phân công GVPB (1 GV khi chọn chế độ 1 GV, hoặc đủ 2 GV khi chọn chế độ 2 GV)
+  const isThesisFullyAssigned = useCallback(
+    (item) => isBlindReviewerAssignmentComplete(item, blindReviewerModeMap),
+    [blindReviewerModeMap]
+  );
 
   // Trích xuất tên giảng viên phản biện để sắp xếp A-Z / Z-A
   const getReviewerSortableName = useCallback((item, column) => {
@@ -1241,7 +1245,7 @@ const TbmThesisManagement = () => {
     [getReviewerSortableName]
   );
 
-  // 1. Bảng 1: Đề tài chưa phân công phản biện (0 hoặc 1 GVPB)
+  // 1. Bảng 1: Đề tài chưa phân công phản biện (chưa đủ GVPB theo chế độ 1 GV / 2 GV)
   const unassignedReviewerTheses = React.useMemo(() => {
     if (activeMainTab !== 'PRIVATE_REVIEWER') return [];
     return displayedTheses.filter((t) => !isThesisFullyAssigned(t));
@@ -1252,7 +1256,7 @@ const TbmThesisManagement = () => {
     [unassignedReviewerTheses, unassignedReviewerSort, sortReviewerThesesList]
   );
 
-  // 2. Bảng 2: Đề tài đã phân công phản biện (đủ 2 GVPB)
+  // 2. Bảng 2: Đề tài đã phân công phản biện (hoàn tất theo chế độ 1 GV hoặc 2 GV)
   const assignedReviewerTheses = React.useMemo(() => {
     if (activeMainTab !== 'PRIVATE_REVIEWER') return [];
     return displayedTheses.filter((t) => isThesisFullyAssigned(t));
@@ -1313,6 +1317,18 @@ const TbmThesisManagement = () => {
         academicTermId: currentTerm?._id || '',
       });
       if (res.success) {
+        if (Array.isArray(res.data?.assignmentDetails) && res.data.assignmentDetails.length > 0) {
+          setBlindReviewerModeMap((prev) => {
+            const next = { ...prev };
+            for (const detail of res.data.assignmentDetails) {
+              if (detail?.thesisId) {
+                next[String(detail.thesisId)] = 2;
+              }
+            }
+            writeBlindReviewerModeMap(next);
+            return next;
+          });
+        }
         showToast(res.message || 'Tự động phân công phản biện thành công!', 'success');
         await fetchTheses();
       }
@@ -1331,6 +1347,16 @@ const TbmThesisManagement = () => {
         academicTermId: currentTerm?._id || '',
       });
       if (res.success) {
+        const ungradedIds = theses
+          .filter(
+            (t) =>
+              t.status !== 'REJECTED' &&
+              t.status !== 'COMPLETED' &&
+              !hasThesisReviewerScores(t)
+          )
+          .map((t) => String(t._id));
+        const nextModeMap = removeBlindReviewerModesForTheses(ungradedIds);
+        setBlindReviewerModeMap(nextModeMap);
         showToast(res.message || 'Đã bỏ phân công phản biện thành công!', 'success');
         setUnassignAllConfirmOpen(false);
         await fetchTheses();
@@ -1476,6 +1502,9 @@ const TbmThesisManagement = () => {
       }
     }
 
+    const reviewerMode = getBlindReviewerCountMode(item, blindReviewerModeMap);
+    const isOneReviewerAssigned = reviewerMode === 1 && Boolean(rev1Name) && !rev2Name;
+
     const score1 = item.scores?.reviewer1Score ?? item.scores?.student1Reviewer1Score;
     const score2 = item.scores?.reviewer2Score ?? item.scores?.student1Reviewer2Score;
 
@@ -1561,6 +1590,8 @@ const TbmThesisManagement = () => {
         <td className="py-3.5 px-4 whitespace-nowrap">
           {rev2Name ? (
             <span className="font-semibold text-slate-800">{rev2Name}</span>
+          ) : isOneReviewerAssigned ? (
+            <span className="text-slate-400 italic text-[11px]">—</span>
           ) : (
             <span className="text-amber-600 italic font-medium">Chưa phân công</span>
           )}
@@ -3047,28 +3078,61 @@ const TbmThesisManagement = () => {
                       </span>
                     </div>
 
-                    {/* Nút Tự động phân công theo lĩnh vực */}
-                    <button
-                      type="button"
-                      disabled={
-                        isPrivateReviewerAllTerms ||
-                        isReadOnly ||
-                        autoAssigningReviewers ||
-                        unassigningAllReviewers ||
-                        unassignedReviewerTheses.length === 0
-                      }
-                      onClick={handleAutoAssignReviewers}
-                      className="inline-flex items-center justify-center px-4 py-2.5 bg-[#123891] hover:bg-[#102d7d] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-xs hover:shadow transition cursor-pointer shrink-0"
-                      title={
-                        isPrivateReviewerAllTerms
-                          ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để tự động phân công phản biện'
-                          : isReadOnly
-                            ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
-                            : 'Tự động ghép cặp đối ứng giảng viên cùng lĩnh vực (tối đa 5 GVPB 1 & 5 GVPB 2 mỗi GV, không trùng GVHD)'
-                      }
-                    >
-                      <span>{autoAssigningReviewers ? 'Đang phân công...' : 'Tự động phân công theo lĩnh vực'}</span>
-                    </button>
+                    {/* Nhóm nút Tự động phân công & Bỏ phân công tất cả */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Nút Tự động phân công theo lĩnh vực */}
+                      <button
+                        type="button"
+                        disabled={
+                          isPrivateReviewerAllTerms ||
+                          isReadOnly ||
+                          autoAssigningReviewers ||
+                          unassigningAllReviewers ||
+                          unassignedReviewerTheses.length === 0
+                        }
+                        onClick={handleAutoAssignReviewers}
+                        className="inline-flex items-center justify-center px-4 py-2.5 bg-[#123891] hover:bg-[#102d7d] border border-transparent disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-xs hover:shadow transition cursor-pointer shrink-0"
+                        title={
+                          isPrivateReviewerAllTerms
+                            ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để tự động phân công phản biện'
+                            : isReadOnly
+                              ? 'Học kỳ đã đóng — chỉ được xem, không thể phân công phản biện'
+                              : 'Tự động ghép cặp đối ứng giảng viên cùng lĩnh vực (tối đa 5 GVPB 1 & 5 GVPB 2 mỗi GV, không trùng GVHD)'
+                        }
+                      >
+                        <span>{autoAssigningReviewers ? 'Đang phân công...' : 'Tự động phân công theo lĩnh vực'}</span>
+                      </button>
+
+                      {/* Nút Bỏ phân công tất cả */}
+                      <button
+                        type="button"
+                        disabled={
+                          isPrivateReviewerAllTerms ||
+                          isReadOnly ||
+                          unassigningAllReviewers ||
+                          autoAssigningReviewers ||
+                          unassignableReviewerThesesCount === 0
+                        }
+                        onClick={() => setUnassignAllConfirmOpen(true)}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 disabled:opacity-50 disabled:cursor-not-allowed font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer shrink-0"
+                        title={
+                          isPrivateReviewerAllTerms
+                            ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để bỏ phân công phản biện'
+                            : isReadOnly
+                              ? 'Học kỳ đã đóng — chỉ được xem, không thể bỏ phân công phản biện'
+                              : unassignableReviewerThesesCount === 0
+                                ? lockedGradedReviewerThesesCount > 0
+                                  ? 'Tất cả đề tài đã phân công đều đã có điểm phản biện nên được khóa giữ nguyên'
+                                  : 'Hiện không có đề tài nào để bỏ phân công phản biện'
+                                : 'Bỏ phân công phản biện cho các đề tài chưa có điểm phản biện trong học kỳ'
+                        }
+                      >
+                        <UserX className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {unassigningAllReviewers ? 'Đang bỏ phân công...' : 'Bỏ phân công tất cả'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
                   {unassignedReviewerTheses.length === 0 ? (
@@ -3108,43 +3172,13 @@ const TbmThesisManagement = () => {
                         {assignedReviewerTheses.length} đề tài
                       </span>
                     </div>
-
-                    {/* Nút Bỏ phân công tất cả */}
-                    <button
-                      type="button"
-                      disabled={
-                        isPrivateReviewerAllTerms ||
-                        isReadOnly ||
-                        unassigningAllReviewers ||
-                        autoAssigningReviewers ||
-                        unassignableReviewerThesesCount === 0
-                      }
-                      onClick={() => setUnassignAllConfirmOpen(true)}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 disabled:opacity-50 disabled:cursor-not-allowed font-bold text-xs rounded-xl shadow-2xs transition cursor-pointer shrink-0"
-                      title={
-                        isPrivateReviewerAllTerms
-                          ? 'Vui lòng chọn một học kỳ cụ thể đang hoạt động để bỏ phân công phản biện'
-                          : isReadOnly
-                            ? 'Học kỳ đã đóng — chỉ được xem, không thể bỏ phân công phản biện'
-                            : unassignableReviewerThesesCount === 0
-                              ? lockedGradedReviewerThesesCount > 0
-                                ? 'Tất cả đề tài đã phân công đều đã có điểm phản biện nên được khóa giữ nguyên'
-                                : 'Hiện không có đề tài nào để bỏ phân công phản biện'
-                              : 'Bỏ phân công phản biện cho các đề tài chưa có điểm phản biện trong học kỳ'
-                      }
-                    >
-                      <UserX className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>
-                        {unassigningAllReviewers ? 'Đang bỏ phân công...' : 'Bỏ phân công tất cả'}
-                      </span>
-                    </button>
                   </div>
 
                   {assignedReviewerTheses.length === 0 ? (
                     <div className="p-8">
                       <EmptyState
-                        title="Chưa có đề tài nào được phân công đủ 2 phản biện"
-                        description="Khi các đề tài được phân công đủ 2 giảng viên phản biện, chúng sẽ tự động hiển thị tại đây."
+                        title="Chưa có đề tài nào hoàn tất phân công phản biện"
+                        description="Khi các đề tài đã được phân công đủ giảng viên phản biện (1 GV hoặc 2 GV), chúng sẽ tự động hiển thị tại đây."
                       />
                     </div>
                   ) : (
@@ -3950,7 +3984,12 @@ const TbmThesisManagement = () => {
         isOpen={assignReviewersOpen}
         onClose={() => setAssignReviewersOpen(false)}
         thesis={selectedThesis}
-        onSuccess={(updatedThesis) => {
+        onSuccess={(updatedThesis, savedMode) => {
+          const targetId = updatedThesis?._id || selectedThesis?._id;
+          if (targetId && (savedMode === 1 || savedMode === 2)) {
+            const nextMap = setBlindReviewerModeForThesis(targetId, savedMode);
+            setBlindReviewerModeMap(nextMap);
+          }
           if (updatedThesis) {
             setSelectedThesis(updatedThesis);
             setTheses((prev) =>

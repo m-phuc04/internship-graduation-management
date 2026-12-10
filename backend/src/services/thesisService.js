@@ -1240,7 +1240,7 @@ const hasReviewerScoreRecorded = (thesis) => {
 // ====================
 const assignReviewers = async (
   thesisId,
-  { reviewer1Id = null, reviewer2Id = null, reviewers = null, tbmUserId },
+  { reviewer1Id = null, reviewer2Id = null, reviewers = null, reviewerCount = null, tbmUserId },
 ) => {
   const thesis = await Thesis.findById(thesisId);
   if (!thesis) {
@@ -1500,22 +1500,42 @@ const assignReviewers = async (
 
   thesis.reviewers = effectiveReviewersList;
 
-  // State Transition: If both PB Kín and PB Hội đồng are assigned
+  // State Transition: Respect 1 GV vs 2 GV assignment mode
   const hasPrivate = effectiveReviewersList.some((r) => r.isPrivateReviewer) || Boolean(thesis.reviewer1Id);
   const hasCouncil = effectiveReviewersList.some((r) => r.isCouncilReviewer) || Boolean(thesis.reviewer2Id);
 
-  if (hasPrivate && hasCouncil) {
+  const parsedReviewerCount = Number(reviewerCount);
+  let effectiveReviewerCount =
+    parsedReviewerCount === 1 || parsedReviewerCount === 2 ? parsedReviewerCount : null;
+  if (hasCouncil) {
+    effectiveReviewerCount = 2;
+  } else if (!hasPrivate && !hasCouncil) {
+    effectiveReviewerCount = null;
+  } else if (effectiveReviewerCount === null) {
+    effectiveReviewerCount =
+      thesis.reviewerCount === 1 || thesis.reviewerCount === 2
+        ? thesis.reviewerCount
+        : null;
+  }
+  thesis.reviewerCount = effectiveReviewerCount;
+
+  const isAssignmentComplete =
+    effectiveReviewerCount === 1 ? hasPrivate : hasPrivate && hasCouncil;
+
+  if (isAssignmentComplete) {
     if (["PENDING_TBM_APPROVAL", "APPROVED"].includes(thesis.status)) {
       thesis.status = "ASSIGNED_REVIEWERS";
     }
     thesis.assignedAt = new Date();
     thesis.assignedBy = tbmUserId || null;
-  } else if (!hasPrivate && !hasCouncil) {
+  } else {
     if (thesis.status === "ASSIGNED_REVIEWERS") {
       thesis.status = "APPROVED";
     }
-    thesis.assignedAt = null;
-    thesis.assignedBy = null;
+    if (!hasPrivate && !hasCouncil) {
+      thesis.assignedAt = null;
+      thesis.assignedBy = null;
+    }
   }
 
   await thesis.save();
@@ -1585,6 +1605,7 @@ const unassignAllReviewers = async ({ academicTermId }) => {
 
     thesis.reviewer1Id = null;
     thesis.reviewer2Id = null;
+    thesis.reviewerCount = null;
     thesis.reviewers = [];
     thesis.assignedAt = null;
     thesis.assignedBy = null;
@@ -1648,7 +1669,7 @@ const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
     return Number(scoreHD) >= 4.0;
   });
 
-  // 3. Lọc ra các đề tài chưa được phân công đủ 2 phản biện VÀ chưa có điểm phản biện (chưa bị khóa)
+  // 3. Lọc ra các đề tài chưa hoàn tất phân công phản biện VÀ chưa có điểm phản biện (chưa bị khóa)
   const needAssignmentTheses = eligibleTheses.filter((t) => {
     if (hasReviewerScoreRecorded(t)) return false;
     const hasPB1 = Boolean(
@@ -1659,6 +1680,15 @@ const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
       t.reviewer2Id ||
       (Array.isArray(t.reviewers) && t.reviewers.some((r) => r.isCouncilReviewer && r.lecturerId))
     );
+    const effectiveMode =
+      t.reviewerCount === 1 || t.reviewerCount === 2
+        ? t.reviewerCount
+        : hasPB1 && !hasPB2
+          ? 1
+          : 2;
+    if (effectiveMode === 1) {
+      return !hasPB1;
+    }
     return !(hasPB1 && hasPB2);
   });
 
@@ -2162,6 +2192,7 @@ const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
     await assignReviewers(item.thesis._id, {
       reviewer1Id: item.targetR1,
       reviewer2Id: item.targetR2,
+      reviewerCount: 2,
       tbmUserId,
     });
 

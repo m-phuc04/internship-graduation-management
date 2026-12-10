@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import notificationApi, { triggerNotificationRefresh, triggerPageRefresh } from '../../api/notificationApi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { isLogoutTransitionActive } from '../../utils/authSession';
 import {
   Bell,
   Check,
@@ -38,6 +39,9 @@ const NotificationDropdown = () => {
   }, [user, token, isAuthenticated, authLoading]);
 
   const canCallProtectedApi = useCallback(() => {
+    if (isLogoutTransitionActive()) {
+      return false;
+    }
     const current = authRef.current;
     if (current.authLoading || !current.isAuthenticated || !current.user || !current.token) {
       return false;

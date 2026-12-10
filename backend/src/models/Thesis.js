@@ -76,6 +76,12 @@ const thesisSchema = new mongoose.Schema(
       default: null,
     },
 
+    reviewerCount: {
+      type: Number,
+      enum: [1, 2, null],
+      default: null,
+    },
+
     councilId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Council",

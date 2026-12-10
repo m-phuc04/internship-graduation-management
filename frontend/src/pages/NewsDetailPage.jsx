@@ -191,7 +191,7 @@ const NewsDetailPage = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={logout}
+                    onClick={() => logout()}
                     title="Đăng xuất"
                     className="p-1.5 hover:bg-slate-200/60 rounded-lg text-rose-600 transition cursor-pointer"
                   >

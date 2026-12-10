@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
+import { isLogoutTransitionActive, isMissingAccessTokenError } from '../utils/authSession';
 
 const ToastContext = createContext(null);
 
@@ -10,8 +11,26 @@ export const ToastProvider = ({ children }) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const clearToasts = useCallback(() => {
+    setToasts([]);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    window.addEventListener('auth:logout', clearToasts);
+    return () => {
+      window.removeEventListener('auth:logout', clearToasts);
+    };
+  }, [clearToasts]);
+
   const showToast = useCallback((message, type = 'success', duration = 4000) => {
     if (!message) return;
+    if (
+      isLogoutTransitionActive() &&
+      (isMissingAccessTokenError(message) || type === 'error' || type === 'warning')
+    ) {
+      return;
+    }
     const cleanMessage = String(message)
       .replace(/\s*\(MSSV\)/g, '')
       .replace(/\s*\(CLOSED\)/gi, '');
@@ -56,7 +75,8 @@ export const ToastProvider = ({ children }) => {
     showInfo,
     toast,
     removeToast,
-  }), [showToast, showSuccess, showError, showWarning, showInfo, toast, removeToast]);
+    clearToasts,
+  }), [showToast, showSuccess, showError, showWarning, showInfo, toast, removeToast, clearToasts]);
 
   return (
     <ToastContext.Provider value={value}>

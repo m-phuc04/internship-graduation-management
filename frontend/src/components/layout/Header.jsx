@@ -33,8 +33,9 @@ const Header = ({ onOpenMobile, isCollapsed = false, onToggleCollapse }) => {
     return 'Bảng điều khiển';
   };
 
-  const handleLogout = async () => {
-    await logout();
+  const handleLogout = () => {
+    setDropdownOpen(false);
+    logout();
   };
 
   const isAdmin = user?.role === 'ADMIN';

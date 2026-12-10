@@ -4,6 +4,10 @@ import thesisApi from '../../api/thesisApi';
 import lecturerApi from '../../api/lecturerApi';
 import { useToast } from '../../context/ToastContext';
 import { AlertCircle, BookOpen, Lock } from 'lucide-react';
+import {
+  getBlindReviewerCountMode,
+  setBlindReviewerModeForThesis,
+} from '../../utils/blindReviewerModeUtils';
 
 const hasReviewerScoreRecorded = (thesis) => {
   const sc = thesis?.scores;
@@ -67,13 +71,10 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
         }
       }
 
+      const initialMode = getBlindReviewerCountMode(thesis);
       setReviewer1Id(r1);
-      setReviewer2Id(r2);
-      if (r1 && !r2) {
-        setReviewerCount(1);
-      } else {
-        setReviewerCount(2);
-      }
+      setReviewer2Id(initialMode === 1 ? '' : r2);
+      setReviewerCount(initialMode);
       fetchLecturers();
     }
   }, [isOpen, thesis]);
@@ -169,14 +170,19 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
       const payload = {
         reviewer1Id: reviewer1Id || null,
         reviewer2Id: effectiveReviewer2Id || null,
+        reviewerCount,
         reviewers: reviewersPayload,
       };
 
       const res = await thesisApi.assignReviewers(thesis._id, payload);
 
       if (res.success) {
+        setBlindReviewerModeForThesis(thesis._id, reviewerCount);
+        const updatedData = res.data
+          ? { ...res.data, reviewerCount: res.data.reviewerCount ?? reviewerCount }
+          : res.data;
         showToast('Phân công phản biện thành công.', 'success');
-        onSuccess(res.data);
+        onSuccess(updatedData, reviewerCount);
         onClose();
       }
     } catch (err) {

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import UserProfileModal from '../components/common/UserProfileModal';
@@ -87,6 +87,23 @@ export const UserProfileProvider = ({ children }) => {
       ...prev,
       isOpen: false,
     }));
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setModalState({ isOpen: false, userId: null, initialData: null });
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleAuthLogout = () => {
+      setModalState({ isOpen: false, userId: null, initialData: null });
+    };
+    window.addEventListener('auth:logout', handleAuthLogout);
+    return () => {
+      window.removeEventListener('auth:logout', handleAuthLogout);
+    };
   }, []);
 
   return (
