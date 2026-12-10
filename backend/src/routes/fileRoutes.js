@@ -21,6 +21,10 @@ import {
   canStudentAccessThesisDocuments,
 } from "../utils/thesisDocumentAccess.js";
 import { canStudentAccessInternshipDocuments } from "../utils/internshipDocumentAccess.js";
+import {
+  buildContentDispositionHeader,
+  decodeOriginalFilename,
+} from "../utils/internshipFilenameUtils.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -464,14 +468,46 @@ router.get("/:folder/:filename", authenticateFileRequest, async (req, res, next)
 
     const ext = path.extname(target.filename).toLowerCase();
     const forceDownload = req.query.download === "1" || ext !== ".pdf";
-    const safeDispName = path.basename(target.filename).replace(/["\r\n]/g, "_");
 
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, no-store");
-    res.setHeader(
-      "Content-Disposition",
-      `${forceDownload ? "attachment" : "inline"}; filename="${safeDispName}"`
-    );
+
+    // Strictly TTDN-scoped UTF-8 Content-Disposition (RFC 5987 filename* + ASCII fallback)
+    if (target.folder === "internship-documents" || target.folder === "internship-reports") {
+      let resolvedOriginalName = null;
+      if (target.folder === "internship-documents") {
+        const doc = await InternshipDocument.findOne({ fileUrl: target.fileUrl })
+          .select("fileName title")
+          .lean();
+        resolvedOriginalName = doc?.fileName || doc?.title || null;
+      } else {
+        const intern = await Internship.findOne({ "reportFile.fileUrl": target.fileUrl })
+          .select("reportFile.originalName reportFile.fileName")
+          .lean();
+        if (intern?.reportFile?.originalName || intern?.reportFile?.fileName) {
+          resolvedOriginalName = intern.reportFile.originalName || intern.reportFile.fileName;
+        } else {
+          const rep = await InternshipReport.findOne({
+            $or: [{ fileUrl: target.fileUrl }, { "file.fileUrl": target.fileUrl }],
+          })
+            .select("file.originalName file.fileName")
+            .lean();
+          resolvedOriginalName = rep?.file?.originalName || rep?.file?.fileName || null;
+        }
+      }
+
+      const displayFileName = decodeOriginalFilename(resolvedOriginalName || target.filename);
+      res.setHeader(
+        "Content-Disposition",
+        buildContentDispositionHeader(displayFileName, { inline: !forceDownload })
+      );
+    } else {
+      const safeDispName = path.basename(target.filename).replace(/["\r\n]/g, "_");
+      res.setHeader(
+        "Content-Disposition",
+        `${forceDownload ? "attachment" : "inline"}; filename="${safeDispName}"`
+      );
+    }
 
     return res.sendFile(target.resolvedPath, { acceptRanges: false }, (err) => {
       if (err && !res.headersSent) {

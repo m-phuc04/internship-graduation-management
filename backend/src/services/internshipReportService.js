@@ -19,6 +19,7 @@ import {
   getWeekEndDate,
   isWeekEnded,
   getInternshipTotalWeeks,
+  resolveLecturerReportCycle,
 } from "../utils/internshipDateUtils.js";
 import {
   assertInternshipEditableByStudent,
@@ -120,16 +121,18 @@ const createReport = async ({
       );
     }
 
-    // 2. Kiểm tra chu kỳ nộp nhật ký của GVGS (theo học kỳ)
-    let cycle = internship.reportCycle || 1;
+    // 2. Kiểm tra chu kỳ nộp nhật ký độc lập theo GVGS của sinh viên trong học kỳ
+    let termDoc = null;
     if (internship.academicTermId) {
-      const termDoc = await AcademicTerm.findById(
+      termDoc = await AcademicTerm.findById(
         internship.academicTermId._id || internship.academicTermId
       ).lean();
-      if (termDoc?.internship?.reportCycle) {
-        cycle = termDoc.internship.reportCycle;
-      }
     }
+    const cycle = resolveLecturerReportCycle(
+      termDoc,
+      internship.lecturerId,
+      internship.reportCycle,
+    );
 
     if (validWeek % cycle !== 0) {
       throw new AppError(
@@ -472,14 +475,17 @@ const getReportsForStudent = async (userId, { academicTermId } = {}) => {
 
   let reports = [];
   if (internship) {
+    let termDoc = null;
     if (internship.academicTermId) {
-      const termDoc = await AcademicTerm.findById(
+      termDoc = await AcademicTerm.findById(
         internship.academicTermId._id || internship.academicTermId
       ).lean();
-      if (termDoc?.internship?.reportCycle) {
-        internship.reportCycle = termDoc.internship.reportCycle;
-      }
     }
+    internship.reportCycle = resolveLecturerReportCycle(
+      termDoc,
+      internship.lecturerId,
+      internship.reportCycle,
+    );
 
     reports = await InternshipReport.find({
       internshipId: internship._id,

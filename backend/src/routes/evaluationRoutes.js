@@ -5,18 +5,18 @@ import authorizeRoles from "../middlewares/roleMiddleware.js";
 
 const router = express.Router();
 
-// 1. Nhập điểm nháp TTDN (CHỈ TBM)
+// 1. Nhập điểm nháp TTDN (GVGS được phân công & TBM)
 router.post(
   "/internship/grade",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   evaluationController.gradeInternship,
 );
 
 router.put(
   "/internship/grade",
   authMiddleware,
-  authorizeRoles("TBM"),
+  authorizeRoles("LECTURER", "TBM"),
   evaluationController.gradeInternship,
 );
 

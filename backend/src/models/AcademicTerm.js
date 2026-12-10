@@ -60,6 +60,32 @@ const academicTermSchema = new mongoose.Schema(
       evaluationStart: { type: Date, default: null },
       evaluationDeadline: { type: Date, default: null },
       reportCycle: { type: Number, enum: [1, 2, 3], default: 1 },
+      lecturerReportCycles: {
+        type: [
+          {
+            lecturerId: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: "Lecturer",
+              required: true,
+            },
+            reportCycle: {
+              type: Number,
+              enum: [1, 2, 3],
+              required: true,
+            },
+            updatedAt: {
+              type: Date,
+              default: Date.now,
+            },
+            updatedBy: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: "User",
+              default: null,
+            },
+          },
+        ],
+        default: [],
+      },
     },
 
     // Mốc thời gian Khóa luận Tốt nghiệp (KLTN)

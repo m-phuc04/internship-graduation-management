@@ -113,10 +113,11 @@ const gradeInternship = async (req, res, next) => {
       criteria,
     });
 
+    const actorLabel = req.user?.role === "LECTURER" ? "Giảng viên" : "TBM";
     await logActivity(req, {
-      action: "TBM lưu điểm nháp thực tập",
+      action: `${actorLabel} lưu điểm nháp thực tập`,
       module: "EVALUATION",
-      description: `TBM đã lưu điểm nháp TTDN (${result.auditInfo?.previousScore ?? "chưa có"} -> ${result.auditInfo?.newScore}) cho hồ sơ ${targetInternshipId}`,
+      description: `${actorLabel} đã lưu điểm nháp TTDN (${result.auditInfo?.previousScore ?? "chưa có"} -> ${result.auditInfo?.newScore}) cho hồ sơ ${targetInternshipId}`,
       targetId: targetInternshipId,
       targetModel: "Internship",
       status: "SUCCESS",
