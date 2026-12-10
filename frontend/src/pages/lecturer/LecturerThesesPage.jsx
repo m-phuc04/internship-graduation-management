@@ -5465,13 +5465,13 @@ const LecturerThesesPage = () => {
       {/* MODAL: CHẤM ĐIỂM (BOX POPUP NHẬP ĐIỂM SV1 & SV2) */}
       {/* ========================================================================= */}
       {gradeBoxOpen && gradeBoxThesis && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-100 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 overflow-hidden">
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                 <div
-                  className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-white shadow-sm ${
+                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center font-bold text-white shadow-sm shrink-0 ${
                     gradeBoxRole === 'REVIEWER1'
                       ? 'bg-blue-600 shadow-blue-200'
                       : gradeBoxRole === 'REVIEWER2'
@@ -5481,33 +5481,31 @@ const LecturerThesesPage = () => {
                           : 'bg-[#123891] shadow-blue-200'
                   }`}
                 >
-                  <Award className="w-5 h-5" />
+                  <Award className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
                     Chấm Điểm Đề Tài Khóa Luận
                   </h3>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span
-                      className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border uppercase tracking-wider ${
-                        gradeBoxRole === 'REVIEWER1'
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : gradeBoxRole === 'REVIEWER2'
-                            ? 'bg-blue-50 text-[#102d7d] border-blue-200'
-                            : gradeBoxRole === 'COUNCIL'
-                              ? 'bg-blue-50 text-[#102d7d] border-blue-200'
-                              : 'bg-blue-50 text-[#102d7d] border-blue-200'
-                      }`}
-                    >
-                      {gradeBoxRole === 'REVIEWER1'
-                        ? 'GVPB 1 (30%)'
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border uppercase tracking-wider whitespace-nowrap ${
+                      gradeBoxRole === 'REVIEWER1'
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
                         : gradeBoxRole === 'REVIEWER2'
-                          ? 'GVPB 2 (30%)'
+                          ? 'bg-blue-50 text-[#102d7d] border-blue-200'
                           : gradeBoxRole === 'COUNCIL'
-                            ? 'HỘI ĐỒNG (20%)'
-                            : 'GVHD (50%)'}
-                    </span>
-                  </div>
+                            ? 'bg-blue-50 text-[#102d7d] border-blue-200'
+                            : 'bg-blue-50 text-[#102d7d] border-blue-200'
+                    }`}
+                  >
+                    {gradeBoxRole === 'REVIEWER1'
+                      ? 'GVPB 1 (30%)'
+                      : gradeBoxRole === 'REVIEWER2'
+                        ? 'GVPB 2 (30%)'
+                        : gradeBoxRole === 'COUNCIL'
+                          ? 'HỘI ĐỒNG (20%)'
+                          : 'GVHD (50%)'}
+                  </span>
                 </div>
               </div>
 
@@ -5517,181 +5515,110 @@ const LecturerThesesPage = () => {
                   setGradeBoxOpen(false);
                   setGradeBoxThesis(null);
                 }}
-                className="p-2 text-slate-400 hover:text-slate-700 rounded-xl transition cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer shrink-0"
               >
                 ✕
               </button>
             </div>
 
-            {/* Thesis Title & Student Info Card */}
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
-              <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
-                Đề tài chấm điểm
-              </div>
-              <div className="font-bold text-slate-900 text-sm leading-snug">
-                {gradeBoxThesis.thesisTitle}
-              </div>
-              <div className="text-[11px] text-slate-500 font-medium pt-1">
-                Số sinh viên:{' '}
-                <strong className="text-slate-800">
-                  {gradeBoxThesis.studentCount === 2 ? 'Nhóm 2 sinh viên' : 'Cá nhân (1 sinh viên)'}
-                </strong>
-              </div>
-            </div>
-
-            {/* Other council members scores info */}
-            {(gradeBoxRole === 'COUNCIL' || gradeBoxRole === 'REVIEWER2') && Array.isArray(gradeBoxThesis.scores?.councilLecturerScores) && gradeBoxThesis.scores.councilLecturerScores.length > 0 && (
-              <div className="p-3 bg-blue-50/70 rounded-2xl border border-blue-200 text-xs space-y-1.5">
-                <div className="font-bold text-[#123891] flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Điểm các thành viên trong Hội đồng đã chấm:</span>
-                </div>
-                <div className="space-y-1">
-                  {gradeBoxThesis.scores.councilLecturerScores.map((cls, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 text-[11.5px] text-slate-700 bg-white/70 px-2.5 py-1 rounded-lg border border-blue-100">
-                      <span className="font-medium">• {cls.lecturerName || 'Giảng viên'}:</span>
-                      {gradeBoxThesis.studentCount === 2 && gradeBoxThesis.secondStudentId ? (
-                        <span className="font-bold font-mono text-[#123891]">
-                          SV1: {gradeBoxThesis.scores?.isStudent1Failed ? 'Rớt (0)' : (cls.student1Score ?? '—')} | SV2: {gradeBoxThesis.scores?.isStudent2Failed ? 'Rớt (0)' : (cls.student2Score ?? '—')}
-                        </span>
-                      ) : (
-                        <span className="font-bold font-mono text-[#123891]">
-                          {gradeBoxThesis.scores?.isStudent1Failed ? 'Rớt (0 điểm)' : `${cls.student1Score ?? cls.score ?? '—'} điểm`}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <div className="text-[10px] text-slate-500 italic pt-0.5">
-                  * Điểm Hội đồng chung (20%) sẽ tự động tính bằng trung bình cộng điểm của các giảng viên.
-                </div>
-              </div>
-            )}
-
-            {/* Score Inputs Form */}
-            <form onSubmit={handleConfirmGradeBox} className="space-y-4">
-              <div className="space-y-3">
-                {/* SV 1 Input */}
-                <div className={`p-3.5 rounded-2xl border space-y-2 ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-rose-50/50 border-rose-200' : gradeBoxThesis.scores?.isStudent1Reopened ? 'bg-amber-50/50 border-amber-200' : 'bg-blue-50/60 border-blue-100'}`}>
-                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                    <span className="font-bold text-[#123891] flex items-center gap-1.5">
-                      <span className={`w-2 h-2 rounded-full ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-rose-500' : gradeBoxThesis.scores?.isStudent1Reopened ? 'bg-amber-500' : 'bg-[#123891]'}`} />
-                      SV1: {gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1'}
+            {/* Scrollable Body + Sticky Footer Form */}
+            <form onSubmit={handleConfirmGradeBox} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5 sm:py-3.5 space-y-3">
+                {/* Thesis Title & Student Info Card */}
+                <div className="px-3 py-2.5 sm:px-3.5 rounded-xl sm:rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
+                      Đề tài chấm điểm
                     </span>
-                    <div className="flex items-center gap-2 flex-wrap justify-end">
-                      <span className="font-mono text-slate-500 text-[11px]">
-                        MSSV: {gradeBoxThesis.studentId?.studentCode || '—'}
-                      </span>
-                      {gradeBoxThesis.scores?.isStudent1Failed ? (() => {
-                        const fail1 = getStudentFailInfo(gradeBoxThesis, 1);
-                        return (
-                          <>
-                            <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
-                              {fail1.badgeLabel}
-                            </span>
-                            {canReopenStudentInGradeBox(gradeBoxThesis, 1) && (
-                              <button
-                                type="button"
-                                onClick={() => handleRequestReopenStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
-                                disabled={confirmReopenDialog.loading}
-                                className="px-2.5 py-1 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                title="Bỏ đánh rớt cho sinh viên 1 (Chỉ TBM)"
-                              >
-                                <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-                                <span>Bỏ đánh rớt</span>
-                              </button>
-                            )}
-                          </>
-                        );
-                      })() : (
-                        <>
-                          {gradeBoxThesis.scores?.isStudent1Reopened && (
-                            <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
-                              Đang mở đánh giá
-                            </span>
-                          )}
-                          {canMarkStudentFailInGradeBox(gradeBoxThesis, 1, gradeBoxRole) && (
-                            <button
-                              type="button"
-                              onClick={() => handleRequestFailStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
-                              className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
-                              title="Đánh dấu rớt cho sinh viên này"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Rớt</span>
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
+                    <span className="text-[10px] sm:text-[11px] text-slate-600 font-semibold bg-white px-2 py-0.5 rounded-md border border-slate-200/80">
+                      {gradeBoxThesis.studentCount === 2 ? 'Nhóm 2 sinh viên' : 'Cá nhân (1 sinh viên)'}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
-                      Điểm SV1 (Thang 10) <span className="text-rose-500">*</span>:
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="10"
-                      required={!gradeBoxThesis.scores?.isStudent1Failed}
-                      disabled={Boolean(gradeBoxThesis.scores?.isStudent1Failed)}
-                      value={gradeBoxThesis.scores?.isStudent1Failed ? 0 : gradeSv1}
-                      onChange={(e) => setGradeSv1(e.target.value)}
-                      placeholder={gradeBoxThesis.scores?.isStudent1Failed ? '0 (Đã rớt)' : 'Nhập điểm từ 0 - 10...'}
-                      className={`w-full px-3 py-2 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-slate-100 text-rose-700 border-rose-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
-                    />
+                  <div className="font-bold text-slate-900 text-xs sm:text-sm leading-snug">
+                    {gradeBoxThesis.thesisTitle}
                   </div>
                 </div>
 
-                {/* SV 2 Input (If 2 students) */}
-                {gradeBoxThesis.studentCount === 2 && gradeBoxThesis.secondStudentId && (
-                  <div className={`p-3.5 rounded-2xl border space-y-2 ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-rose-50/50 border-rose-200' : gradeBoxThesis.scores?.isStudent2Reopened ? 'bg-amber-50/50 border-amber-200' : 'bg-blue-50/60 border-blue-100'}`}>
-                    <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-                      <span className="font-bold text-[#123891] flex items-center gap-1.5">
-                        <span className={`w-2 h-2 rounded-full ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-rose-500' : gradeBoxThesis.scores?.isStudent2Reopened ? 'bg-amber-500' : 'bg-[#123891]'}`} />
-                        SV2: {gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2'}
-                      </span>
-                      <div className="flex items-center gap-2 flex-wrap justify-end">
-                        <span className="font-mono text-slate-500 text-[11px]">
-                          MSSV: {gradeBoxThesis.secondStudentId?.studentCode || '—'}
-                        </span>
-                        {gradeBoxThesis.scores?.isStudent2Failed ? (() => {
-                          const fail2 = getStudentFailInfo(gradeBoxThesis, 2);
+                {/* Other council members scores info */}
+                {(gradeBoxRole === 'COUNCIL' || gradeBoxRole === 'REVIEWER2') && Array.isArray(gradeBoxThesis.scores?.councilLecturerScores) && gradeBoxThesis.scores.councilLecturerScores.length > 0 && (
+                  <div className="px-3 py-2 sm:px-3.5 sm:py-2.5 bg-blue-50/70 rounded-xl sm:rounded-2xl border border-blue-200 text-xs space-y-1.5">
+                    <div className="font-bold text-[#123891] flex items-center gap-1.5 text-[11px] sm:text-xs">
+                      <Users className="w-3.5 h-3.5 shrink-0" />
+                      <span>Điểm các thành viên trong Hội đồng đã chấm:</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-28 overflow-y-auto">
+                      {gradeBoxThesis.scores.councilLecturerScores.map((cls, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 text-[11px] text-slate-700 bg-white/80 px-2.5 py-1 rounded-lg border border-blue-100 min-w-0">
+                          <span className="font-medium truncate">• {cls.lecturerName || 'Giảng viên'}</span>
+                          {gradeBoxThesis.studentCount === 2 && gradeBoxThesis.secondStudentId ? (
+                            <span className="font-bold font-mono text-[#123891] shrink-0 whitespace-nowrap">
+                              SV1: {gradeBoxThesis.scores?.isStudent1Failed ? 'Rớt (0)' : (cls.student1Score ?? '—')} | SV2: {gradeBoxThesis.scores?.isStudent2Failed ? 'Rớt (0)' : (cls.student2Score ?? '—')}
+                            </span>
+                          ) : (
+                            <span className="font-bold font-mono text-[#123891] shrink-0 whitespace-nowrap">
+                              {gradeBoxThesis.scores?.isStudent1Failed ? 'Rớt (0 điểm)' : `${cls.student1Score ?? cls.score ?? '—'} điểm`}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="text-[10px] text-slate-500 italic leading-tight">
+                      * Điểm Hội đồng chung (20%) sẽ tự động tính bằng trung bình cộng điểm của các giảng viên.
+                    </div>
+                  </div>
+                )}
+
+                {/* Score Inputs Grid (2 columns on desktop when 2 students, stacked on mobile) */}
+                <div className={`grid grid-cols-1 ${gradeBoxThesis.studentCount === 2 && gradeBoxThesis.secondStudentId ? 'sm:grid-cols-2' : ''} gap-2.5 sm:gap-3`}>
+                  {/* SV 1 Input */}
+                  <div className={`p-2.5 sm:p-3 rounded-xl sm:rounded-2xl border space-y-2 ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-rose-50/50 border-rose-200' : gradeBoxThesis.scores?.isStudent1Reopened ? 'bg-amber-50/50 border-amber-200' : 'bg-blue-50/60 border-blue-100'}`}>
+                    <div className="flex items-start justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#123891] flex items-center gap-1.5">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-rose-500' : gradeBoxThesis.scores?.isStudent1Reopened ? 'bg-amber-500' : 'bg-[#123891]'}`} />
+                          <span className="truncate">SV1: {gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1'}</span>
+                        </div>
+                        <div className="font-mono text-slate-500 text-[11px] pl-3.5">
+                          MSSV: {gradeBoxThesis.studentId?.studentCode || '—'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                        {gradeBoxThesis.scores?.isStudent1Failed ? (() => {
+                          const fail1 = getStudentFailInfo(gradeBoxThesis, 1);
                           return (
                             <>
-                              <span className="px-2 py-0.5 text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
-                                {fail2.badgeLabel}
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
+                                {fail1.badgeLabel}
                               </span>
-                              {canReopenStudentInGradeBox(gradeBoxThesis, 2) && (
+                              {canReopenStudentInGradeBox(gradeBoxThesis, 1) && (
                                 <button
                                   type="button"
-                                  onClick={() => handleRequestReopenStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                  onClick={() => handleRequestReopenStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
                                   disabled={confirmReopenDialog.loading}
-                                  className="px-2.5 py-1 text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                  title="Bỏ đánh rớt cho sinh viên 2 (Chỉ TBM)"
+                                  className="px-2 py-0.5 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  title="Bỏ đánh rớt cho sinh viên 1 (Chỉ TBM)"
                                 >
-                                  <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-                                  <span>Bỏ đánh rớt</span>
+                                  <RefreshCw className="w-3 h-3 text-amber-600" />
+                                  <span>Bỏ rớt</span>
                                 </button>
                               )}
                             </>
                           );
                         })() : (
                           <>
-                            {gradeBoxThesis.scores?.isStudent2Reopened && (
-                              <span className="px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
+                            {gradeBoxThesis.scores?.isStudent1Reopened && (
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
                                 Đang mở đánh giá
                               </span>
                             )}
-                            {canMarkStudentFailInGradeBox(gradeBoxThesis, 2, gradeBoxRole) && (
+                            {canMarkStudentFailInGradeBox(gradeBoxThesis, 1, gradeBoxRole) && (
                               <button
                                 type="button"
-                                onClick={() => handleRequestFailStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
-                                className="px-2.5 py-1 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition flex items-center gap-1 cursor-pointer"
+                                onClick={() => handleRequestFailStudent(gradeBoxThesis, 1, gradeBoxThesis.studentId?.userId?.fullName || 'Sinh viên 1')}
+                                className="px-2 py-0.5 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition flex items-center gap-1 cursor-pointer"
                                 title="Đánh dấu rớt cho sinh viên này"
                               >
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                <AlertTriangle className="w-3 h-3 text-rose-600" />
                                 <span>Rớt</span>
                               </button>
                             )}
@@ -5699,25 +5626,102 @@ const LecturerThesesPage = () => {
                         )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <label className="text-xs font-bold text-slate-700 whitespace-nowrap">
-                        Điểm SV2 (Thang 10) <span className="text-rose-500">*</span>:
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] sm:text-xs font-bold text-slate-700 whitespace-nowrap">
+                        Điểm (Thang 10) <span className="text-rose-500">*</span>:
                       </label>
                       <input
                         type="number"
                         step="0.1"
                         min="0"
                         max="10"
-                        required={!gradeBoxThesis.scores?.isStudent2Failed}
-                        disabled={Boolean(gradeBoxThesis.scores?.isStudent2Failed)}
-                        value={gradeBoxThesis.scores?.isStudent2Failed ? 0 : gradeSv2}
-                        onChange={(e) => setGradeSv2(e.target.value)}
-                        placeholder={gradeBoxThesis.scores?.isStudent2Failed ? '0 (Đã rớt)' : 'Nhập điểm từ 0 - 10...'}
-                        className={`w-full px-3 py-2 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-slate-100 text-rose-700 border-rose-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
+                        required={!gradeBoxThesis.scores?.isStudent1Failed}
+                        disabled={Boolean(gradeBoxThesis.scores?.isStudent1Failed)}
+                        value={gradeBoxThesis.scores?.isStudent1Failed ? 0 : gradeSv1}
+                        onChange={(e) => setGradeSv1(e.target.value)}
+                        placeholder={gradeBoxThesis.scores?.isStudent1Failed ? '0 (Đã rớt)' : '0 - 10...'}
+                        className={`w-full px-2.5 py-1.5 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-slate-100 text-rose-700 border-rose-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
                       />
                     </div>
                   </div>
-                )}
+
+                  {/* SV 2 Input (If 2 students) */}
+                  {gradeBoxThesis.studentCount === 2 && gradeBoxThesis.secondStudentId && (
+                    <div className={`p-2.5 sm:p-3 rounded-xl sm:rounded-2xl border space-y-2 ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-rose-50/50 border-rose-200' : gradeBoxThesis.scores?.isStudent2Reopened ? 'bg-amber-50/50 border-amber-200' : 'bg-blue-50/60 border-blue-100'}`}>
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#123891] flex items-center gap-1.5">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-rose-500' : gradeBoxThesis.scores?.isStudent2Reopened ? 'bg-amber-500' : 'bg-[#123891]'}`} />
+                            <span className="truncate">SV2: {gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2'}</span>
+                          </div>
+                          <div className="font-mono text-slate-500 text-[11px] pl-3.5">
+                            MSSV: {gradeBoxThesis.secondStudentId?.studentCode || '—'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                          {gradeBoxThesis.scores?.isStudent2Failed ? (() => {
+                            const fail2 = getStudentFailInfo(gradeBoxThesis, 2);
+                            return (
+                              <>
+                                <span className="px-2 py-0.5 text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200 rounded-lg">
+                                  {fail2.badgeLabel}
+                                </span>
+                                {canReopenStudentInGradeBox(gradeBoxThesis, 2) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRequestReopenStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                    disabled={confirmReopenDialog.loading}
+                                    className="px-2 py-0.5 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    title="Bỏ đánh rớt cho sinh viên 2 (Chỉ TBM)"
+                                  >
+                                    <RefreshCw className="w-3 h-3 text-amber-600" />
+                                    <span>Bỏ rớt</span>
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })() : (
+                            <>
+                              {gradeBoxThesis.scores?.isStudent2Reopened && (
+                                <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded-lg">
+                                  Đang mở đánh giá
+                                </span>
+                              )}
+                              {canMarkStudentFailInGradeBox(gradeBoxThesis, 2, gradeBoxRole) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestFailStudent(gradeBoxThesis, 2, gradeBoxThesis.secondStudentId?.userId?.fullName || 'Sinh viên 2')}
+                                  className="px-2 py-0.5 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                                  title="Đánh dấu rớt cho sinh viên này"
+                                >
+                                  <AlertTriangle className="w-3 h-3 text-rose-600" />
+                                  <span>Rớt</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] sm:text-xs font-bold text-slate-700 whitespace-nowrap">
+                          Điểm (Thang 10) <span className="text-rose-500">*</span>:
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="10"
+                          required={!gradeBoxThesis.scores?.isStudent2Failed}
+                          disabled={Boolean(gradeBoxThesis.scores?.isStudent2Failed)}
+                          value={gradeBoxThesis.scores?.isStudent2Failed ? 0 : gradeSv2}
+                          onChange={(e) => setGradeSv2(e.target.value)}
+                          placeholder={gradeBoxThesis.scores?.isStudent2Failed ? '0 (Đã rớt)' : '0 - 10...'}
+                          className={`w-full px-2.5 py-1.5 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-slate-100 text-rose-700 border-rose-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* Comment / Evaluation (Optional) */}
                 <div>
@@ -5725,17 +5729,17 @@ const LecturerThesesPage = () => {
                     Nhận xét & Góp ý (Tùy chọn)
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={gradeComment}
                     onChange={(e) => setGradeComment(e.target.value)}
                     placeholder="Nhập nhận xét về tiến độ thực hiện, chất lượng đề tài, điểm mạnh & hạn chế..."
-                    className="w-full text-xs p-3 rounded-2xl border border-slate-200 focus:border-[#123891] focus:ring-2 focus:ring-blue-100 outline-none transition resize-none"
+                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:border-[#123891] focus:ring-2 focus:ring-blue-100 outline-none transition resize-none"
                   />
                 </div>
               </div>
 
               {/* Actions */}
-              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2 px-4 py-3 sm:px-5 sm:py-3.5 border-t border-slate-100 bg-slate-50/60 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -5743,14 +5747,14 @@ const LecturerThesesPage = () => {
                     setGradeBoxThesis(null);
                   }}
                   disabled={gradeSaving}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/70 rounded-xl transition cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={gradeSaving}
-                  className="px-5 py-2.5 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-md shadow-blue-100 transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-md shadow-blue-100 transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
                 >
                   {gradeSaving ? (
                     <>
