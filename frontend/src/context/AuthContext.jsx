@@ -1,7 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import authApi from '../api/authApi';
+import { abortPendingAuthRequests } from '../api/axiosClient';
 import { useToast } from './ToastContext';
+import {
+  beginLogoutTransition,
+  endLogoutTransition,
+  isLogoutTransitionActive,
+  clearClientAuthStorage,
+} from '../utils/authSession';
 
 const clearAcademicTermKeys = () => {
   ['selectedAcademicTermId', 'lastKnownActiveTermId', 'selectedTermIsManual'].forEach((k) =>
@@ -17,7 +26,7 @@ const IDLE_MESSAGE = 'Phiên đăng nhập đã hết hạn do không hoạt đ�
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const { showToast } = useToast();
+  const { showToast, clearToasts } = useToast();
   const navigate = useNavigate();
 
   const [user, setUser] = useState(() => {
@@ -62,6 +71,7 @@ export const AuthProvider = ({ children }) => {
   });
 
   const [loading, setLoading] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const idleTimerRef = useRef(null);
   const lastRecordedTimeRef = useRef(0);
@@ -106,6 +116,10 @@ export const AuthProvider = ({ children }) => {
   }, [showToast, navigate]);
 
   const login = async (accountCodeOrCreds, password, captchaId, captchaAnswer) => {
+    endLogoutTransition();
+    isLoggingOutRef.current = false;
+    setIsLoggingOut(false);
+
     let payload;
     if (typeof accountCodeOrCreds === 'object' && accountCodeOrCreds !== null) {
       payload = accountCodeOrCreds;
@@ -135,90 +149,173 @@ export const AuthProvider = ({ children }) => {
     throw new Error(res.message || 'Đăng nhập không thành công');
   };
 
-  const logout = useCallback(async () => {
-    if (isLoggingOutRef.current) return;
-    isLoggingOutRef.current = true;
+  const performBackendLogoutFireAndForget = useCallback((capturedUserId, capturedToken) => {
+    if (!capturedUserId || !capturedToken) return;
+    axios
+      .post(
+        '/api/auth/logout',
+        { userId: capturedUserId },
+        {
+          headers: { Authorization: `Bearer ${capturedToken}` },
+          withCredentials: true,
+          timeout: 5000,
+        },
+      )
+      .catch(() => {
+        // Không chặn luồng đăng xuất khi mạng chậm hoặc token đã hết hạn
+      });
+  }, []);
 
-    if (idleTimerRef.current) {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = null;
-    }
-
-    const currentUserId = user?._id || (() => {
-      try {
-        const u = JSON.parse(localStorage.getItem('user'));
-        return u?._id;
-      } catch {
-        return null;
-      }
-    })();
-    const currentToken = localStorage.getItem('accessToken');
-
-    // Xóa state React ngay lập tức để ngăn các component nền gọi thêm API bảo vệ
-    setUser(null);
-    setToken(null);
-
-    try {
-      if (currentUserId && currentToken) {
-        await authApi.logout(currentUserId);
-      }
-    } catch {
-      // Bỏ qua lỗi không nghiêm trọng on logout
-    } finally {
-      localStorage.removeItem('user');
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem(LAST_ACTIVITY_KEY);
-      localStorage.removeItem('auth_refresh_in_progress');
-      clearAcademicTermKeys();
-      isLoggingOutRef.current = false;
-    }
-  }, [user]);
-
-  const handleIdleLogout = useCallback(async () => {
-    if (isLoggingOutRef.current) return;
-    isLoggingOutRef.current = true;
-
-    if (idleTimerRef.current) {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = null;
-    }
-
-    const currentUserId = user?._id || (() => {
-      try {
-        const u = JSON.parse(localStorage.getItem('user'));
-        return u?._id;
-      } catch {
-        return null;
-      }
-    })();
-    const currentToken = localStorage.getItem('accessToken');
-
-    // Xóa state React ngay lập tức để dừng polling/fetch của các component nền
-    setUser(null);
-    setToken(null);
-
-    try {
-      if (currentUserId && currentToken) {
-        await authApi.logout(currentUserId);
-      }
-    } catch {
-      // Bỏ qua lỗi không nghiêm trọng
-    } finally {
-      localStorage.removeItem('user');
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem(LAST_ACTIVITY_KEY);
-      localStorage.removeItem('auth_refresh_in_progress');
-      clearAcademicTermKeys();
-      isLoggingOutRef.current = false;
-
-      showToast(IDLE_MESSAGE, 'error', 6000);
+  const logout = useCallback(() => {
+    if (isLoggingOutRef.current) {
       navigate('/login', { replace: true });
+      return;
     }
-  }, [user?._id, showToast, navigate]);
+    isLoggingOutRef.current = true;
+    beginLogoutTransition();
+
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+
+    const currentUserId =
+      user?._id ||
+      (() => {
+        try {
+          const u = JSON.parse(localStorage.getItem('user'));
+          return u?._id || null;
+        } catch {
+          return null;
+        }
+      })();
+    const currentToken = token || localStorage.getItem('accessToken');
+
+    // 1. Hủy ngay mọi request xác thực đang bay & xóa toàn bộ toast cũ
+    abortPendingAuthRequests();
+    if (clearToasts) {
+      clearToasts();
+    }
+
+    // 2. Xóa đồng bộ toàn bộ token, storage và cookie phía client
+    clearClientAuthStorage();
+
+    // 3. Reset state React đồng bộ để ProtectedRoute/Layout unmount ngay lập tức
+    try {
+      flushSync(() => {
+        setIsLoggingOut(true);
+        setUser(null);
+        setToken(null);
+        setLoading(false);
+      });
+    } catch {
+      setIsLoggingOut(true);
+      setUser(null);
+      setToken(null);
+      setLoading(false);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:logout'));
+    }
+
+    // 4. Điều hướng tức thì về trang đăng nhập, không cần F5
+    navigate('/login', { replace: true });
+
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        const path = window.location.pathname;
+        if (path !== '/login' && path !== '/register') {
+          window.location.replace('/login');
+        }
+      }, 60);
+    }
+
+    // 5. Gửi thông báo hủy phiên lên backend ở chế độ không chặn (fire-and-forget)
+    performBackendLogoutFireAndForget(currentUserId, currentToken);
+
+    setTimeout(() => {
+      isLoggingOutRef.current = false;
+      setIsLoggingOut(false);
+    }, 150);
+  }, [user?._id, token, clearToasts, navigate, performBackendLogoutFireAndForget]);
+
+  const handleIdleLogout = useCallback(() => {
+    if (isLoggingOutRef.current) return;
+    isLoggingOutRef.current = true;
+    beginLogoutTransition();
+
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+
+    const currentUserId =
+      user?._id ||
+      (() => {
+        try {
+          const u = JSON.parse(localStorage.getItem('user'));
+          return u?._id || null;
+        } catch {
+          return null;
+        }
+      })();
+    const currentToken = token || localStorage.getItem('accessToken');
+
+    abortPendingAuthRequests();
+    if (clearToasts) {
+      clearToasts();
+    }
+    clearClientAuthStorage();
+
+    try {
+      flushSync(() => {
+        setIsLoggingOut(true);
+        setUser(null);
+        setToken(null);
+        setLoading(false);
+      });
+    } catch {
+      setIsLoggingOut(true);
+      setUser(null);
+      setToken(null);
+      setLoading(false);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:logout'));
+    }
+
+    navigate('/login', { replace: true });
+
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        const path = window.location.pathname;
+        if (path !== '/login' && path !== '/register') {
+          window.location.replace('/login');
+        }
+      }, 60);
+    }
+
+    performBackendLogoutFireAndForget(currentUserId, currentToken);
+
+    // Hiển thị thông báo hết hạn không hoạt động sau khi đã hủy các request nền
+    setTimeout(() => {
+      endLogoutTransition();
+      isLoggingOutRef.current = false;
+      setIsLoggingOut(false);
+      showToast(IDLE_MESSAGE, 'error', 6000);
+    }, 120);
+  }, [user?._id, token, clearToasts, showToast, navigate, performBackendLogoutFireAndForget]);
 
   const recordActivity = useCallback(() => {
+    if (
+      isLoggingOutRef.current ||
+      isLogoutTransitionActive() ||
+      !localStorage.getItem('accessToken')
+    ) {
+      return;
+    }
     const now = Date.now();
     if (now - lastRecordedTimeRef.current > ACTIVITY_THROTTLE_MS) {
       lastRecordedTimeRef.current = now;
@@ -267,6 +364,13 @@ export const AuthProvider = ({ children }) => {
     idleTimerRef.current = setTimeout(checkIdleStatus, Math.max(initialRemaining, 1000));
 
     const handleUserActivity = () => {
+      if (
+        isLoggingOutRef.current ||
+        isLogoutTransitionActive() ||
+        !localStorage.getItem('accessToken')
+      ) {
+        return;
+      }
       recordActivity();
       if (idleTimerRef.current) {
         clearTimeout(idleTimerRef.current);
@@ -354,17 +458,16 @@ export const AuthProvider = ({ children }) => {
   // Đồng bộ trạng thái React khi axiosClient làm mới token hoặc báo hết phiên (HF-003)
   useEffect(() => {
     const handleSessionExpired = (event) => {
+      if (isLoggingOutRef.current || isLogoutTransitionActive()) {
+        return;
+      }
       if (idleTimerRef.current) {
         clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
       }
       setUser(null);
       setToken(null);
-      localStorage.removeItem('user');
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem(LAST_ACTIVITY_KEY);
-      clearAcademicTermKeys();
+      clearClientAuthStorage();
 
       if (window.location.pathname !== '/login') {
         const msg =
@@ -376,6 +479,13 @@ export const AuthProvider = ({ children }) => {
     };
 
     const handleTokenRefreshed = (event) => {
+      if (
+        isLoggingOutRef.current ||
+        isLogoutTransitionActive() ||
+        !localStorage.getItem('user')
+      ) {
+        return;
+      }
       const nextToken = event?.detail?.accessToken || localStorage.getItem('accessToken');
       if (nextToken) {
         setToken(nextToken);
@@ -412,7 +522,8 @@ export const AuthProvider = ({ children }) => {
         user,
         token,
         accessToken: token,
-        isAuthenticated: !!user && !!token,
+        isAuthenticated: !isLoggingOut && !!user && !!token,
+        isLoggingOut,
         role: user?.role || null,
         loading,
         login,

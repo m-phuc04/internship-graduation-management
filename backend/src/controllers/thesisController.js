@@ -289,6 +289,7 @@ const assignReviewers = async (req, res, next) => {
       reviewer1Id: req.body?.reviewer1Id,
       reviewer2Id: req.body?.reviewer2Id,
       reviewers: req.body?.reviewers,
+      reviewerCount: req.body?.reviewerCount,
       tbmUserId: req.user.userId,
     });
 

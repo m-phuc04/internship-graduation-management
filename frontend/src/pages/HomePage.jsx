@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { endLogoutTransition } from '../utils/authSession';
 import authApi from '../api/authApi';
 import newsApi from '../api/newsApi';
 import NewsDetailModal from '../components/news/NewsDetailModal';
@@ -108,6 +109,8 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
 
   useEffect(() => {
     if (!isAuthenticated) {
+      setProfileModalOpen(false);
+      setPasswordModalOpen(false);
       loadCaptcha();
     }
   }, [isAuthenticated]);
@@ -188,6 +191,7 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
 
   const handleLogin = async (e) => {
     if (e) e.preventDefault();
+    endLogoutTransition();
 
     if (!accountCode.trim() || !password) {
       showToast('Vui lòng nhập đầy đủ Mã đăng nhập và Mật khẩu', 'error');
@@ -251,6 +255,7 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
   // Xác thực và gửi yêu cầu đăng ký tài khoản sinh viên
   const handleRegister = async (e) => {
     if (e) e.preventDefault();
+    endLogoutTransition();
 
     const mssv = regStudentCode.trim();
     const email = regEmail.trim().toLowerCase();
@@ -328,8 +333,8 @@ const HomePage = ({ initialMode = 'LOGIN' }) => {
 
 
 
-  const handleLogout = async () => {
-    await logout();
+  const handleLogout = () => {
+    logout();
     loadCaptcha();
   };
 

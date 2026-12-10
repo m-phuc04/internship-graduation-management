@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import academicTermApi from '../api/academicTermApi';
 import { useAuth } from './AuthContext';
+import { isLogoutTransitionActive } from '../utils/authSession';
 
 const AcademicTermContext = createContext(null);
 
@@ -10,6 +11,7 @@ const KEY_MANUAL = 'selectedTermIsManual';
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 
 const hasValidStoredSession = () => {
+  if (isLogoutTransitionActive()) return false;
   const storedToken = localStorage.getItem('accessToken');
   if (!storedToken) return false;
   const savedLast = Number(localStorage.getItem('lastActivityAt'));
@@ -149,6 +151,22 @@ export const AcademicTermProvider = ({ children }) => {
       if (reqId === reqRef.current) setLoading(false);
     }
   }, [isStudent, isAuthenticated, token]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleAuthLogout = () => {
+      reqRef.current += 1;
+      setTerms([]);
+      setActiveTerm(null);
+      setSelectedTermId(null);
+      setError(null);
+      setLoading(false);
+    };
+    window.addEventListener('auth:logout', handleAuthLogout);
+    return () => {
+      window.removeEventListener('auth:logout', handleAuthLogout);
+    };
+  }, []);
 
   useEffect(() => {
     if (authLoading) return;

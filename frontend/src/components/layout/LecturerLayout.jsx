@@ -68,8 +68,9 @@ const LecturerLayout = () => {
     });
   };
 
-  const handleLogout = async () => {
-    await logout();
+  const handleLogout = () => {
+    setUserMenuOpen(false);
+    logout();
   };
 
   return (

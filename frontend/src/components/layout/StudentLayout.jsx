@@ -54,8 +54,9 @@ const StudentLayout = () => {
     };
   }, []);
 
-  const handleLogout = async () => {
-    await logout();
+  const handleLogout = () => {
+    setDropdownOpen(false);
+    logout();
   };
 
   // Ánh xạ đường dẫn sang tiêu đề breadcrumb
