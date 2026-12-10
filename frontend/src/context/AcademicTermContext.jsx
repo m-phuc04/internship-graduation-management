@@ -7,14 +7,25 @@ const AcademicTermContext = createContext(null);
 const KEY_SELECTED = 'selectedAcademicTermId';
 const KEY_LAST_ACTIVE = 'lastKnownActiveTermId';
 const KEY_MANUAL = 'selectedTermIsManual';
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+
+const hasValidStoredSession = () => {
+  const storedToken = localStorage.getItem('accessToken');
+  if (!storedToken) return false;
+  const savedLast = Number(localStorage.getItem('lastActivityAt'));
+  if (savedLast && Date.now() - savedLast >= IDLE_TIMEOUT_MS) {
+    return false;
+  }
+  return true;
+};
 
 export const AcademicTermProvider = ({ children }) => {
-  const { token, user } = useAuth();
+  const { token, user, isAuthenticated, loading: authLoading } = useAuth();
   const isStudent = user?.role === 'STUDENT';
   const [terms, setTerms] = useState([]);
   const [activeTerm, setActiveTerm] = useState(null);
   const [selectedTermId, setSelectedTermId] = useState(() => localStorage.getItem(KEY_SELECTED) || null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(token && user));
   const [error, setError] = useState(null);
   const reqRef = useRef(0);
 
@@ -26,6 +37,11 @@ export const AcademicTermProvider = ({ children }) => {
   };
 
   const refreshTerms = useCallback(async (opts = {}) => {
+    if (!isAuthenticated || !token || !hasValidStoredSession()) {
+      setLoading(false);
+      return;
+    }
+
     const reqId = ++reqRef.current;
     const silent = opts && opts.silent === true;
     try {
@@ -97,6 +113,13 @@ export const AcademicTermProvider = ({ children }) => {
       }
     } catch (err) {
       if (reqId !== reqRef.current) return;
+      if (!hasValidStoredSession()) {
+        setActiveTerm(null);
+        setTerms([]);
+        setSelectedTermId(null);
+        setError(null);
+        return;
+      }
       try {
         const activeRes = await academicTermApi.getActiveTerm();
         if (reqId !== reqRef.current) return;
@@ -125,33 +148,48 @@ export const AcademicTermProvider = ({ children }) => {
     } finally {
       if (reqId === reqRef.current) setLoading(false);
     }
-  }, [isStudent]);
+  }, [isStudent, isAuthenticated, token]);
 
   useEffect(() => {
-    if (!token) {
+    if (authLoading) return;
+    if (!isAuthenticated || !token || !hasValidStoredSession()) {
+      reqRef.current += 1;
+      setTerms([]);
+      setActiveTerm(null);
       setSelectedTermId(null);
+      setError(null);
+      setLoading(false);
+      return;
     }
     refreshTerms();
-  }, [refreshTerms, token]);
+  }, [authLoading, isAuthenticated, token, refreshTerms]);
 
   // Làm mới khi tab được focus lại hoặc định kỳ để phát hiện Admin chuyển học kỳ ACTIVE
   useEffect(() => {
-    if (!token) return undefined;
+    if (authLoading || !isAuthenticated || !token) return undefined;
     const onVisible = () => {
-      if (document.visibilityState === 'visible') refreshTerms({ silent: true });
+      if (document.visibilityState === 'visible' && hasValidStoredSession()) {
+        refreshTerms({ silent: true });
+      }
     };
-    const onFocus = () => refreshTerms({ silent: true });
+    const onFocus = () => {
+      if (hasValidStoredSession()) {
+        refreshTerms({ silent: true });
+      }
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
     const intervalId = isStudent
-      ? setInterval(() => refreshTerms({ silent: true }), 60000)
+      ? setInterval(() => {
+          if (hasValidStoredSession()) refreshTerms({ silent: true });
+        }, 60000)
       : null;
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
       if (intervalId) clearInterval(intervalId);
     };
-  }, [token, isStudent, refreshTerms]);
+  }, [authLoading, isAuthenticated, token, isStudent, refreshTerms]);
 
   // Chọn học kỳ (chủ động từ UI). Role STUDENT không được phép đổi học kỳ.
   const setCurrentTerm = useCallback(
