@@ -49,6 +49,34 @@ import {
 } from 'lucide-react';
 
 const viNameCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+const THESES_FETCH_LIMIT = 500;
+
+const matchesThesisSearch = (thesis, rawQuery) => {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return true;
+
+  const candidates = [
+    thesis?.thesisTitle,
+    thesis?.studentId?.studentCode,
+    thesis?.studentId?.userId?.fullName,
+    thesis?.secondStudentId?.studentCode,
+    thesis?.secondStudentId?.userId?.fullName,
+    thesis?.supervisorId?.lecturerCode,
+    thesis?.supervisorId?.userId?.fullName,
+    thesis?.reviewer1Id?.lecturerCode,
+    thesis?.reviewer1Id?.userId?.fullName,
+    thesis?.reviewer2Id?.lecturerCode,
+    thesis?.reviewer2Id?.userId?.fullName,
+    ...(Array.isArray(thesis?.reviewers)
+      ? thesis.reviewers.flatMap((r) => [
+          r?.lecturerId?.lecturerCode,
+          r?.lecturerId?.userId?.fullName,
+        ])
+      : []),
+  ];
+
+  return candidates.some((val) => val && String(val).toLowerCase().includes(q));
+};
 
 const TbmThesisManagement = () => {
   const { showToast } = useToast();
@@ -567,15 +595,14 @@ const TbmThesisManagement = () => {
     completedCount: 0,
   });
 
-  // Query Params for Tab 2
+  // Query Params for Tab 2 & Tab 3
   const [page, setPage] = useState(1);
-  const [limit] = useState(10);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('ALL');
   const [councilFilter, setCouncilFilter] = useState('ALL'); // 'ALL' | 'ASSIGNED' | 'UNASSIGNED' | 'POSTER' | 'ORAL'
   const [pagination, setPagination] = useState({
     page: 1,
-    limit: 10,
+    limit: THESES_FETCH_LIMIT,
     total: 0,
     totalPages: 1,
   });
@@ -594,15 +621,25 @@ const TbmThesisManagement = () => {
 
   const handleOpenTopicDetail = useCallback((topic) => {
     if (!topic) return;
-    const matchedThesis = theses.find(
-      (t) =>
-        (t.topicId && String(t.topicId?._id || t.topicId) === String(topic._id)) ||
-        (Array.isArray(topic.registeredGroups) &&
-          topic.registeredGroups.some(
-            (g) => g.thesisId && String(g.thesisId?._id || g.thesisId) === String(t._id)
-          )) ||
-        (t.thesisTitle && t.thesisTitle.trim().toLowerCase() === (topic.title || '').trim().toLowerCase())
-    );
+    const topicIdStr = String(topic._id);
+    const topicSupIdStr = topic.supervisorId ? String(topic.supervisorId?._id || topic.supervisorId) : null;
+    const normalizedTopicTitle = (topic.title || '').trim().toLowerCase();
+
+    const matchedThesis =
+      theses.find((t) => t.topicId && String(t.topicId?._id || t.topicId) === topicIdStr) ||
+      (Array.isArray(topic.registeredGroups)
+        ? theses.find((t) =>
+            topic.registeredGroups.some(
+              (g) => g.thesisId && String(g.thesisId?._id || g.thesisId) === String(t._id)
+            )
+          )
+        : null) ||
+      theses.find((t) => {
+        if (!t.thesisTitle || t.thesisTitle.trim().toLowerCase() !== normalizedTopicTitle) return false;
+        if (!topicSupIdStr) return true;
+        const tSupIdStr = t.supervisorId ? String(t.supervisorId?._id || t.supervisorId) : null;
+        return !tSupIdStr || tSupIdStr === topicSupIdStr;
+      });
 
     if (matchedThesis) {
       setSelectedThesis(matchedThesis);
@@ -864,27 +901,44 @@ const TbmThesisManagement = () => {
     if (termLoading) return;
     if (!effectiveThesisTermId) {
       setTheses([]);
+      setPagination({ page: 1, limit: THESES_FETCH_LIMIT, total: 0, totalPages: 1 });
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
-      const isMultiSectionTab = activeMainTab === 'COUNCIL_REVIEWER' || activeMainTab === 'PRIVATE_REVIEWER';
-      const params = {
-        page: isMultiSectionTab ? 1 : page,
-        limit: isMultiSectionTab ? 200 : limit,
-        status: isMultiSectionTab ? '' : (status === 'ALL' ? '' : status),
-        search,
+      const baseParams = {
+        limit: THESES_FETCH_LIMIT,
+        status: '',
         academicTermId: effectiveThesisTermId,
       };
-      const res = await thesisApi.getAll(params);
-      if (res.success) {
-        setTheses(res.data || []);
-        if (res.pagination) {
-          setPagination(res.pagination);
+      const firstRes = await thesisApi.getAll({ ...baseParams, page: 1 });
+      if (firstRes.success) {
+        let allTheses = Array.isArray(firstRes.data) ? [...firstRes.data] : [];
+        const totalPages = Number(firstRes.pagination?.totalPages || 1);
+
+        if (totalPages > 1) {
+          const remainingResponses = await Promise.all(
+            Array.from({ length: totalPages - 1 }, (_, i) =>
+              thesisApi.getAll({ ...baseParams, page: i + 2 })
+            )
+          );
+          for (const extraRes of remainingResponses) {
+            if (extraRes?.success && Array.isArray(extraRes.data)) {
+              allTheses = allTheses.concat(extraRes.data);
+            }
+          }
         }
-        if (res.stats) {
-          setStats(res.stats);
+
+        setTheses(allTheses);
+        setPagination({
+          page: 1,
+          limit: Math.max(THESES_FETCH_LIMIT, allTheses.length),
+          total: firstRes.pagination?.total ?? allTheses.length,
+          totalPages: 1,
+        });
+        if (firstRes.stats) {
+          setStats(firstRes.stats);
         }
       }
     } catch (err) {
@@ -892,7 +946,7 @@ const TbmThesisManagement = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, status, search, effectiveThesisTermId, termLoading, activeMainTab, showToast]);
+  }, [effectiveThesisTermId, termLoading, showToast]);
 
   useEffect(() => {
     fetchTheses();
@@ -1024,10 +1078,10 @@ const TbmThesisManagement = () => {
   const displayedTheses = React.useMemo(() => {
     let list = status === 'ALL' ? theses.filter((t) => t.status !== 'REJECTED') : theses;
     if (activeMainTab === 'PRIVATE_REVIEWER') {
-      return list.filter(hasSupervisorScore);
+      return list.filter((t) => hasSupervisorScore(t) && matchesThesisSearch(t, search));
     }
     if (activeMainTab === 'COUNCIL_REVIEWER') {
-      let eligible = theses.filter(hasBothReviewerScores);
+      let eligible = theses.filter((t) => hasBothReviewerScores(t) && matchesThesisSearch(t, search));
 
       if (councilFilter === 'ASSIGNED') {
         eligible = eligible.filter((t) => {
@@ -1054,7 +1108,7 @@ const TbmThesisManagement = () => {
       return eligible;
     }
     return list;
-  }, [theses, activeMainTab, hasSupervisorScore, hasBothReviewerScores, status, councilFilter, thesisCouncilMap, thesisReportFormatMap]);
+  }, [theses, activeMainTab, hasSupervisorScore, hasBothReviewerScores, status, search, councilFilter, thesisCouncilMap, thesisReportFormatMap]);
 
   // ==========================================
   // TAB 2: QUẢN LÝ PHÂN CÔNG PHẢN BIỆN KÍN
@@ -3165,7 +3219,7 @@ const TbmThesisManagement = () => {
                           >
                             {/* 1. STT */}
                             <td className="py-3.5 px-4 text-center font-medium text-xs text-slate-500">
-                              {(page - 1) * limit + idx + 1}
+                              {idx + 1}
                             </td>
 
                             {/* 2. Tên đề tài KLTN */}
