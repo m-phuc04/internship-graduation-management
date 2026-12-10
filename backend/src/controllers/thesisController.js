@@ -321,6 +321,41 @@ const autoAssignReviewersByField = async (req, res, next) => {
       tbmUserId: req.user.userId,
     });
 
+    await logActivity(req, {
+      action: "Tự động phân công giảng viên phản biện KLTN",
+      module: "THESIS",
+      description: result.message,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+    });
+
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ====================
+// TBM: Unassign All Reviewers (Except Graded Theses)
+// ====================
+const unassignAllReviewers = async (req, res, next) => {
+  try {
+    const result = await thesisService.unassignAllReviewers({
+      academicTermId: req.body?.academicTermId || req.query?.academicTermId,
+    });
+
+    await logActivity(req, {
+      action: "Bỏ phân công tất cả giảng viên phản biện KLTN",
+      module: "THESIS",
+      description: result.message,
+      targetModel: "Thesis",
+      status: "SUCCESS",
+    });
+
     res.status(200).json({
       success: true,
       message: result.message,
@@ -1469,6 +1504,7 @@ export default {
   assignSupervisor,
   assignReviewers,
   autoAssignReviewersByField,
+  unassignAllReviewers,
   supervisorAcceptThesis,
   supervisorRejectThesis,
   supervisorCancelThesis,

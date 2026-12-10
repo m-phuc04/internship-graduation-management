@@ -1217,6 +1217,24 @@ const assignSupervisor = async (thesisId, { supervisorId, tbmUserId }) => {
     });
 };
 
+const hasReviewerScoreRecorded = (thesis) => {
+  const sc = thesis?.scores;
+  if (!sc) return false;
+  const hasVal = (v) =>
+    v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v));
+  return Boolean(
+    hasVal(sc.reviewer1Score) ||
+      hasVal(sc.reviewer2Score) ||
+      hasVal(sc.reviewerScore) ||
+      hasVal(sc.student1Reviewer1Score) ||
+      hasVal(sc.student2Reviewer1Score) ||
+      hasVal(sc.student1Reviewer2Score) ||
+      hasVal(sc.student2Reviewer2Score) ||
+      hasVal(sc.student1ReviewerScore) ||
+      hasVal(sc.student2ReviewerScore),
+  );
+};
+
 // ====================
 // 5. TBM Assigns Reviewers (Reviewer 1 & Reviewer 2 / Reviewers List)
 // ====================
@@ -1239,6 +1257,13 @@ const assignReviewers = async (
 
   if (thesis.status === "REJECTED") {
     throw new AppError("Đề tài đã bị từ chối / không đạt (FAIL), không thể phân công giảng viên phản biện.", 400);
+  }
+
+  if (hasReviewerScoreRecorded(thesis)) {
+    throw new AppError(
+      "Đề tài đã có điểm phản biện được ghi nhận nên đã khóa, không thể chỉnh sửa phân công giảng viên phản biện.",
+      400,
+    );
   }
 
   const scoreHD = thesis.scores?.supervisorScore ?? thesis.scores?.student1SupervisorScore;
@@ -1342,6 +1367,17 @@ const assignReviewers = async (
   }
 
   // Handle Reviewer 1 (PB Kín)
+  const prevRev1Id =
+    thesis.reviewer1Id?.toString() ||
+    (Array.isArray(thesis.reviewers) &&
+      thesis.reviewers.find((r) => r.isPrivateReviewer && r.lecturerId)?.lecturerId?.toString()) ||
+    null;
+  const prevRev2Id =
+    thesis.reviewer2Id?.toString() ||
+    (Array.isArray(thesis.reviewers) &&
+      thesis.reviewers.find((r) => r.isCouncilReviewer && r.lecturerId)?.lecturerId?.toString()) ||
+    null;
+
   if (effectiveReviewer1Id) {
     const rev1 = await Lecturer.findById(effectiveReviewer1Id).populate("userId");
     if (!rev1) throw new AppError("Không tìm thấy giảng viên phản biện kín", 404);
@@ -1367,7 +1403,7 @@ const assignReviewers = async (
       }
     }
 
-    if (rev1.userId?._id) {
+    if (rev1.userId?._id && rev1._id.toString() !== prevRev1Id) {
       await notificationService.createNotification({
         recipientId: rev1.userId._id,
         type: "THESIS",
@@ -1408,7 +1444,7 @@ const assignReviewers = async (
       }
     }
 
-    if (rev2.userId?._id) {
+    if (rev2.userId?._id && rev2._id.toString() !== prevRev2Id) {
       await notificationService.createNotification({
         recipientId: rev2.userId._id,
         type: "THESIS",
@@ -1474,6 +1510,12 @@ const assignReviewers = async (
     }
     thesis.assignedAt = new Date();
     thesis.assignedBy = tbmUserId || null;
+  } else if (!hasPrivate && !hasCouncil) {
+    if (thesis.status === "ASSIGNED_REVIEWERS") {
+      thesis.status = "APPROVED";
+    }
+    thesis.assignedAt = null;
+    thesis.assignedBy = null;
   }
 
   await thesis.save();
@@ -1506,6 +1548,78 @@ const assignReviewers = async (
 };
 
 // ==========================================
+// TBM: Unassign All Reviewers (Bỏ phân công tất cả đề tài chưa có điểm phản biện)
+// ==========================================
+const unassignAllReviewers = async ({ academicTermId }) => {
+  const scope = await resolveTargetTerm(academicTermId, {
+    allowAll: false,
+    allowDefaultActive: false,
+    required: true,
+  });
+  await assertTermIsWritable(scope.termId, "bỏ phân công giảng viên phản biện");
+
+  const query = {
+    academicTermId: scope.termId,
+    status: { $nin: ["REJECTED", "COMPLETED"] },
+  };
+
+  const allTheses = await Thesis.find(query);
+
+  let unassignedCount = 0;
+  let lockedGradedCount = 0;
+
+  for (const thesis of allTheses) {
+    const hasAnyReviewer = Boolean(
+      thesis.reviewer1Id ||
+        thesis.reviewer2Id ||
+        (Array.isArray(thesis.reviewers) && thesis.reviewers.length > 0) ||
+        thesis.status === "ASSIGNED_REVIEWERS",
+    );
+
+    if (!hasAnyReviewer) continue;
+
+    if (hasReviewerScoreRecorded(thesis)) {
+      lockedGradedCount++;
+      continue;
+    }
+
+    thesis.reviewer1Id = null;
+    thesis.reviewer2Id = null;
+    thesis.reviewers = [];
+    thesis.assignedAt = null;
+    thesis.assignedBy = null;
+
+    if (thesis.scores) {
+      thesis.scores.isReviewer1ScoreLocked = false;
+      thesis.scores.isReviewer2ScoreLocked = false;
+      thesis.markModified("scores");
+    }
+
+    if (thesis.status === "ASSIGNED_REVIEWERS") {
+      thesis.status = "APPROVED";
+    }
+
+    await thesis.save();
+    unassignedCount++;
+  }
+
+  let message = "Hiện không có đề tài nào cần bỏ phân công phản biện.";
+  if (unassignedCount > 0 && lockedGradedCount > 0) {
+    message = `Đã bỏ phân công phản biện cho ${unassignedCount} đề tài (giữ nguyên ${lockedGradedCount} đề tài đã có điểm phản biện).`;
+  } else if (unassignedCount > 0) {
+    message = `Đã bỏ phân công phản biện cho ${unassignedCount} đề tài.`;
+  } else if (lockedGradedCount > 0) {
+    message = `Không có đề tài nào được bỏ phân công vì tất cả ${lockedGradedCount} đề tài đã có điểm phản biện.`;
+  }
+
+  return {
+    unassignedCount,
+    lockedGradedCount,
+    message,
+  };
+};
+
+// ==========================================
 // TBM: Auto Assign Reviewers By Field (Tự động phân công phản biện theo lĩnh vực)
 // ==========================================
 const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
@@ -1534,8 +1648,9 @@ const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
     return Number(scoreHD) >= 4.0;
   });
 
-  // 3. Lọc ra các đề tài chưa được phân công đủ 2 phản biện
+  // 3. Lọc ra các đề tài chưa được phân công đủ 2 phản biện VÀ chưa có điểm phản biện (chưa bị khóa)
   const needAssignmentTheses = eligibleTheses.filter((t) => {
+    if (hasReviewerScoreRecorded(t)) return false;
     const hasPB1 = Boolean(
       t.reviewer1Id ||
       (Array.isArray(t.reviewers) && t.reviewers.some((r) => r.isPrivateReviewer && r.lecturerId))
@@ -1551,148 +1666,518 @@ const autoAssignReviewersByField = async ({ academicTermId, tbmUserId }) => {
   const lecturers = await Lecturer.find({ isActive: true }).populate("userId");
   const activeLecturers = lecturers.filter((l) => l.userId && l.userId.isActive !== false);
 
-  // 5. Tính tải phản biện hiện tại của từng giảng viên (mỗi GV tối đa 5 đề tài)
-  const MAX_REVIEW_LOAD = 5;
-  const reviewLoadMap = new Map(); // lecturerId string -> count
+  const normalizeField = (f) => (typeof f === "string" ? f.trim().toLowerCase() : "");
+
+  // 5. Hai bộ đếm tải tự động riêng biệt cho từng giảng viên trong học kỳ:
+  // - Tối đa 5 đề tài cho vai trò GVPB 1
+  // - Tối đa 5 đề tài cho vai trò GVPB 2
+  const MAX_AUTO_R1_LOAD = 5;
+  const MAX_AUTO_R2_LOAD = 5;
+  const r1LoadMap = new Map();
+  const r2LoadMap = new Map();
+  const lecFieldSetMap = new Map();
+  const directedPairMap = new Map(); // "${r1}->${r2}" -> count
+
   for (const l of activeLecturers) {
-    reviewLoadMap.set(l._id.toString(), 0);
+    const idStr = l._id.toString();
+    r1LoadMap.set(idStr, 0);
+    r2LoadMap.set(idStr, 0);
+    const normalizedSet = new Set(
+      (Array.isArray(l.fields) ? l.fields : []).map(normalizeField).filter(Boolean),
+    );
+    lecFieldSetMap.set(idStr, normalizedSet);
   }
+
+  const extractR1Id = (t) =>
+    t.reviewer1Id?.toString() ||
+    (Array.isArray(t.reviewers) &&
+      t.reviewers.find((r) => r.isPrivateReviewer && r.lecturerId)?.lecturerId?.toString()) ||
+    null;
+
+  const extractR2Id = (t) =>
+    t.reviewer2Id?.toString() ||
+    (Array.isArray(t.reviewers) &&
+      t.reviewers.find((r) => r.isCouncilReviewer && r.lecturerId)?.lecturerId?.toString()) ||
+    null;
+
+  const addDirectedPairCount = (r1, r2) => {
+    if (!r1 || !r2) return;
+    const key = `${r1}->${r2}`;
+    directedPairMap.set(key, (directedPairMap.get(key) || 0) + 1);
+  };
+
+  const getDirectedPairCount = (r1, r2) => {
+    if (!r1 || !r2) return 0;
+    return directedPairMap.get(`${r1}->${r2}`) || 0;
+  };
 
   for (const t of allTheses) {
-    const r1 = t.reviewer1Id?.toString() ||
-      (Array.isArray(t.reviewers) && t.reviewers.find((r) => r.isPrivateReviewer)?.lecturerId?.toString());
-    const r2 = t.reviewer2Id?.toString() ||
-      (Array.isArray(t.reviewers) && t.reviewers.find((r) => r.isCouncilReviewer)?.lecturerId?.toString());
+    const r1 = extractR1Id(t);
+    const r2 = extractR2Id(t);
 
-    if (r1 && reviewLoadMap.has(r1)) {
-      reviewLoadMap.set(r1, reviewLoadMap.get(r1) + 1);
+    if (r1 && r1LoadMap.has(r1)) {
+      r1LoadMap.set(r1, r1LoadMap.get(r1) + 1);
     }
-    if (r2 && reviewLoadMap.has(r2) && r2 !== r1) {
-      reviewLoadMap.set(r2, reviewLoadMap.get(r2) + 1);
+    if (r2 && r2LoadMap.has(r2)) {
+      r2LoadMap.set(r2, r2LoadMap.get(r2) + 1);
+    }
+    if (r1 && r2) {
+      addDirectedPairCount(r1, r2);
     }
   }
 
-  // Helper tính điểm khớp lĩnh vực giữa giảng viên và đề tài
-  const getMatchingScore = (lec, thesisFields = []) => {
-    if (!Array.isArray(thesisFields) || thesisFields.length === 0) return 0;
-    if (!Array.isArray(lec.fields) || lec.fields.length === 0) return 0;
+  // Helpers tính điểm khớp lĩnh vực
+  const getThesisMatchCount = (lecId, thesisFieldSet) => {
+    if (!thesisFieldSet || thesisFieldSet.size === 0) return 0;
+    const lecSet = lecFieldSetMap.get(lecId);
+    if (!lecSet || lecSet.size === 0) return 0;
+    let count = 0;
+    for (const tf of thesisFieldSet) {
+      if (lecSet.has(tf)) count++;
+    }
+    return count;
+  };
 
-    const normalizedLecFields = lec.fields.map((f) => (typeof f === 'string' ? f.trim().toLowerCase() : ''));
-    let matches = 0;
-    for (const tf of thesisFields) {
-      if (tf && typeof tf === 'string' && normalizedLecFields.includes(tf.trim().toLowerCase())) {
-        matches++;
+  const getPairSharedThesisMatchCount = (lecAId, lecBId, thesisFieldSet) => {
+    if (!thesisFieldSet || thesisFieldSet.size === 0) return 0;
+    const setA = lecFieldSetMap.get(lecAId);
+    const setB = lecFieldSetMap.get(lecBId);
+    if (!setA || !setB || setA.size === 0 || setB.size === 0) return 0;
+    let count = 0;
+    for (const tf of thesisFieldSet) {
+      if (setA.has(tf) && setB.has(tf)) count++;
+    }
+    return count;
+  };
+
+  const getLecturerPairSharedFieldCount = (lecAId, lecBId) => {
+    const setA = lecFieldSetMap.get(lecAId);
+    const setB = lecFieldSetMap.get(lecBId);
+    if (!setA || !setB || setA.size === 0 || setB.size === 0) return 0;
+    let count = 0;
+    for (const f of setA) {
+      if (setB.has(f)) count++;
+    }
+    return count;
+  };
+
+  // Kiểm tra điều kiện hợp lệ nghiêm ngặt cho một vai trò phản biện
+  const isEligibleForRole = (lecId, item, role, otherLecId = null) => {
+    if (!lecId) return false;
+    if (lecId === item.supId) return false; // Không trùng GVHD
+    if (otherLecId && lecId === otherLecId) return false; // GVPB 1 !== GVPB 2
+
+    if (role === "R1") {
+      if ((r1LoadMap.get(lecId) || 0) >= MAX_AUTO_R1_LOAD) return false;
+    } else {
+      if ((r2LoadMap.get(lecId) || 0) >= MAX_AUTO_R2_LOAD) return false;
+    }
+
+    // Strict field rule: Nếu đề tài có fields, giảng viên BẮT BUỘC phải khớp ít nhất 1 field.
+    // Chỉ cho phép fallback khi thesis.fields hoàn toàn rỗng.
+    if (item.fieldSet.size > 0) {
+      return getThesisMatchCount(lecId, item.fieldSet) > 0;
+    }
+    return true;
+  };
+
+  const workingTheses = needAssignmentTheses.map((thesis) => {
+    const existingR1 = extractR1Id(thesis);
+    const existingR2 = extractR2Id(thesis);
+    const fieldSet = new Set(
+      (Array.isArray(thesis.fields) ? thesis.fields : []).map(normalizeField).filter(Boolean),
+    );
+    return {
+      thesis,
+      supId: thesis.supervisorId?.toString() || "",
+      fieldSet,
+      targetR1: existingR1,
+      targetR2: existingR2,
+      modified: false,
+    };
+  });
+
+  const activeLecIds = activeLecturers.map((l) => l._id.toString());
+
+  // Hàm thực thi ghép cặp đối ứng (A làm GVPB 1 - B làm GVPB 2, và B làm GVPB 1 - A làm GVPB 2)
+  // cho một tập đề tài mục tiêu (ưu tiên tập có fields trước, tập không có fields sau)
+  const runReciprocalPairingOnSubset = (subsetItems) => {
+    const processedPairs = new Set();
+
+    while (true) {
+      const remainingItems = subsetItems.filter((it) => !it.targetR1 || !it.targetR2);
+      if (remainingItems.length === 0) break;
+
+      let bestPair = null;
+
+      for (let i = 0; i < activeLecIds.length; i++) {
+        const lecA = activeLecIds[i];
+        const remR1_A = Math.max(0, MAX_AUTO_R1_LOAD - (r1LoadMap.get(lecA) || 0));
+        const remR2_A = Math.max(0, MAX_AUTO_R2_LOAD - (r2LoadMap.get(lecA) || 0));
+        if (remR1_A === 0 && remR2_A === 0) continue;
+
+        for (let j = i + 1; j < activeLecIds.length; j++) {
+          const lecB = activeLecIds[j];
+          const pairKey = `${lecA}::${lecB}`;
+          if (processedPairs.has(pairKey)) continue;
+
+          const remR1_B = Math.max(0, MAX_AUTO_R1_LOAD - (r1LoadMap.get(lecB) || 0));
+          const remR2_B = Math.max(0, MAX_AUTO_R2_LOAD - (r2LoadMap.get(lecB) || 0));
+          if (remR1_B === 0 && remR2_B === 0) continue;
+
+          // Gom các đề tài trong subset mà cặp {A, B} có thể đảm nhận (tôn trọng strict field rule)
+          const partialAB = []; // Đã có R1=A (thiếu R2=B) hoặc đã có R2=B (thiếu R1=A)
+          const partialBA = []; // Đã có R1=B (thiếu R2=A) hoặc đã có R2=A (thiếu R1=B)
+          const unassignedBoth = []; // Chưa có R1 & R2, ít nhất 1 chiều A->B hoặc B->A hợp lệ
+
+          for (const item of remainingItems) {
+            if (item.targetR1 && !item.targetR2) {
+              if (item.targetR1 === lecA && isEligibleForRole(lecB, item, "R2", lecA)) {
+                partialAB.push({ item, costR1A: 0, costR2B: 1 });
+              } else if (item.targetR1 === lecB && isEligibleForRole(lecA, item, "R2", lecB)) {
+                partialBA.push({ item, costR1B: 0, costR2A: 1 });
+              }
+            } else if (!item.targetR1 && item.targetR2) {
+              if (item.targetR2 === lecB && isEligibleForRole(lecA, item, "R1", lecB)) {
+                partialAB.push({ item, costR1A: 1, costR2B: 0 });
+              } else if (item.targetR2 === lecA && isEligibleForRole(lecB, item, "R1", lecA)) {
+                partialBA.push({ item, costR1B: 1, costR2A: 0 });
+              }
+            } else if (!item.targetR1 && !item.targetR2) {
+              const okAB =
+                isEligibleForRole(lecA, item, "R1", lecB) &&
+                isEligibleForRole(lecB, item, "R2", lecA);
+              const okBA =
+                isEligibleForRole(lecB, item, "R1", lecA) &&
+                isEligibleForRole(lecA, item, "R2", lecB);
+              if (okAB || okBA) {
+                unassignedBoth.push(item);
+              }
+            }
+          }
+
+          if (partialAB.length === 0 && partialBA.length === 0 && unassignedBoth.length === 0) {
+            continue;
+          }
+
+          // Sắp xếp các đề tài chưa gán theo độ trùng khớp lĩnh vực chung của CẢ A và B giảm dần
+          const sortPairItems = (list) =>
+            list.sort((x, y) => {
+              const itemX = x.item || x;
+              const itemY = y.item || y;
+              const sharedX = getPairSharedThesisMatchCount(lecA, lecB, itemX.fieldSet);
+              const sharedY = getPairSharedThesisMatchCount(lecA, lecB, itemY.fieldSet);
+              if (sharedX !== sharedY) return sharedY - sharedX;
+
+              const sumX =
+                getThesisMatchCount(lecA, itemX.fieldSet) +
+                getThesisMatchCount(lecB, itemX.fieldSet);
+              const sumY =
+                getThesisMatchCount(lecA, itemY.fieldSet) +
+                getThesisMatchCount(lecB, itemY.fieldSet);
+              return sumY - sumX;
+            });
+
+          sortPairItems(partialAB);
+          sortPairItems(partialBA);
+          sortPairItems(unassignedBoth);
+
+          // Mô phỏng số lượng đề tài thực tế cặp {A, B} nhận được trong giới hạn tải 5/vai trò
+          let simR1_A = remR1_A;
+          let simR2_A = remR2_A;
+          let simR1_B = remR1_B;
+          let simR2_B = remR2_B;
+          let simABCount = 0;
+          let simBACount = 0;
+          let totalSharedOverlap = 0;
+          let totalIndividualOverlap = 0;
+          let sharedThesisCount = 0;
+
+          const recordSimStats = (item) => {
+            const sh = getPairSharedThesisMatchCount(lecA, lecB, item.fieldSet);
+            const ind =
+              getThesisMatchCount(lecA, item.fieldSet) +
+              getThesisMatchCount(lecB, item.fieldSet);
+            totalSharedOverlap += sh;
+            totalIndividualOverlap += ind;
+            if (sh > 0) sharedThesisCount++;
+          };
+
+          for (const p of partialAB) {
+            if (simR1_A >= p.costR1A && simR2_B >= p.costR2B) {
+              simR1_A -= p.costR1A;
+              simR2_B -= p.costR2B;
+              simABCount++;
+              recordSimStats(p.item);
+            }
+          }
+          for (const p of partialBA) {
+            if (simR1_B >= p.costR1B && simR2_A >= p.costR2A) {
+              simR1_B -= p.costR1B;
+              simR2_A -= p.costR2A;
+              simBACount++;
+              recordSimStats(p.item);
+            }
+          }
+
+          let baseDirAB = getDirectedPairCount(lecA, lecB) + simABCount;
+          let baseDirBA = getDirectedPairCount(lecB, lecA) + simBACount;
+
+          for (const item of unassignedBoth) {
+            const canAB = simR1_A > 0 && simR2_B > 0;
+            const canBA = simR1_B > 0 && simR2_A > 0;
+            if (!canAB && !canBA) break;
+
+            if (canAB && (!canBA || baseDirAB <= baseDirBA)) {
+              simR1_A--;
+              simR2_B--;
+              simABCount++;
+              baseDirAB++;
+              recordSimStats(item);
+            } else if (canBA) {
+              simR1_B--;
+              simR2_A--;
+              simBACount++;
+              baseDirBA++;
+              recordSimStats(item);
+            }
+          }
+
+          const totalAchievable = simABCount + simBACount;
+          if (totalAchievable === 0) continue;
+
+          const existingAB = getDirectedPairCount(lecA, lecB);
+          const existingBA = getDirectedPairCount(lecB, lecA);
+          const existingPairTotal = existingAB + existingBA;
+          const totalDirAB = existingAB + simABCount;
+          const totalDirBA = existingBA + simBACount;
+          const isBidirectional = totalDirAB > 0 && totalDirBA > 0 ? 1 : 0;
+          const reciprocalBalancedCount = 2 * Math.min(totalDirAB, totalDirBA);
+          const sharedLecFields = getLecturerPairSharedFieldCount(lecA, lecB);
+          const combinedLoad =
+            (r1LoadMap.get(lecA) || 0) +
+            (r2LoadMap.get(lecA) || 0) +
+            (r1LoadMap.get(lecB) || 0) +
+            (r2LoadMap.get(lecB) || 0);
+
+          const candidate = {
+            pairKey,
+            lecA,
+            lecB,
+            partialAB,
+            partialBA,
+            unassignedBoth,
+            hasSharedThesis: sharedThesisCount > 0 ? 1 : 0,
+            existingPairTotal,
+            isBidirectional,
+            totalSharedOverlap,
+            reciprocalBalancedCount,
+            totalIndividualOverlap,
+            sharedLecFields,
+            totalAchievable,
+            combinedLoad,
+          };
+
+          if (!bestPair) {
+            bestPair = candidate;
+          } else {
+            const cmp =
+              candidate.hasSharedThesis - bestPair.hasSharedThesis ||
+              candidate.existingPairTotal - bestPair.existingPairTotal ||
+              candidate.isBidirectional - bestPair.isBidirectional ||
+              candidate.totalSharedOverlap - bestPair.totalSharedOverlap ||
+              candidate.reciprocalBalancedCount - bestPair.reciprocalBalancedCount ||
+              candidate.totalIndividualOverlap - bestPair.totalIndividualOverlap ||
+              candidate.sharedLecFields - bestPair.sharedLecFields ||
+              candidate.totalAchievable - bestPair.totalAchievable ||
+              bestPair.combinedLoad - candidate.combinedLoad;
+
+            if (cmp > 0) {
+              bestPair = candidate;
+            }
+          }
+        }
+      }
+
+      if (!bestPair) break;
+
+      processedPairs.add(bestPair.pairKey);
+      const { lecA, lecB, partialAB, partialBA, unassignedBoth } = bestPair;
+
+      // 1. Hoàn thiện các đề tài đã có sẵn 1 trong 2 giảng viên A hoặc B
+      for (const p of partialAB) {
+        const { item } = p;
+        if (item.targetR1 === lecA && !item.targetR2 && isEligibleForRole(lecB, item, "R2", lecA)) {
+          item.targetR2 = lecB;
+          item.modified = true;
+          r2LoadMap.set(lecB, (r2LoadMap.get(lecB) || 0) + 1);
+          addDirectedPairCount(lecA, lecB);
+        } else if (!item.targetR1 && item.targetR2 === lecB && isEligibleForRole(lecA, item, "R1", lecB)) {
+          item.targetR1 = lecA;
+          item.modified = true;
+          r1LoadMap.set(lecA, (r1LoadMap.get(lecA) || 0) + 1);
+          addDirectedPairCount(lecA, lecB);
+        }
+      }
+
+      for (const p of partialBA) {
+        const { item } = p;
+        if (item.targetR1 === lecB && !item.targetR2 && isEligibleForRole(lecA, item, "R2", lecB)) {
+          item.targetR2 = lecA;
+          item.modified = true;
+          r2LoadMap.set(lecA, (r2LoadMap.get(lecA) || 0) + 1);
+          addDirectedPairCount(lecB, lecA);
+        } else if (!item.targetR1 && item.targetR2 === lecA && isEligibleForRole(lecB, item, "R1", lecA)) {
+          item.targetR1 = lecB;
+          item.modified = true;
+          r1LoadMap.set(lecB, (r1LoadMap.get(lecB) || 0) + 1);
+          addDirectedPairCount(lecB, lecA);
+        }
+      }
+
+      // 2. Phân công đối ứng luân phiên A->B và B->A trên các đề tài trống cả 2 vị trí
+      for (const item of unassignedBoth) {
+        if (item.targetR1 || item.targetR2) continue;
+
+        const canAB =
+          isEligibleForRole(lecA, item, "R1", lecB) &&
+          isEligibleForRole(lecB, item, "R2", lecA);
+        const canBA =
+          isEligibleForRole(lecB, item, "R1", lecA) &&
+          isEligibleForRole(lecA, item, "R2", lecB);
+
+        if (!canAB && !canBA) continue;
+
+        let useAB = false;
+        if (canAB && canBA) {
+          const countAB = getDirectedPairCount(lecA, lecB);
+          const countBA = getDirectedPairCount(lecB, lecA);
+          if (countAB !== countBA) {
+            useAB = countAB < countBA;
+          } else {
+            const loadAB = (r1LoadMap.get(lecA) || 0) + (r2LoadMap.get(lecB) || 0);
+            const loadBA = (r1LoadMap.get(lecB) || 0) + (r2LoadMap.get(lecA) || 0);
+            useAB = loadAB <= loadBA;
+          }
+        } else {
+          useAB = canAB;
+        }
+
+        if (useAB) {
+          item.targetR1 = lecA;
+          item.targetR2 = lecB;
+          item.modified = true;
+          r1LoadMap.set(lecA, (r1LoadMap.get(lecA) || 0) + 1);
+          r2LoadMap.set(lecB, (r2LoadMap.get(lecB) || 0) + 1);
+          addDirectedPairCount(lecA, lecB);
+        } else {
+          item.targetR1 = lecB;
+          item.targetR2 = lecA;
+          item.modified = true;
+          r1LoadMap.set(lecB, (r1LoadMap.get(lecB) || 0) + 1);
+          r2LoadMap.set(lecA, (r2LoadMap.get(lecA) || 0) + 1);
+          addDirectedPairCount(lecB, lecA);
+        }
       }
     }
-    return matches;
   };
+
+  // Hàm điền các vị trí đơn lẻ còn thiếu (nếu không đủ cặp đối ứng, vẫn đảm bảo strict field rule)
+  const fillRemainingSingleSlots = (subsetItems) => {
+    const pickBestForRole = (item, role, otherLecId = null) => {
+      const candidates = activeLecIds.filter((lecId) =>
+        isEligibleForRole(lecId, item, role, otherLecId),
+      );
+      if (candidates.length === 0) return null;
+
+      const loadMap = role === "R1" ? r1LoadMap : r2LoadMap;
+
+      candidates.sort((a, b) => {
+        // Nếu vị trí kia đã có giảng viên, ưu tiên giảng viên đã có quan hệ cặp đối ứng với giảng viên đó
+        if (otherLecId) {
+          const pairA =
+            getDirectedPairCount(a, otherLecId) + getDirectedPairCount(otherLecId, a);
+          const pairB =
+            getDirectedPairCount(b, otherLecId) + getDirectedPairCount(otherLecId, b);
+          if (pairA !== pairB) return pairB - pairA;
+
+          const sharedA = getPairSharedThesisMatchCount(a, otherLecId, item.fieldSet);
+          const sharedB = getPairSharedThesisMatchCount(b, otherLecId, item.fieldSet);
+          if (sharedA !== sharedB) return sharedB - sharedA;
+        }
+
+        const loadA = loadMap.get(a) || 0;
+        const loadB = loadMap.get(b) || 0;
+        if (loadA !== loadB) return loadA - loadB;
+
+        const matchA = getThesisMatchCount(a, item.fieldSet);
+        const matchB = getThesisMatchCount(b, item.fieldSet);
+        return matchB - matchA;
+      });
+
+      return candidates[0];
+    };
+
+    for (const item of subsetItems) {
+      if (!item.targetR1) {
+        const chosen1 = pickBestForRole(item, "R1", item.targetR2);
+        if (chosen1) {
+          item.targetR1 = chosen1;
+          item.modified = true;
+          r1LoadMap.set(chosen1, (r1LoadMap.get(chosen1) || 0) + 1);
+          if (item.targetR2) addDirectedPairCount(chosen1, item.targetR2);
+        }
+      }
+
+      if (!item.targetR2) {
+        const chosen2 = pickBestForRole(item, "R2", item.targetR1);
+        if (chosen2) {
+          item.targetR2 = chosen2;
+          item.modified = true;
+          r2LoadMap.set(chosen2, (r2LoadMap.get(chosen2) || 0) + 1);
+          if (item.targetR1) addDirectedPairCount(item.targetR1, chosen2);
+        }
+      }
+    }
+  };
+
+  // Đợt 1: Xử lý toàn bộ đề tài CÓ gắn lĩnh vực (không để đề tài rỗng lĩnh vực chiếm tải trước)
+  const fieldTaggedItems = workingTheses.filter((it) => it.fieldSet.size > 0);
+  runReciprocalPairingOnSubset(fieldTaggedItems);
+  fillRemainingSingleSlots(fieldTaggedItems);
+
+  // Đợt 2: Fallback cho các đề tài HOÀN TOÀN KHÔNG gắn lĩnh vực (thesis.fields rỗng)
+  const emptyFieldItems = workingTheses.filter((it) => it.fieldSet.size === 0);
+  runReciprocalPairingOnSubset(emptyFieldItems);
+  fillRemainingSingleSlots(emptyFieldItems);
 
   let assignedThesesCount = 0;
   let fullyAssignedThesesCount = 0;
   let partiallyAssignedThesesCount = 0;
   const assignmentDetails = [];
 
-  for (const thesis of needAssignmentTheses) {
-    const supIdStr = thesis.supervisorId?.toString();
-    const existingR1 = thesis.reviewer1Id?.toString() ||
-      (Array.isArray(thesis.reviewers) && thesis.reviewers.find((r) => r.isPrivateReviewer)?.lecturerId?.toString()) || null;
-    const existingR2 = thesis.reviewer2Id?.toString() ||
-      (Array.isArray(thesis.reviewers) && thesis.reviewers.find((r) => r.isCouncilReviewer)?.lecturerId?.toString()) || null;
+  for (const item of workingTheses) {
+    if (!item.modified) continue;
 
-    let targetR1 = existingR1;
-    let targetR2 = existingR2;
-    let modified = false;
+    await assignReviewers(item.thesis._id, {
+      reviewer1Id: item.targetR1,
+      reviewer2Id: item.targetR2,
+      tbmUserId,
+    });
 
-    // Hàm chọn giảng viên tốt nhất phù hợp
-    const pickBestLecturer = (excludeIds = []) => {
-      // 1. Lọc các ứng viên thỏa mãn:
-      // - Không phải GVHD của đề tài (Chống xung đột lợi ích)
-      // - Không nằm trong danh sách đã chọn/đã gán của đề tài (Không trùng lặp)
-      // - Tải hiện tại < MAX_REVIEW_LOAD (5)
-      // - Có lĩnh vực chuyên môn khớp với đề tài
-      const candidates = activeLecturers.filter((lec) => {
-        const idStr = lec._id.toString();
-        if (idStr === supIdStr) return false;
-        if (excludeIds.includes(idStr)) return false;
-
-        const currentLoad = reviewLoadMap.get(idStr) || 0;
-        if (currentLoad >= MAX_REVIEW_LOAD) return false;
-
-        const matchScore = getMatchingScore(lec, thesis.fields);
-        return matchScore > 0;
-      });
-
-      // Nếu không có giảng viên có lĩnh vực khớp nhưng đề tài không có trường fields:
-      let pool = candidates;
-      if (pool.length === 0 && (!Array.isArray(thesis.fields) || thesis.fields.length === 0)) {
-        pool = activeLecturers.filter((lec) => {
-          const idStr = lec._id.toString();
-          if (idStr === supIdStr) return false;
-          if (excludeIds.includes(idStr)) return false;
-          const currentLoad = reviewLoadMap.get(idStr) || 0;
-          return currentLoad < MAX_REVIEW_LOAD;
-        });
-      }
-
-      if (pool.length === 0) return null;
-
-      // Sắp xếp:
-      // a) Giảng viên có ít tải phản biện nhất lên trước (cân bằng tải)
-      // b) Giảng viên có số lĩnh vực khớp nhiều nhất
-      pool.sort((a, b) => {
-        const loadA = reviewLoadMap.get(a._id.toString()) || 0;
-        const loadB = reviewLoadMap.get(b._id.toString()) || 0;
-        if (loadA !== loadB) return loadA - loadB;
-
-        const scoreA = getMatchingScore(a, thesis.fields);
-        const scoreB = getMatchingScore(b, thesis.fields);
-        return scoreB - scoreA;
-      });
-
-      return pool[0];
-    };
-
-    // Nếu thiếu GVPB 1
-    if (!targetR1) {
-      const best1 = pickBestLecturer([targetR2].filter(Boolean));
-      if (best1) {
-        targetR1 = best1._id.toString();
-        reviewLoadMap.set(targetR1, (reviewLoadMap.get(targetR1) || 0) + 1);
-        modified = true;
-      }
+    assignedThesesCount++;
+    if (item.targetR1 && item.targetR2) {
+      fullyAssignedThesesCount++;
+    } else {
+      partiallyAssignedThesesCount++;
     }
 
-    // Nếu thiếu GVPB 2
-    if (!targetR2) {
-      const best2 = pickBestLecturer([targetR1].filter(Boolean));
-      if (best2) {
-        targetR2 = best2._id.toString();
-        reviewLoadMap.set(targetR2, (reviewLoadMap.get(targetR2) || 0) + 1);
-        modified = true;
-      }
-    }
-
-    if (modified) {
-      await assignReviewers(thesis._id, {
-        reviewer1Id: targetR1,
-        reviewer2Id: targetR2,
-        tbmUserId,
-      });
-
-      assignedThesesCount++;
-      if (targetR1 && targetR2) {
-        fullyAssignedThesesCount++;
-      } else {
-        partiallyAssignedThesesCount++;
-      }
-
-      assignmentDetails.push({
-        thesisId: thesis._id,
-        thesisTitle: thesis.thesisTitle,
-        reviewer1Id: targetR1,
-        reviewer2Id: targetR2,
-      });
-    }
+    assignmentDetails.push({
+      thesisId: item.thesis._id,
+      thesisTitle: item.thesis.thesisTitle,
+      reviewer1Id: item.targetR1,
+      reviewer2Id: item.targetR2,
+    });
   }
 
   return {
@@ -8277,6 +8762,7 @@ export default {
   assignSupervisor,
   assignReviewers,
   autoAssignReviewersByField,
+  unassignAllReviewers,
   supervisorAcceptThesis,
   supervisorRejectThesis,
   supervisorCancelThesis,

@@ -3,7 +3,25 @@ import Modal from '../common/Modal';
 import thesisApi from '../../api/thesisApi';
 import lecturerApi from '../../api/lecturerApi';
 import { useToast } from '../../context/ToastContext';
-import { AlertCircle, BookOpen } from 'lucide-react';
+import { AlertCircle, BookOpen, Lock } from 'lucide-react';
+
+const hasReviewerScoreRecorded = (thesis) => {
+  const sc = thesis?.scores;
+  if (!sc) return false;
+  const hasVal = (v) =>
+    v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
+  return Boolean(
+    hasVal(sc.reviewer1Score) ||
+      hasVal(sc.reviewer2Score) ||
+      hasVal(sc.reviewerScore) ||
+      hasVal(sc.student1Reviewer1Score) ||
+      hasVal(sc.student2Reviewer1Score) ||
+      hasVal(sc.student1Reviewer2Score) ||
+      hasVal(sc.student2Reviewer2Score) ||
+      hasVal(sc.student1ReviewerScore) ||
+      hasVal(sc.student2ReviewerScore)
+  );
+};
 
 const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
   const [lecturers, setLecturers] = useState([]);
@@ -88,6 +106,10 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
       setError('Khóa luận đã hoàn thành và không thể chỉnh sửa phân công phản biện.');
       return;
     }
+    if (hasReviewerScoreRecorded(thesis)) {
+      setError('Đề tài đã có điểm phản biện được ghi nhận nên đã khóa, không thể chỉnh sửa phân công phản biện.');
+      return;
+    }
     setError('');
 
     const scoreHD = thesis?.scores?.supervisorScore ?? thesis?.scores?.student1SupervisorScore;
@@ -166,6 +188,8 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
 
   if (!thesis) return null;
 
+  const isLockedByReviewerScores = hasReviewerScoreRecorded(thesis);
+
   const availableLecturers = lecturers.filter(
     (lec) => lec._id?.toString() !== supervisorIdStr
   );
@@ -213,6 +237,15 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
           </div>
         </div>
 
+        {isLockedByReviewerScores && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+            <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+            <span className="font-medium">
+              Đề tài đã có điểm phản biện được ghi nhận nên đã khóa chỉnh sửa phân công.
+            </span>
+          </div>
+        )}
+
         {error && (
           <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
@@ -231,8 +264,9 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
             <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200">
               <button
                 type="button"
+                disabled={isLockedByReviewerScores || submitting}
                 onClick={() => handleSetReviewerCount(1)}
-                className={`px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                className={`px-3 py-1 text-xs font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                   reviewerCount === 1
                     ? 'bg-[#123891] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -242,8 +276,9 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
               </button>
               <button
                 type="button"
+                disabled={isLockedByReviewerScores || submitting}
                 onClick={() => handleSetReviewerCount(2)}
-                className={`px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
+                className={`px-3 py-1 text-xs font-bold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                   reviewerCount === 2
                     ? 'bg-[#123891] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -265,8 +300,8 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
                 setError('');
                 setReviewer1Id(e.target.value);
               }}
-              disabled={loadingLecturers || submitting}
-              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer"
+              disabled={loadingLecturers || submitting || isLockedByReviewerScores}
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer"
             >
               <option value="">{reviewerCount === 1 ? '-- Chọn Giảng viên phản biện --' : '-- Chọn Giảng viên phản biện 1 --'}</option>
               {availableReviewer1Lecturers.map((lec) => (
@@ -290,8 +325,8 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
                   setError('');
                   setReviewer2Id(e.target.value);
                 }}
-                disabled={loadingLecturers || submitting}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition cursor-pointer"
+                disabled={loadingLecturers || submitting || isLockedByReviewerScores}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891] transition disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed cursor-pointer"
               >
                 <option value="">-- Chọn Giảng viên phản biện 2 --</option>
                 {availableReviewer2Lecturers.map((lec) => (
@@ -319,6 +354,7 @@ const AssignReviewersModal = ({ isOpen, onClose, thesis, onSuccess }) => {
             type="submit"
             disabled={
               submitting ||
+              isLockedByReviewerScores ||
               thesis.status === 'REJECTED' ||
               !thesis.isCriteriaPassed ||
               (thesis.scores?.supervisorScore == null && thesis.scores?.student1SupervisorScore == null) ||
