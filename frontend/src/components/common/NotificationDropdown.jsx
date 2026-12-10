@@ -17,8 +17,10 @@ import {
   Newspaper,
 } from 'lucide-react';
 
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+
 const NotificationDropdown = () => {
-  const { user } = useAuth();
+  const { user, token, isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { showToast } = useToast() || {};
@@ -28,14 +30,37 @@ const NotificationDropdown = () => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const dropdownRef = useRef(null);
+  const lastPathnameRef = useRef(location.pathname);
+  const authRef = useRef({ user, token, isAuthenticated, authLoading });
+
+  useEffect(() => {
+    authRef.current = { user, token, isAuthenticated, authLoading };
+  }, [user, token, isAuthenticated, authLoading]);
+
+  const canCallProtectedApi = useCallback(() => {
+    const current = authRef.current;
+    if (current.authLoading || !current.isAuthenticated || !current.user || !current.token) {
+      return false;
+    }
+    const storedToken = localStorage.getItem('accessToken');
+    if (!storedToken) {
+      return false;
+    }
+    const savedLast = Number(localStorage.getItem('lastActivityAt'));
+    if (savedLast && Date.now() - savedLast >= IDLE_TIMEOUT_MS) {
+      return false;
+    }
+    return true;
+  }, []);
 
   const fetchUnreadCount = useCallback(async () => {
-    if (!user) {
+    if (!canCallProtectedApi()) {
       setUnreadCount(0);
       return;
     }
     try {
       const res = await notificationApi.getUnreadCount();
+      if (!authRef.current.isAuthenticated) return;
       const rawCount =
         res?.data?.unreadCount ??
         (typeof res?.data === 'number' ? res.data : undefined) ??
@@ -46,19 +71,20 @@ const NotificationDropdown = () => {
     } catch {
       // Bỏ qua lỗi
     }
-  }, [user]);
+  }, [canCallProtectedApi]);
 
   const fetchNotifications = useCallback(async (silent = false) => {
-    if (!user) {
+    if (!canCallProtectedApi()) {
       setNotifications([]);
       return;
     }
     if (!silent) setLoading(true);
     try {
       const res = await notificationApi.getNotifications({ limit: 15 });
+      if (!authRef.current.isAuthenticated) return;
       if (res?.success) {
         let items = res.data || [];
-        if (user?.role === 'ADMIN') {
+        if (authRef.current.user?.role === 'ADMIN') {
           items = items.filter((item) => {
             const type = item.type || '';
             const link = item.link || '';
@@ -92,7 +118,7 @@ const NotificationDropdown = () => {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [user]);
+  }, [canCallProtectedApi]);
 
   // Số lượng chưa đọc đồng bộ: Lấy từ API hoặc tính từ các mục đã tải
   const displayUnreadCount = Math.max(
@@ -101,7 +127,8 @@ const NotificationDropdown = () => {
   );
 
   useEffect(() => {
-    if (!user) {
+    if (authLoading) return;
+    if (!isAuthenticated || !user || !token || !localStorage.getItem('accessToken')) {
       setUnreadCount(0);
       setNotifications([]);
       return;
@@ -112,11 +139,15 @@ const NotificationDropdown = () => {
     fetchNotifications(true); // background silent fetch
 
     // Thăm dò định kỳ mỗi 10 giây để cập nhật huy hiệu thông báo
-    const interval = setInterval(fetchUnreadCount, 10000);
+    const interval = setInterval(() => {
+      if (canCallProtectedApi()) {
+        fetchUnreadCount();
+      }
+    }, 10000);
 
     // Tải lại dữ liệu khi chuyển lại tab trình duyệt
     const handleFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && canCallProtectedApi()) {
         fetchUnreadCount();
         fetchNotifications(true);
       }
@@ -126,8 +157,10 @@ const NotificationDropdown = () => {
 
     // Tải lại dữ liệu khi nhận sự kiện notifications_updated
     const handleCustomUpdate = () => {
-      fetchUnreadCount();
-      fetchNotifications(true);
+      if (canCallProtectedApi()) {
+        fetchUnreadCount();
+        fetchNotifications(true);
+      }
     };
     window.addEventListener('notifications_updated', handleCustomUpdate);
 
@@ -137,20 +170,24 @@ const NotificationDropdown = () => {
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
       window.removeEventListener('notifications_updated', handleCustomUpdate);
     };
-  }, [user, fetchUnreadCount, fetchNotifications]);
+  }, [authLoading, isAuthenticated, user, token, canCallProtectedApi, fetchUnreadCount, fetchNotifications]);
 
-  // Kiểm tra lại thông báo chưa đọc khi chuyển trang
+  // Kiểm tra lại thông báo chưa đọc khi chuyển trang (bỏ qua lần mount ban đầu để tránh gọi trùng)
   useEffect(() => {
-    if (user) {
+    if (lastPathnameRef.current === location.pathname) {
+      return;
+    }
+    lastPathnameRef.current = location.pathname;
+    if (canCallProtectedApi()) {
       fetchUnreadCount();
     }
-  }, [location.pathname, user, fetchUnreadCount]);
+  }, [location.pathname, canCallProtectedApi, fetchUnreadCount]);
 
   useEffect(() => {
-    if (open) {
+    if (open && canCallProtectedApi()) {
       fetchNotifications();
     }
-  }, [open, fetchNotifications]);
+  }, [open, canCallProtectedApi, fetchNotifications]);
 
   // Bấm ra ngoài để đóng menu
   useEffect(() => {

@@ -8,6 +8,10 @@ const axiosClient = axios.create({
   withCredentials: true,
 });
 
+const REFRESH_LOCK_KEY = 'auth_refresh_in_progress';
+const REFRESH_LOCK_TTL_MS = 10000;
+const CROSS_TAB_WAIT_TIMEOUT_MS = 8000;
+
 let isRefreshing = false;
 let failedQueue = [];
 
@@ -22,11 +26,69 @@ const processQueue = (error, token = null) => {
   failedQueue = [];
 };
 
+const isAnotherTabRefreshing = () => {
+  try {
+    const lockTs = Number(localStorage.getItem(REFRESH_LOCK_KEY));
+    return Boolean(lockTs && Date.now() - lockTs < REFRESH_LOCK_TTL_MS);
+  } catch {
+    return false;
+  }
+};
+
+const hasFresherToken = (failedAuthHeader) => {
+  const latestToken = localStorage.getItem('accessToken');
+  if (!latestToken) return null;
+  if (failedAuthHeader && failedAuthHeader !== `Bearer ${latestToken}`) {
+    return latestToken;
+  }
+  return null;
+};
+
+const waitForCrossTabRefresh = (failedAuthHeader) => {
+  return new Promise((resolve) => {
+    const immediate = hasFresherToken(failedAuthHeader);
+    if (immediate) {
+      resolve(immediate);
+      return;
+    }
+
+    let settled = false;
+    const finish = (token) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('storage', onStorage);
+      clearTimeout(timeoutId);
+      resolve(token);
+    };
+
+    const onStorage = (e) => {
+      if (e.key === 'accessToken') {
+        if (e.newValue && (!failedAuthHeader || failedAuthHeader !== `Bearer ${e.newValue}`)) {
+          finish(e.newValue);
+        } else if (!e.newValue) {
+          finish(null);
+        }
+      } else if (e.key === REFRESH_LOCK_KEY && !e.newValue) {
+        finish(hasFresherToken(failedAuthHeader));
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    const timeoutId = setTimeout(() => {
+      finish(hasFresherToken(failedAuthHeader));
+    }, CROSS_TAB_WAIT_TIMEOUT_MS);
+  });
+};
+
 const clearSessionStorage = () => {
   localStorage.removeItem('accessToken');
   localStorage.removeItem('refreshToken');
   localStorage.removeItem('user');
   localStorage.removeItem('lastActivityAt');
+  localStorage.removeItem(REFRESH_LOCK_KEY);
+  ['selectedAcademicTermId', 'lastKnownActiveTermId', 'selectedTermIsManual'].forEach((k) =>
+    localStorage.removeItem(k),
+  );
   try {
     Object.keys(localStorage).forEach((k) => {
       if (k.startsWith('selectedTermId_') || k === 'lastSelectedTermId') {
@@ -56,9 +118,11 @@ const normalizeAxiosError = (error) => {
 axiosClient.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('accessToken');
+    config.headers = config.headers || {};
     if (token) {
-      config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
+    } else if (!config._retry) {
+      delete config.headers.Authorization;
     }
     return config;
   },
@@ -78,6 +142,23 @@ axiosClient.interceptors.response.use(
       !originalRequest._retry &&
       !originalRequest.url?.includes('/auth/')
     ) {
+      const failedAuthHeader =
+        originalRequest.headers?.Authorization || originalRequest.headers?.authorization || null;
+
+      // Nếu tab khác hoặc yêu cầu trước đó đã làm mới token, thử lại ngay bằng token mới nhất
+      const alreadyRefreshedToken = hasFresherToken(failedAuthHeader);
+      if (alreadyRefreshedToken) {
+        originalRequest._retry = true;
+        originalRequest.headers = originalRequest.headers || {};
+        originalRequest.headers.Authorization = `Bearer ${alreadyRefreshedToken}`;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('auth:token-refreshed', { detail: { accessToken: alreadyRefreshedToken } }),
+          );
+        }
+        return axiosClient(originalRequest);
+      }
+
       const refreshToken = localStorage.getItem('refreshToken');
 
       if (refreshToken) {
@@ -92,13 +173,37 @@ axiosClient.interceptors.response.use(
           });
         }
 
+        // Phối hợp làm mới token giữa nhiều tab để tránh xung đột Refresh Token Rotation
+        if (typeof window !== 'undefined' && isAnotherTabRefreshing()) {
+          originalRequest._retry = true;
+          const syncedToken = await waitForCrossTabRefresh(failedAuthHeader);
+          if (syncedToken) {
+            window.dispatchEvent(
+              new CustomEvent('auth:token-refreshed', { detail: { accessToken: syncedToken } }),
+            );
+            originalRequest.headers = originalRequest.headers || {};
+            originalRequest.headers.Authorization = `Bearer ${syncedToken}`;
+            return axiosClient(originalRequest);
+          }
+          // Nếu tab kia làm mới thất bại và đã xóa phiên, từ chối luôn không gọi lại
+          if (!localStorage.getItem('refreshToken')) {
+            return Promise.reject(normalizeAxiosError(error));
+          }
+        }
+
         originalRequest._retry = true;
         isRefreshing = true;
+        try {
+          localStorage.setItem(REFRESH_LOCK_KEY, String(Date.now()));
+        } catch {
+          // Bỏ qua lỗi ghi localStorage
+        }
 
         try {
+          const latestRefreshToken = localStorage.getItem('refreshToken') || refreshToken;
           const res = await axios.post(
             '/api/auth/refresh',
-            { refreshToken },
+            { refreshToken: latestRefreshToken },
             { withCredentials: true },
           );
           const newAccessToken = res.data?.data?.accessToken;
@@ -124,6 +229,20 @@ axiosClient.interceptors.response.use(
           originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
           return axiosClient(originalRequest);
         } catch (refreshErr) {
+          // Kiểm tra lần cuối xem tab khác có vừa làm mới thành công trong cùng thời điểm không
+          const recoveredToken = hasFresherToken(failedAuthHeader);
+          if (recoveredToken) {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('auth:token-refreshed', { detail: { accessToken: recoveredToken } }),
+              );
+            }
+            processQueue(null, recoveredToken);
+            originalRequest.headers = originalRequest.headers || {};
+            originalRequest.headers.Authorization = `Bearer ${recoveredToken}`;
+            return axiosClient(originalRequest);
+          }
+
           const normalized = normalizeAxiosError(refreshErr);
           processQueue(normalized, null);
           clearSessionStorage();
@@ -135,6 +254,11 @@ axiosClient.interceptors.response.use(
           return Promise.reject(normalized);
         } finally {
           isRefreshing = false;
+          try {
+            localStorage.removeItem(REFRESH_LOCK_KEY);
+          } catch {
+            // Bỏ qua lỗi xóa localStorage
+          }
         }
       }
     }
