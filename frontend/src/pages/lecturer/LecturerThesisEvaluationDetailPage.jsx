@@ -453,8 +453,24 @@ const LecturerThesisEvaluationDetailPage = () => {
 
   const isPastTerm = thesis?.academicTermId?.status === 'CLOSED';
 
+  const hasCouncilAssigned = Boolean(
+    (thesis?.councilId &&
+      (typeof thesis.councilId === 'object'
+        ? thesis.councilId._id || thesis.councilId.id
+        : String(thesis.councilId).trim())) ||
+      thesis?.status === 'DEFENSE'
+  );
+  const assignedCouncilLabel =
+    thesis?.councilId && typeof thesis.councilId === 'object' && thesis.councilId.name
+      ? `${thesis.councilId.name}${thesis.councilId.room ? ` - Phòng ${thesis.councilId.room}` : ''}`
+      : '';
+
   const isSupervisorLockedByPBK =
     activeRoleTab === 'SUPERVISOR' && isPBKAssigned;
+
+  const isReviewerLockedByCouncil =
+    (activeRoleTab === 'REVIEWER1' || activeRoleTab === 'REVIEWER2') &&
+    hasCouncilAssigned;
 
   const isReviewerLockedBySupervisor =
     (activeRoleTab === 'REVIEWER1' || activeRoleTab === 'REVIEWER2') &&
@@ -466,6 +482,7 @@ const LecturerThesisEvaluationDetailPage = () => {
   const isStageLocked =
     isPastTerm ||
     isSupervisorLockedByPBK ||
+    isReviewerLockedByCouncil ||
     isReviewerLockedBySupervisor ||
     isCouncilLockedByReviewers;
 
@@ -511,8 +528,8 @@ const LecturerThesisEvaluationDetailPage = () => {
 
   const isAssignedForActiveRole =
     (activeRoleTab === 'SUPERVISOR' && isSupervisor && !isSupervisorLockedByPBK) ||
-    (activeRoleTab === 'REVIEWER1' && isReviewer1 && !isReviewerLockedBySupervisor) ||
-    (activeRoleTab === 'REVIEWER2' && isReviewer2 && !isReviewerLockedBySupervisor) ||
+    (activeRoleTab === 'REVIEWER1' && isReviewer1 && !isReviewerLockedBySupervisor && !isReviewerLockedByCouncil) ||
+    (activeRoleTab === 'REVIEWER2' && isReviewer2 && !isReviewerLockedBySupervisor && !isReviewerLockedByCouncil) ||
     (activeRoleTab === 'COUNCIL' && isCouncil && !isCouncilLockedByReviewers);
 
   const canMarkStudentFail = (studentIndex) => {
@@ -608,6 +625,15 @@ const LecturerThesisEvaluationDetailPage = () => {
 
     if (isSupervisorLockedByPBK) {
       const msg = 'Đề tài đã được phân công phản biện khóa luận (PBK). Giảng viên hướng dẫn không thể chỉnh sửa điểm.';
+      setError(msg);
+      showToast(msg, 'warning');
+      return;
+    }
+
+    if (isReviewerLockedByCouncil) {
+      const msg = assignedCouncilLabel
+        ? `Đề tài đã được phân công phòng hội đồng (${assignedCouncilLabel}). Điểm phản biện đã bị khóa, không thể chấm hoặc chỉnh sửa.`
+        : 'Đề tài đã được phân công phòng hội đồng bảo vệ. Điểm phản biện đã bị khóa, không thể chấm hoặc chỉnh sửa.';
       setError(msg);
       showToast(msg, 'warning');
       return;
@@ -954,6 +980,16 @@ const LecturerThesisEvaluationDetailPage = () => {
             <div className="font-bold text-sm">Giai đoạn đánh giá của GVHD đã kết thúc</div>
             <p className="text-xs text-amber-700 mt-0.5">
               Đề tài đã được Trưởng bộ môn phân công phản biện khóa luận (PBK). Giảng viên hướng dẫn không thể chỉnh sửa điểm hay tiêu chí.
+            </p>
+          </div>
+        </div>
+      ) : isReviewerLockedByCouncil ? (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-3 shadow-2xs">
+          <Lock className="w-5 h-5 shrink-0 text-amber-600" aria-hidden="true" />
+          <div>
+            <div className="font-bold text-sm">Điểm phản biện đã bị khóa do đề tài đã có phòng hội đồng</div>
+            <p className="text-xs text-amber-700 mt-0.5">
+              Đề tài đã được phân công phòng hội đồng bảo vệ{assignedCouncilLabel ? ` (${assignedCouncilLabel})` : ''}. Giảng viên phản biện không thể chấm hoặc chỉnh sửa điểm.
             </p>
           </div>
         </div>
@@ -1496,11 +1532,13 @@ const LecturerThesisEvaluationDetailPage = () => {
                         {isLocked1
                           ? isSv1Failed
                             ? 'Đã bị đánh dấu rớt (FAIL)'
-                            : isCriteriaIncompleteForSupervisor
-                              ? 'Khóa: Chưa đạt đủ tiêu chí'
-                              : isPeriodClosed
-                                ? (gradingPeriodInfo.statusText || 'Khóa: Ngoài thời gian nhập điểm')
-                                : 'Không thể chỉnh sửa'
+                            : isReviewerLockedByCouncil
+                              ? 'Khóa: Đề tài đã phân công phòng hội đồng'
+                              : isCriteriaIncompleteForSupervisor
+                                ? 'Khóa: Chưa đạt đủ tiêu chí'
+                                : isPeriodClosed
+                                  ? (gradingPeriodInfo.statusText || 'Khóa: Ngoài thời gian nhập điểm')
+                                  : 'Không thể chỉnh sửa'
                           : isTwoStudents
                             ? 'Nhập điểm SV1 rồi ấn Enter qua SV2'
                             : 'Nhập điểm rồi ấn Enter'}
@@ -1608,11 +1646,13 @@ const LecturerThesisEvaluationDetailPage = () => {
                           {isLocked2
                             ? isSv2Failed
                               ? 'Đã bị đánh dấu rớt (FAIL)'
-                              : isCriteriaIncompleteForSupervisor
-                                ? 'Khóa: Chưa đạt đủ tiêu chí'
-                                : isPeriodClosed
-                                  ? (gradingPeriodInfo.statusText || 'Khóa: Ngoài thời gian nhập điểm')
-                                  : 'Không thể chỉnh sửa'
+                              : isReviewerLockedByCouncil
+                                ? 'Khóa: Đề tài đã phân công phòng hội đồng'
+                                : isCriteriaIncompleteForSupervisor
+                                  ? 'Khóa: Chưa đạt đủ tiêu chí'
+                                  : isPeriodClosed
+                                    ? (gradingPeriodInfo.statusText || 'Khóa: Ngoài thời gian nhập điểm')
+                                    : 'Không thể chỉnh sửa'
                             : 'Nhập điểm SV2 rồi ấn Enter để lưu'}
                         </span>
                       </div>

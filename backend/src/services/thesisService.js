@@ -2557,6 +2557,22 @@ const supervisorCancelThesis = async (thesisId, requestingUser, { reason = null 
 // ====================
 // 1. Get Assigned Theses for Lecturer (GVHD / PB1 / PB2) (AcademicTerm-aware)
 // ====================
+const isThesisAssignedToCouncilRoom = (thesis) => {
+  if (!thesis) return false;
+  const rawCouncilId =
+    thesis.councilId && typeof thesis.councilId === "object"
+      ? thesis.councilId._id || thesis.councilId.id || null
+      : thesis.councilId;
+  const councilIdStr = rawCouncilId ? String(rawCouncilId).trim() : "";
+  return Boolean(
+    (councilIdStr &&
+      councilIdStr !== "null" &&
+      councilIdStr !== "undefined" &&
+      councilIdStr !== "[object Object]") ||
+      thesis.status === "DEFENSE",
+  );
+};
+
 const getThesesForLecturerRole = async (
   userId,
   { roleType = "ALL", search = "", academicTermId = "" } = {},
@@ -2736,6 +2752,7 @@ const getThesesForLecturerRole = async (
       (isAssignedRev1 ? hasReviewer1Graded : true) &&
       (isAssignedRev2 ? hasReviewer2Graded : true) &&
       (hasReviewer1Graded || hasReviewer2Graded || t.scores?.reviewerScore != null);
+    const isCouncilAssigned = isThesisAssignedToCouncilRoom(t);
 
     return {
       ...t,
@@ -2744,12 +2761,13 @@ const getThesesForLecturerRole = async (
       isReviewer1,
       isReviewer2,
       isPBKAssigned,
+      isCouncilAssigned,
       hasSupervisorGraded,
       hasBothReviewersGraded: hasReviewersGraded,
       hasReviewersGraded,
       canGradeSupervisor: isSupervisor && !isCompletedOrRejected && !isPBKAssigned,
-      canGradeReviewer1: isReviewer1 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded,
-      canGradeReviewer2: isReviewer2 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded,
+      canGradeReviewer1: isReviewer1 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded && !isCouncilAssigned,
+      canGradeReviewer2: isReviewer2 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded && !isCouncilAssigned,
       canGradeCouncil: !isCompletedOrRejected && hasReviewersGraded,
     };
   });
@@ -2853,6 +2871,7 @@ const getThesesForLecturerRole = async (
       (isAssignedRev1 ? hasReviewer1Graded : true) &&
       (isAssignedRev2 ? hasReviewer2Graded : true) &&
       (hasReviewer1Graded || hasReviewer2Graded || t.scores?.reviewerScore != null);
+    const isCouncilAssigned = isThesisAssignedToCouncilRoom(t);
 
     return {
       ...t,
@@ -2861,12 +2880,13 @@ const getThesesForLecturerRole = async (
       isReviewer1,
       isReviewer2,
       isPBKAssigned,
+      isCouncilAssigned,
       hasSupervisorGraded,
       hasBothReviewersGraded: hasReviewersGraded,
       hasReviewersGraded,
       canGradeSupervisor: isSupervisor && !isCompletedOrRejected && !isPBKAssigned,
-      canGradeReviewer1: isReviewer1 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded,
-      canGradeReviewer2: isReviewer2 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded,
+      canGradeReviewer1: isReviewer1 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded && !isCouncilAssigned,
+      canGradeReviewer2: isReviewer2 && !isCompletedOrRejected && isPBKAssigned && hasSupervisorGraded && !isCouncilAssigned,
       canGradeCouncil: !isCompletedOrRejected && hasReviewersGraded,
     };
   });
@@ -2962,7 +2982,8 @@ const normalizeEvaluationStage = (rawStage) => {
     normalized === "REVIEWER1" ||
     normalized === "REVIEWER_1" ||
     normalized === "GVPB_KIN" ||
-    normalized === "REVIEW_BLIND"
+    normalized === "REVIEW_BLIND" ||
+    normalized === "PRIVATE_REVIEWER"
   ) {
     return "REVIEWER_1";
   }
@@ -3159,6 +3180,17 @@ const markStudentFail = async (
     }
     await assertDocTermWritable(thesis, "đánh dấu rớt sinh viên khóa luận");
     await assertSupervisorEvaluationWindowOpen(thesis, "đánh dấu rớt sinh viên");
+
+    if (
+      (targetStage === "REVIEWER_1" || targetStage === "REVIEWER_2") &&
+      isThesisAssignedToCouncilRoom(thesis)
+    ) {
+      throw new AppError(
+        "Đề tài đã được phân công phòng hội đồng bảo vệ. Giảng viên phản biện không thể chấm hoặc chỉnh sửa điểm.",
+        400,
+        "REVIEWER_STAGE_LOCKED_BY_COUNCIL"
+      );
+    }
 
     if (targetStage === "REVIEWER_1" && thesis.scores?.isReviewer1ScoreLocked) {
       throw new AppError(
@@ -4218,8 +4250,17 @@ const gradeThesisByLecturer = async (
   } else if (
     activeRole === "REVIEWER_1" ||
     activeRole === "REVIEWER1" ||
-    activeRole === "GVPB_KIN"
+    activeRole === "GVPB_KIN" ||
+    activeRole === "REVIEW_BLIND" ||
+    activeRole === "PRIVATE_REVIEWER"
   ) {
+    if (isThesisAssignedToCouncilRoom(thesis)) {
+      throw new AppError(
+        "Đề tài đã được phân công phòng hội đồng bảo vệ. Giảng viên phản biện không thể chấm hoặc chỉnh sửa điểm.",
+        400,
+        "REVIEWER_STAGE_LOCKED_BY_COUNCIL",
+      );
+    }
     if (!hasSupervisorGraded) {
       throw new AppError(
         "Giảng viên hướng dẫn chưa hoàn thành chấm điểm. Chưa thể thực hiện chấm điểm phản biện.",
@@ -4269,6 +4310,13 @@ const gradeThesisByLecturer = async (
     activeRole === "GVPB_2" ||
     activeRole === "GVPB2"
   ) {
+    if (isThesisAssignedToCouncilRoom(thesis)) {
+      throw new AppError(
+        "Đề tài đã được phân công phòng hội đồng bảo vệ. Giảng viên phản biện không thể chấm hoặc chỉnh sửa điểm.",
+        400,
+        "REVIEWER_STAGE_LOCKED_BY_COUNCIL",
+      );
+    }
     if (!hasSupervisorGraded) {
       throw new AppError(
         "Giảng viên hướng dẫn chưa hoàn thành chấm điểm. Chưa thể thực hiện chấm điểm phản biện.",
