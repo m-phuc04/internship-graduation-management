@@ -47,6 +47,7 @@ import {
   Paperclip,
   ChevronDown,
   Trash2,
+  Lock,
 } from 'lucide-react';
 
 const LecturerThesesPage = () => {
@@ -781,6 +782,35 @@ const LecturerThesesPage = () => {
     return null;
   }, [councils, thesisCouncilMap]);
 
+  const isThesisAssignedToCouncil = useCallback((item) => {
+    if (!item) return false;
+    if (item.isCouncilAssigned || item.status === 'DEFENSE') return true;
+    const rawDbCouncilId =
+      (item.councilId && typeof item.councilId === 'object'
+        ? item.councilId._id || item.councilId.id
+        : item.councilId) ||
+      (item.council && typeof item.council === 'object'
+        ? item.council._id || item.council.id
+        : item.council);
+    if (rawDbCouncilId) {
+      const str = String(rawDbCouncilId).trim();
+      if (str && str !== 'null' && str !== 'undefined' && str !== 'default_council' && str !== '[object Object]') {
+        return true;
+      }
+    }
+    return Boolean(getAssignedCouncil(item));
+  }, [getAssignedCouncil]);
+
+  const getCouncilLockReason = useCallback((item) => {
+    const council = getAssignedCouncil(item) || (item?.councilId && typeof item.councilId === 'object' ? item.councilId : null);
+    const councilLabel = council?.name
+      ? `${council.name}${council.room ? ` - Phòng ${council.room}` : ''}`
+      : '';
+    return councilLabel
+      ? `Đề tài đã được phân công phòng hội đồng (${councilLabel}). Điểm phản biện đã bị khóa, không thể chấm hoặc chỉnh sửa.`
+      : 'Đề tài đã được phân công phòng hội đồng bảo vệ. Điểm phản biện đã bị khóa, không thể chấm hoặc chỉnh sửa.';
+  }, [getAssignedCouncil]);
+
   const formatCouncilTime = (c) => {
     if (!c) return '';
     if (c.reportStartTime && c.reportEndTime) return `${c.reportStartTime} - ${c.reportEndTime}`;
@@ -1180,7 +1210,26 @@ const LecturerThesesPage = () => {
       };
     }
 
-    if (role === 'REVIEWER1' || role === 'REVIEWER_1' || role === 'GVPB_KIN') {
+    if (
+      role === 'REVIEWER1' ||
+      role === 'REVIEWER_1' ||
+      role === 'GVPB_KIN' ||
+      role === 'REVIEW_BLIND' ||
+      role === 'PRIVATE_REVIEWER'
+    ) {
+      if (isThesisAssignedToCouncil(item)) {
+        return {
+          canGrade: false,
+          lockedByCouncil: true,
+          reason: getCouncilLockReason(item),
+        };
+      }
+      if (item.scores?.isReviewer1ScoreLocked) {
+        return {
+          canGrade: false,
+          reason: 'Điểm phản biện kín của đề tài này đang bị khóa. Không thể chỉnh sửa điểm.',
+        };
+      }
       if (!hasSupervisorGraded) {
         return {
           canGrade: false,
@@ -1193,7 +1242,26 @@ const LecturerThesesPage = () => {
       };
     }
 
-    if (role === 'REVIEWER2' || role === 'REVIEWER_2' || role === 'GVPB_HOIDONG') {
+    if (
+      role === 'REVIEWER2' ||
+      role === 'REVIEWER_2' ||
+      role === 'GVPB_2' ||
+      role === 'GVPB2' ||
+      role === 'GVPB_HOIDONG'
+    ) {
+      if (isThesisAssignedToCouncil(item)) {
+        return {
+          canGrade: false,
+          lockedByCouncil: true,
+          reason: getCouncilLockReason(item),
+        };
+      }
+      if (item.scores?.isReviewer2ScoreLocked) {
+        return {
+          canGrade: false,
+          reason: 'Điểm phản biện 2 của đề tài này đang bị khóa. Không thể chỉnh sửa điểm.',
+        };
+      }
       if (!hasSupervisorGraded) {
         return {
           canGrade: false,
@@ -1243,6 +1311,14 @@ const LecturerThesesPage = () => {
         gradeBoxRole ||
         (activeTab === 'COUNCIL' ? 'COUNCIL' : activeTab === 'REVIEW_BLIND' ? 'REVIEWER1' : 'SUPERVISOR');
       const normalizedStage = normalizeGradeBoxStage(stageValue);
+      if (
+        (normalizedStage === 'REVIEWER_1' || normalizedStage === 'REVIEWER_2') &&
+        isThesisAssignedToCouncil(confirmFailDialog.thesis)
+      ) {
+        showToast(getCouncilLockReason(confirmFailDialog.thesis), 'warning');
+        setConfirmFailDialog((prev) => ({ ...prev, loading: false }));
+        return;
+      }
       const res = await thesisApi.markStudentFail(confirmFailDialog.thesis._id, {
         studentIndex: confirmFailDialog.studentIndex,
         reason: 'Giảng viên đánh dấu không đạt (Rớt)',
@@ -1273,7 +1349,7 @@ const LecturerThesesPage = () => {
   const normalizeGradeBoxStage = (rawRole) => {
     const val = (rawRole || '').toUpperCase().trim();
     if (val === 'SUPERVISOR' || val === 'GVHD') return 'SUPERVISOR';
-    if (val === 'REVIEWER1' || val === 'REVIEWER_1' || val === 'GVPB_KIN' || val === 'REVIEW_BLIND') return 'REVIEWER_1';
+    if (val === 'REVIEWER1' || val === 'REVIEWER_1' || val === 'GVPB_KIN' || val === 'REVIEW_BLIND' || val === 'PRIVATE_REVIEWER') return 'REVIEWER_1';
     if (val === 'REVIEWER2' || val === 'REVIEWER_2' || val === 'GVPB_2' || val === 'GVPB2' || val === 'GVPB_HOIDONG') return 'REVIEWER_2';
     if (val === 'COUNCIL' || val === 'COUNCIL_MEMBER' || val === 'GV_HOIDONG' || val === 'HOIDONG') return 'COUNCIL';
     return 'SUPERVISOR';
@@ -1454,12 +1530,14 @@ const LecturerThesesPage = () => {
 
     if (stage === 'REVIEWER_1') {
       if (!isAssignedReviewer1ForThesis(thesis)) return false;
+      if (isThesisAssignedToCouncil(thesis)) return false;
       if (thesis.scores?.isReviewer1ScoreLocked) return false;
       return true;
     }
 
     if (stage === 'REVIEWER_2') {
       if (!isAssignedReviewer2ForThesis(thesis)) return false;
+      if (isThesisAssignedToCouncil(thesis)) return false;
       if (thesis.scores?.isReviewer2ScoreLocked) return false;
       return true;
     }
@@ -1641,6 +1719,11 @@ const LecturerThesesPage = () => {
   const handleConfirmGradeBox = async (e) => {
     if (e) e.preventDefault();
     if (!gradeBoxThesis) return;
+    const currentGradeStatus = getGradingStatusForThesis(gradeBoxThesis, gradeBoxRole);
+    if (!currentGradeStatus.canGrade) {
+      showToast(currentGradeStatus.reason || 'Không thể chỉnh sửa điểm ở giai đoạn này', 'warning');
+      return;
+    }
     if (!gradingPeriodStatus.canGrade) {
       showToast(gradingPeriodStatus.statusText || 'Hiện không nằm trong thời gian nhập điểm', 'error');
       return;
@@ -4480,9 +4563,25 @@ const LecturerThesesPage = () => {
                                       {item.thesisTitle}
                                     </strong>
                                   </button>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
-                                    {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono">
+                                      {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                                    </span>
+                                    {isThesisAssignedToCouncil(item) && (
+                                      <span
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full"
+                                        title={getCouncilLockReason(item)}
+                                      >
+                                        <Lock className="w-2.5 h-2.5 text-amber-600 shrink-0" aria-hidden="true" />
+                                        <span>
+                                          {(() => {
+                                            const c = getAssignedCouncil(item) || (item.councilId && typeof item.councilId === 'object' ? item.councilId : null);
+                                            return c?.name ? `Đã có HĐ: ${c.name}` : 'Đã phân công HĐ';
+                                          })()}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-3 px-3 whitespace-nowrap">
                                   {item.studentCount === 2 && item.secondStudentId ? (
@@ -4558,23 +4657,32 @@ const LecturerThesesPage = () => {
                                     {item.status !== 'REJECTED' && (() => {
                                       const gradeStatus = getGradingStatusForThesis(item, 'REVIEWER1');
                                       return (
-                                        <button
-                                          type="button"
-                                          disabled={!gradeStatus.canGrade}
-                                          onClick={() => {
-                                            if (!gradeStatus.canGrade) return;
-                                            handleOpenGradeBox(item, 'REVIEWER1');
-                                          }}
-                                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
-                                            gradeStatus.canGrade
-                                              ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                                              : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                          }`}
-                                          title={gradeStatus.reason}
-                                        >
-                                          <Award className="w-3.5 h-3.5" />
-                                          <span>Chấm điểm</span>
-                                        </button>
+                                        <span title={gradeStatus.reason} className="inline-flex">
+                                          <button
+                                            type="button"
+                                            disabled={!gradeStatus.canGrade}
+                                            aria-description={gradeStatus.reason}
+                                            onClick={() => {
+                                              if (!gradeStatus.canGrade) return;
+                                              handleOpenGradeBox(item, 'REVIEWER1');
+                                            }}
+                                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
+                                              gradeStatus.canGrade
+                                                ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                                                : gradeStatus.lockedByCouncil
+                                                  ? 'bg-amber-50 text-amber-800/80 border border-amber-200 cursor-not-allowed'
+                                                  : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                            }`}
+                                            title={gradeStatus.reason}
+                                          >
+                                            {gradeStatus.lockedByCouncil ? (
+                                              <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                            ) : (
+                                              <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                            )}
+                                            <span>{gradeStatus.lockedByCouncil ? 'Đã khóa điểm' : 'Chấm điểm'}</span>
+                                          </button>
+                                        </span>
                                       );
                                     })()}
                                   </div>
@@ -4604,9 +4712,25 @@ const LecturerThesesPage = () => {
                                   >
                                     {item.thesisTitle}
                                   </button>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
-                                    {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono">
+                                      {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                                    </span>
+                                    {isThesisAssignedToCouncil(item) && (
+                                      <span
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full"
+                                        title={getCouncilLockReason(item)}
+                                      >
+                                        <Lock className="w-2.5 h-2.5 text-amber-600 shrink-0" aria-hidden="true" />
+                                        <span>
+                                          {(() => {
+                                            const c = getAssignedCouncil(item) || (item.councilId && typeof item.councilId === 'object' ? item.councilId : null);
+                                            return c?.name ? `Đã có HĐ: ${c.name}` : 'Đã phân công HĐ';
+                                          })()}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
 
@@ -4682,23 +4806,32 @@ const LecturerThesesPage = () => {
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
                                 {item.status !== 'REJECTED' && (
-                                  <button
-                                    type="button"
-                                    disabled={!gradeStatus.canGrade}
-                                    onClick={() => {
-                                      if (!gradeStatus.canGrade) return;
-                                      handleOpenGradeBox(item, 'REVIEWER1');
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
-                                      gradeStatus.canGrade
-                                        ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                                        : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                    }`}
-                                    title={gradeStatus.reason}
-                                  >
-                                    <Award className="w-3.5 h-3.5" />
-                                    <span>Chấm điểm</span>
-                                  </button>
+                                  <span title={gradeStatus.reason} className="inline-flex">
+                                    <button
+                                      type="button"
+                                      disabled={!gradeStatus.canGrade}
+                                      aria-description={gradeStatus.reason}
+                                      onClick={() => {
+                                        if (!gradeStatus.canGrade) return;
+                                        handleOpenGradeBox(item, 'REVIEWER1');
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
+                                        gradeStatus.canGrade
+                                          ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                                          : gradeStatus.lockedByCouncil
+                                            ? 'bg-amber-50 text-amber-800/80 border border-amber-200 cursor-not-allowed'
+                                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                      }`}
+                                      title={gradeStatus.reason}
+                                    >
+                                      {gradeStatus.lockedByCouncil ? (
+                                        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      ) : (
+                                        <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      )}
+                                      <span>{gradeStatus.lockedByCouncil ? 'Đã khóa điểm' : 'Chấm điểm'}</span>
+                                    </button>
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -4790,9 +4923,25 @@ const LecturerThesesPage = () => {
                                       {item.thesisTitle}
                                     </strong>
                                   </button>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
-                                    {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono">
+                                      {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                                    </span>
+                                    {isThesisAssignedToCouncil(item) && (
+                                      <span
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full"
+                                        title={getCouncilLockReason(item)}
+                                      >
+                                        <Lock className="w-2.5 h-2.5 text-amber-600 shrink-0" aria-hidden="true" />
+                                        <span>
+                                          {(() => {
+                                            const c = getAssignedCouncil(item) || (item.councilId && typeof item.councilId === 'object' ? item.councilId : null);
+                                            return c?.name ? `Đã có HĐ: ${c.name}` : 'Đã phân công HĐ';
+                                          })()}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-3 px-3 whitespace-nowrap">
                                   {item.studentCount === 2 && item.secondStudentId ? (
@@ -4868,23 +5017,32 @@ const LecturerThesesPage = () => {
                                     {item.status !== 'REJECTED' && (() => {
                                       const gradeStatus = getGradingStatusForThesis(item, 'REVIEWER2');
                                       return (
-                                        <button
-                                          type="button"
-                                          disabled={!gradeStatus.canGrade}
-                                          onClick={() => {
-                                            if (!gradeStatus.canGrade) return;
-                                            handleOpenGradeBox(item, 'REVIEWER2');
-                                          }}
-                                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
-                                            gradeStatus.canGrade
-                                              ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                                              : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                          }`}
-                                          title={gradeStatus.reason}
-                                        >
-                                          <Award className="w-3.5 h-3.5" />
-                                          <span>Chấm điểm</span>
-                                        </button>
+                                        <span title={gradeStatus.reason} className="inline-flex">
+                                          <button
+                                            type="button"
+                                            disabled={!gradeStatus.canGrade}
+                                            aria-description={gradeStatus.reason}
+                                            onClick={() => {
+                                              if (!gradeStatus.canGrade) return;
+                                              handleOpenGradeBox(item, 'REVIEWER2');
+                                            }}
+                                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
+                                              gradeStatus.canGrade
+                                                ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                                                : gradeStatus.lockedByCouncil
+                                                  ? 'bg-amber-50 text-amber-800/80 border border-amber-200 cursor-not-allowed'
+                                                  : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                            }`}
+                                            title={gradeStatus.reason}
+                                          >
+                                            {gradeStatus.lockedByCouncil ? (
+                                              <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                            ) : (
+                                              <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                            )}
+                                            <span>{gradeStatus.lockedByCouncil ? 'Đã khóa điểm' : 'Chấm điểm'}</span>
+                                          </button>
+                                        </span>
                                       );
                                     })()}
                                   </div>
@@ -4914,9 +5072,25 @@ const LecturerThesesPage = () => {
                                   >
                                     {item.thesisTitle}
                                   </button>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono mt-1">
-                                    {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full font-mono">
+                                      {item.studentCount === 2 ? 'Nhóm 2 SV' : 'Cá nhân (1 SV)'}
+                                    </span>
+                                    {isThesisAssignedToCouncil(item) && (
+                                      <span
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full"
+                                        title={getCouncilLockReason(item)}
+                                      >
+                                        <Lock className="w-2.5 h-2.5 text-amber-600 shrink-0" aria-hidden="true" />
+                                        <span>
+                                          {(() => {
+                                            const c = getAssignedCouncil(item) || (item.councilId && typeof item.councilId === 'object' ? item.councilId : null);
+                                            return c?.name ? `Đã có HĐ: ${c.name}` : 'Đã phân công HĐ';
+                                          })()}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
 
@@ -4992,23 +5166,32 @@ const LecturerThesesPage = () => {
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
                                 {item.status !== 'REJECTED' && (
-                                  <button
-                                    type="button"
-                                    disabled={!gradeStatus.canGrade}
-                                    onClick={() => {
-                                      if (!gradeStatus.canGrade) return;
-                                      handleOpenGradeBox(item, 'REVIEWER2');
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
-                                      gradeStatus.canGrade
-                                        ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                                        : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                                    }`}
-                                    title={gradeStatus.reason}
-                                  >
-                                    <Award className="w-3.5 h-3.5" />
-                                    <span>Chấm điểm</span>
-                                  </button>
+                                  <span title={gradeStatus.reason} className="inline-flex">
+                                    <button
+                                      type="button"
+                                      disabled={!gradeStatus.canGrade}
+                                      aria-description={gradeStatus.reason}
+                                      onClick={() => {
+                                        if (!gradeStatus.canGrade) return;
+                                        handleOpenGradeBox(item, 'REVIEWER2');
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs shadow-xs transition ${
+                                        gradeStatus.canGrade
+                                          ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                                          : gradeStatus.lockedByCouncil
+                                            ? 'bg-amber-50 text-amber-800/80 border border-amber-200 cursor-not-allowed'
+                                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                      }`}
+                                      title={gradeStatus.reason}
+                                    >
+                                      {gradeStatus.lockedByCouncil ? (
+                                        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      ) : (
+                                        <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      )}
+                                      <span>{gradeStatus.lockedByCouncil ? 'Đã khóa điểm' : 'Chấm điểm'}</span>
+                                    </button>
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -5539,6 +5722,13 @@ const LecturerThesesPage = () => {
                   </div>
                 </div>
 
+                {(gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis) && (
+                  <div className="p-3 rounded-xl sm:rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="font-medium">{getCouncilLockReason(gradeBoxThesis)}</div>
+                  </div>
+                )}
+
                 {/* Other council members scores info */}
                 {(gradeBoxRole === 'COUNCIL' || gradeBoxRole === 'REVIEWER2') && Array.isArray(gradeBoxThesis.scores?.councilLecturerScores) && gradeBoxThesis.scores.councilLecturerScores.length > 0 && (
                   <div className="px-3 py-2 sm:px-3.5 sm:py-2.5 bg-blue-50/70 rounded-xl sm:rounded-2xl border border-blue-200 text-xs space-y-1.5">
@@ -5636,11 +5826,11 @@ const LecturerThesesPage = () => {
                         min="0"
                         max="10"
                         required={!gradeBoxThesis.scores?.isStudent1Failed}
-                        disabled={Boolean(gradeBoxThesis.scores?.isStudent1Failed)}
+                        disabled={Boolean(gradeBoxThesis.scores?.isStudent1Failed) || ((gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis))}
                         value={gradeBoxThesis.scores?.isStudent1Failed ? 0 : gradeSv1}
                         onChange={(e) => setGradeSv1(e.target.value)}
                         placeholder={gradeBoxThesis.scores?.isStudent1Failed ? '0 (Đã rớt)' : '0 - 10...'}
-                        className={`w-full px-2.5 py-1.5 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent1Failed ? 'bg-slate-100 text-rose-700 border-rose-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
+                        className={`w-full px-2.5 py-1.5 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent1Failed || ((gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis)) ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
                       />
                     </div>
                   </div>
@@ -5712,11 +5902,11 @@ const LecturerThesesPage = () => {
                           min="0"
                           max="10"
                           required={!gradeBoxThesis.scores?.isStudent2Failed}
-                          disabled={Boolean(gradeBoxThesis.scores?.isStudent2Failed)}
+                          disabled={Boolean(gradeBoxThesis.scores?.isStudent2Failed) || ((gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis))}
                           value={gradeBoxThesis.scores?.isStudent2Failed ? 0 : gradeSv2}
                           onChange={(e) => setGradeSv2(e.target.value)}
                           placeholder={gradeBoxThesis.scores?.isStudent2Failed ? '0 (Đã rớt)' : '0 - 10...'}
-                          className={`w-full px-2.5 py-1.5 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent2Failed ? 'bg-slate-100 text-rose-700 border-rose-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
+                          className={`w-full px-2.5 py-1.5 border rounded-xl text-sm font-bold font-mono focus:outline-none ${gradeBoxThesis.scores?.isStudent2Failed || ((gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis)) ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed' : 'bg-white border-blue-200 text-slate-900 focus:ring-2 focus:ring-[#123891]/20 focus:border-[#123891]'}`}
                         />
                       </div>
                     </div>
@@ -5731,9 +5921,10 @@ const LecturerThesesPage = () => {
                   <textarea
                     rows={2}
                     value={gradeComment}
+                    disabled={(gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis)}
                     onChange={(e) => setGradeComment(e.target.value)}
                     placeholder="Nhập nhận xét về tiến độ thực hiện, chất lượng đề tài, điểm mạnh & hạn chế..."
-                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:border-[#123891] focus:ring-2 focus:ring-blue-100 outline-none transition resize-none"
+                    className={`w-full text-xs p-2.5 rounded-xl border outline-none transition resize-none ${(gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis) ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed' : 'border-slate-200 focus:border-[#123891] focus:ring-2 focus:ring-blue-100'}`}
                   />
                 </div>
               </div>
@@ -5753,8 +5944,8 @@ const LecturerThesesPage = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={gradeSaving}
-                  className="px-5 py-2 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-md shadow-blue-100 transition disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                  disabled={gradeSaving || ((gradeBoxRole === 'REVIEWER1' || gradeBoxRole === 'REVIEWER2') && isThesisAssignedToCouncil(gradeBoxThesis))}
+                  className="px-5 py-2 bg-[#123891] hover:bg-[#102d7d] text-white text-xs font-bold rounded-xl shadow-md shadow-blue-100 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5"
                 >
                   {gradeSaving ? (
                     <>
@@ -6578,28 +6769,37 @@ const LecturerThesesPage = () => {
                               : 'SUPERVISOR';
                     const gradeStatus = getGradingStatusForThesis(targetThesis, modalRole);
                     return (
-                      <button
-                        type="button"
-                        disabled={!gradeStatus.canGrade}
-                        onClick={() => {
-                          if (!gradeStatus.canGrade) return;
-                          setDetailModalOpen(false);
-                          if (activeTab === 'SUPERVISOR') {
-                            navigate(`/lecturer/theses/${targetThesis._id}/evaluate`);
-                          } else {
-                            handleOpenGradeBox(targetThesis, modalRole);
-                          }
-                        }}
-                        className={`px-4 py-2 text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 ${
-                          gradeStatus.canGrade
-                            ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
-                            : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                        }`}
-                        title={gradeStatus.reason}
-                      >
-                        <Award className="w-3.5 h-3.5" />
-                        <span>Chấm điểm</span>
-                      </button>
+                      <span title={gradeStatus.reason} className="inline-flex">
+                        <button
+                          type="button"
+                          disabled={!gradeStatus.canGrade}
+                          aria-description={gradeStatus.reason}
+                          onClick={() => {
+                            if (!gradeStatus.canGrade) return;
+                            setDetailModalOpen(false);
+                            if (activeTab === 'SUPERVISOR') {
+                              navigate(`/lecturer/theses/${targetThesis._id}/evaluate`);
+                            } else {
+                              handleOpenGradeBox(targetThesis, modalRole);
+                            }
+                          }}
+                          className={`px-4 py-2 text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 ${
+                            gradeStatus.canGrade
+                              ? 'bg-[#123891] hover:bg-[#102d7d] text-white cursor-pointer'
+                              : gradeStatus.lockedByCouncil
+                                ? 'bg-amber-50 text-amber-800/80 border border-amber-200 cursor-not-allowed'
+                                : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                          }`}
+                          title={gradeStatus.reason}
+                        >
+                          {gradeStatus.lockedByCouncil ? (
+                            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{gradeStatus.lockedByCouncil ? 'Đã khóa điểm' : 'Chấm điểm'}</span>
+                        </button>
+                      </span>
                     );
                   })()}
               </div>
